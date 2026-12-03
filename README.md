@@ -34,70 +34,82 @@ dotnet run --project src/Adapters/AIFramework.Adapters.Console/AIFramework.Adapt
 pwsh unity/tools/build-player.ps1
 ```
 
-> 闸门的**层号与耗时以 `tools/verify-all.ps1` 脚本自身打印为准**，本文不复述层数——工具链在加层，文档写死必然对不上。
-
-### `tools/verify-all.ps1` 是干什么的
-
-**一句话**：本地版的"提交前体检"——一条命令按"越靠后越贵"的顺序跑完全部**不需要 Unity**的闸门，任一层失败立即中止并打印失败层名。
-
-```powershell
-pwsh tools/verify-all.ps1            # 离线闸门（编译/测试/生成物/数据体检/适配层形状）
-pwsh tools/verify-all.ps1 -Unity     # 追加第 13 层：真 Unity 场景生成 + EditMode + PlayMode
-```
-
-- **通过判据只有一条**：退出码 `0` 且末尾打印「全部闸门通过」。CI 也靠退出码判定。
-- **它跑什么**：`dotnet build` → `dotnet test` → `viewgen --all` → `tablegen --check` → 各体检工具（tablecheck / loccheck / opcheck / wavecheck / locconvert / skillcheck / analyticscheck）→ `check-adapter-compile.ps1`（Unity 适配层形状桩编译，不需要装 Unity）→ 可选的真 Unity 层。
-- **它和 CI 的关系**：`ci.yml` 跑的是**同一组离线闸门**，但目前是两份各自维护的清单（YAML 里逐条写 vs 脚本里逐条写），加新体检工具时两处都要改。
-- **它跑不了的**：渲染观感、UI 布局、手感、动画时序——这些只能人眼验收。
-
-> **关于 `tablegen --verify-against`**：这个参数看起来像"额外校验"，实际行为是**先按 JSON 重新导出并覆盖目标目录，再比对**——
-> 所以它永远返回一致，属于自证，不能当校验用。真正的漂移检测是 `--check`（只读比对、不写盘，漂移返回退出码 1），
-> 它默认就覆盖 `unity/Assets/StreamingAssets/AIFrameworkDemo` 与 `src/Adapters/AIFramework.Adapters.Console/DemoTables` 两个目标目录。
-> CI 里原有的两条 `--verify-against` 步骤已因此移除（既冗余，又会在 CI 里改写工作区文件）。
+> 闸门的层号与耗时以 `tools/verify-all.ps1` 自身打印为准；它具体跑哪些层、为什么这么设计，见 [§3.2](#32-tools--验证与生成工具)。
 
 ## 三、仓库结构
 
-根目录每个条目都在下面，**没有省略**：
+一棵树看完全部，根目录**没有省略任何条目**：
 
-```
-src/                          纯逻辑源码 + 两个适配层（见下方展开）
-tests/                        纯逻辑测试 + ArchTests 架构守卫 + Unity EditMode/PlayMode 测试
-tools/                        verify-all.ps1 / new-slice.ps1 / viewgen / tablegen 及各类体检工具
-tables/                       配置表源 JSON（经 tablegen 导出为 .bin）
-unity/                        Unity 工程（完整可打开；场景与脚本都在这里）
-Doc/                          架构总纲 / 切片规范 / 玩法卡带索引 / HybridCLR 方案 / 路线图 / 验证证据
-
-.github/                      GitHub Actions 工作流（见 §3.2）
-artifacts/                    构建产物统一出口，不入库（见 §3.1）
-build/                        netstandard2.1 的 IsExternalInit 垫片，由 Directory.Build.targets 链接进工程
-
-AIFramework.Pure.sln          纯逻辑解决方案（不含 Unity 侧）
-Directory.Build.props         全局编译基线（LangVersion 9 / Nullable / 警告即错误）+ 产物重定向
-Directory.Build.targets       按目标框架追加编译项（目前只有那个垫片）
-AGENTS.md                     工程宪法：分层拓扑、红线、AI 施工流，改代码前必读
-README.md                     本文件
-.gitignore                    忽略构建产物、IDE 文件、Unity 缓存
-```
-
-`src/` 展开：
-
-```
-src/
-  AIFramework.Contracts/      契约：CQE、Tag、数学、Session、端口、回放、服务端口
-  AIFramework.Core/           CQE 总线、因果环形日志、会话宿主、红点、存档、回放、校验台账
-  AIFramework.Kernel.Turn/    回合卡带：卡牌 / 三消 / 战棋 / 推箱子 / 俄罗斯方块 / 自走棋 /
-                              跑酷 / 音游 / 平台跳跃 / 肉鸽卡牌 / 黑白棋 / 大富翁 / 视觉小说
-  AIFramework.Kernel.Realtime/实时固定帧管线（6 阶段、零 GC、护盾反射、出界回收）
-  AIFramework.Features/       业务切片（每个切片一个 Feature.<Name> 目录 + 60 行 CONTRACT.md），
-                              清单见 Doc/06
-  AIFramework.Analyzer/       编译守卫 AIF001~AIF004
-  Adapters/Console/           无头适配（冒烟、卡带巡礼、E2E 场景、GM 控制台）
-  Adapters/Unity/             引擎端口实现 + 场景绑定 + 视图 Binder（Unity 内嵌包）
+```text
+AIFramework/
+├── src/                              纯逻辑源码 + 两个适配层（详见 3.1）
+│   ├── AIFramework.Contracts/        契约：CQE、Tag、数学、Session、端口、回放、服务端口
+│   ├── AIFramework.Core/             CQE 总线、因果环形日志、会话宿主、红点、存档、回放、校验台账
+│   ├── AIFramework.Kernel.Turn/      回合卡带：卡牌 / 三消 / 战棋 / 推箱子 / 俄罗斯方块 / 自走棋 /
+│   │                                 跑酷 / 音游 / 平台跳跃 / 肉鸽卡牌 / 黑白棋 / 大富翁 / 视觉小说
+│   ├── AIFramework.Kernel.Realtime/  实时固定帧管线（6 阶段、零 GC、护盾反射、出界回收）
+│   ├── AIFramework.Features/         业务切片：每个切片一个 Feature.<Name>/ + 60 行 CONTRACT.md
+│   ├── AIFramework.Analyzer/         编译守卫 AIF001~AIF004
+│   └── Adapters/
+│       ├── Console/                  无头适配：冒烟、卡带巡礼、E2E 场景、GM 控制台
+│       └── Unity/                    引擎端口实现 + 场景绑定 + 视图 Binder（Unity 内嵌包）
+├── tests/                            纯逻辑测试 + ArchTests 架构守卫 + Unity EditMode/PlayMode 测试
+├── tools/                            验证与生成工具（详见 3.2）
+├── tables/                           配置表源 JSON，经 tablegen 导出为 .bin
+├── unity/                            Unity 工程（完整可打开；场景与脚本都在这里）
+├── Doc/                              架构总纲 / 切片规范 / 玩法卡带索引 / HybridCLR 方案 / 路线图 / 验证证据
+├── .github/                          GitHub Actions 工作流（详见 3.4）
+├── artifacts/                        构建产物统一出口，不入库（详见 3.3）
+├── build/                            netstandard2.1 的 IsExternalInit 垫片，由 Directory.Build.targets 链接进工程
+├── AIFramework.Pure.sln              纯逻辑解决方案（不含 Unity 侧）
+├── Directory.Build.props             全局编译基线（LangVersion 9 / Nullable / 警告即错误）+ 产物重定向
+├── Directory.Build.targets           按目标框架追加编译项（目前只有那个垫片）
+├── AGENTS.md                         工程宪法：分层拓扑、红线、AI 施工流，改代码前必读
+├── README.md                         本文件
+└── .gitignore                        忽略构建产物、IDE 文件、Unity 缓存
 ```
 
 > 目录树只列**职责**，不列条目数——具体有多少切片/场景/表，看 `Doc/06` 与 `tables/` 目录本身。
 
-### 3.1 `artifacts/` —— 构建产物，不入库，可随时删
+### 3.1 `src/` —— 分层与依赖方向
+
+依赖是**单向平行**的：`Core`、`Kernel.*`、`Features` 都只依赖 `Contracts`，彼此不可见；`Adapters` 是唯一装配入口。越界由 `AIFramework.Analyzer` 在编译期报错拦截（`AIF001`~`AIF004`）。
+
+```text
+[Contracts]  ←  Core / Kernel.Turn / Kernel.Realtime / Features
+                     ↑
+              [Adapters.Console | Adapters.Unity]（装配注入，不单独成程序集）
+```
+
+`src/` 下 5 个纯逻辑程序集锁 `netstandard2.1` + `LangVersion 9`，零引擎引用，可直接编译进 Unity 与 HybridCLR 热更 DLL；`Adapters.Unity` 以 `file:` 包形式被 `unity/Packages/manifest.json` 引用。
+
+### 3.2 `tools/` —— 验证与生成工具
+
+| 工具 | 作用 |
+|---|---|
+| `verify-all.ps1` | **本地提交前体检**，一条命令跑完全部离线闸门（详见下方） |
+| `new-slice.ps1` | 脚手架：生成标准切片目录、命名空间模板、`CONTRACT.md` 占位与测试壳 |
+| `viewgen` | `*.bindings.json` → `I<Panel>View.g.cs` + `<Panel>ViewBinder.g.cs`，`--all` 全仓校验 |
+| `tablegen` | `tables/*.json` → `.bin`，`--check` 拦漂移 |
+| `tablecheck` / `loccheck` / `opcheck` / `wavecheck` / `locconvert` / `skillcheck` / `analyticscheck` | 各类数据体检：数值不变量、本地化完整性、排期冲突、波次节奏、技能表、埋点契约 |
+
+**`verify-all.ps1` 干什么**：按"越靠后越贵"的顺序跑完全部**不需要 Unity**的闸门，任一层失败立即中止并打印失败层名。
+
+```powershell
+pwsh tools/verify-all.ps1            # 离线闸门（编译/测试/生成物/数据体检/适配层形状）
+pwsh tools/verify-all.ps1 -Unity     # 追加真 Unity 层：场景生成 + EditMode + PlayMode
+```
+
+- **通过判据只有一条**：退出码 `0` 且末尾打印「全部闸门通过」。CI 也靠退出码判定。
+- **它跑什么**：`dotnet build` → `dotnet test` → `viewgen --all` → `tablegen --check` → 各体检工具 → `check-adapter-compile.ps1`（Unity 适配层形状桩编译，不需要装 Unity）→ 可选的真 Unity 层。
+- **它和 CI 的关系**：`ci.yml` 跑的是**同一组离线闸门**，但步骤分别写在 YAML 和脚本里，加新体检工具时两处都要改。
+- **它跑不了的**：渲染观感、UI 布局、手感、动画时序——这些只能人眼验收。
+
+> **`tablegen --verify-against` 是自证，不是校验**：它会**先按 JSON 重新导出并覆盖目标目录，再比对**，所以永远返回一致。
+> 真正的漂移检测是 `--check`（只读比对、不写盘，漂移返回退出码 1），它默认已覆盖 `unity/Assets/StreamingAssets/AIFrameworkDemo`
+> 与 `src/Adapters/AIFramework.Adapters.Console/DemoTables` 两个目录。CI 里原有的两条 `--verify-against` 步骤已因此移除。
+
+### 3.3 `artifacts/` —— 构建产物，不入库，可随时删
 
 `dotnet build` 的 `bin/`、`obj/` 全部落在这里，由 `Directory.Build.props` 强制重定向：
 
@@ -115,7 +127,7 @@ src/
 | 体积 | 会涨到上百 MB，属正常；不定期清理不影响任何闸门 |
 | 其他内容 | 历史上手工验证留下的 `tablegen-tamper/`、`tablegen-verify/`（`tablegen --out` 产物）与若干调试 `.log`，都是可丢弃的 |
 
-### 3.2 `.github/` —— CI 流水线
+### 3.4 `.github/` —— CI 流水线
 
 | 文件 | 作用 | 触发条件 |
 |---|---|---|
@@ -123,9 +135,6 @@ src/
 | `workflows/unity-gated.yml` | **Unity 闸门**：场景生成 + EditMode + PlayMode + 出包。 | 仅手动，且需仓库变量 `UNITY_CI_ENABLED == 'true'` |
 
 `unity-gated.yml` 默认不跑的原因写在它自己的文件头：Unity 需要授权（托管 runner 上没有 license）、一次跑 20~40 分钟。启用方式有两种——配 `UNITY_LICENSE` / `UNITY_EMAIL` / `UNITY_PASSWORD` 走 game-ci，或改 `runs-on` 用装了 Unity 的自建 runner。
-
-> **已知重复**：`ci.yml` 与 `tools/verify-all.ps1` 跑的是同一组离线闸门，但步骤分别写在 YAML 和脚本里，
-> 加新的体检工具时**两处都要改**，否则会漏。（`ci.yml` 里不再有 `--verify-against` 步骤，原因见 §2。）
 
 ## 四、核心设计决策（为什么这么定）
 
