@@ -4,6 +4,15 @@
 > 每轮结束更新状态与「轮次日志」，队列不允许为空——若某梯队清空，就地扩展新条目。
 > 唯一的停止条件是用户叫停；环境硬阻塞（许可证/网络/磁盘）时转做纯逻辑离线任务，不空转。
 
+## 数字口径（重要，别在这里写死规模）
+
+本文是**任务队列**，不是"当前规模报表"。为了避免每加一批测试就要回来改一堆数字：
+
+- 条目状态里写的 `N 例` 是**该项交付当时的用例数**，属于历史记录，**不随仓库增长而更新**；
+  想知道现在总数，跑 `dotnet test AIFramework.Pure.sln` 看输出。
+- 「轮次日志」里的数字同理，是那一轮的快照，不做回填。
+- 需要**始终正确**的规模信息，一律不写数字，改成给命令（见 [Doc/08](08_当前状态与验证证据.md)）。
+
 ## 状态图例
 
 - `[ ]` 待做　`[~]` 进行中　`[x]` 已完成（含闸门证据）　`[!]` 阻塞（写明原因与替代动作）
@@ -14,7 +23,7 @@
 2. `dotnet test AIFramework.Pure.sln` → 全绿
 3. `dotnet run --project tools/viewgen -- <spec> --check` → 无漂移（有 UI 的面板）
 4. `pwsh unity/tools/check-adapter-compile.ps1` → 通过（动了适配层时）
-5. 新切片：`CONTRACT.md`（≤60 行）+ 无头测试（正常 + ≥2 反例）+ 场景/接线脚本
+5. 新切片：`CONTRACT.md`（内容行 ≤60，口径见 `Doc/02`）+ 无头测试（正常 + ≥2 反例）+ 场景/接线脚本
 6. 每轮一次 commit，message 写清"本轮完成 / 下轮取哪项"
 
 ---
@@ -102,8 +111,8 @@
 | T5-2 | 活动轮换框架 | 表驱动排期（开始/结束/每日重置/轮换），时间源可快进 | [x] `Feature.ActivitySchedule` + `TbActivitySchedule`(8 活动/2 轮换组) + UTC 重置信号；Console `[Activity]` 已接 |
 | T5-3 | 商店→IAP→发货→埋点闭环 | 购买结果接进 Shop/Inventory，重复购买/恢复购买不发双份，埋点记录 | [x] `StorePurchaseCoordinator` 34 例 + Console 流程 12 例；防双发/恢复不重发/台账两份实例的坑已锁 |
 | T5-4 | 回放落盘与列表 | Arena 录像经 IStoragePort 落盘、列表查询、版本校验 | [x] `ReplayArchiveCodec/Store`（AIFR 头 + 帧指纹，容量 20 淘汰最旧，坏档跳过计数）55 例；Console `[Replay]` 已接 |
-| T5-5 | 数值健康检查工具 | `tools/tablecheck`：价格>0、经验单调、奖励 id 可解析 | [x] 14 张表规则 + 20 例（每条规则有"写坏必红"的用例）+ verify-all 第 5 层 + CI |
-| T5-6 | 本地化完整性工具 | 扫描 bindings/场景与文案表，报告缺失 key 与多余 key | [x] `tools/loccheck`：ui.* 引用扫描 + 缺 key 报错/未引用提示 + `loccheck:ignore` 豁免 + 12 例；verify-all 第 6 层 |
+| T5-5 | 数值健康检查工具 | `tools/tablecheck`：价格>0、经验单调、奖励 id 可解析 | [x] 14 张表规则 + 20 例（每条规则有"写坏必红"的用例）+ 已进 verify-all 闸门与 CI |
+| T5-6 | 本地化完整性工具 | 扫描 bindings/场景与文案表，报告缺失 key 与多余 key | [x] `tools/loccheck`：ui.* 引用扫描 + 缺 key 报错/未引用提示 + `loccheck:ignore` 豁免 + 12 例；已进 verify-all 闸门 |
 | T5-7 | Realtime 音效桥 | 战斗事件（命中/格挡/死亡）→ IAudioService，节流与去重 | [x] `BattleAudioCueSelector`(28 例，帧差推断 + 节流/优先级) + Unity 桥 + ArenaController 接线 + 宿主共享 Audio + PlayMode 3 例 |
 | T5-8 | 旧档回归夹具 | 把 v1 存档字节做成 fixture，锁住迁移链不退化 | [x] 48 字节真实 v1 档冻结 + CRC 损坏/未来版本拒绝 + 迁移后解码 4 例 |
 | T5-9 | 关卡编辑器（网格） | 编辑器里画格子 → 生成关卡数据 | [x] `GridLevelEditorWindow` + `PuzzleLevelJson` + `Resources/Levels/puzzle-demo.json`；**内核新增外部行构造** `PuzzleWorld(init, rows)`（14 例）+ PuzzleController 真注入 + 场景注入 |
@@ -140,7 +149,7 @@
 | T7-4 | 热更资源校验 | 资源清单 hash + 缺失/损坏回退 | [x] `ResourceManifestVerifier`（缺失/截断/哈希不符三类区分 + 全有或全无回退）+ 18 例；Console `[Resource]` 用真实 18 张表实测 0 失败 |
 | T7-5 | 画质与帧率自适应 | 帧耗时驱动档位 + 动态降级 | [x] `QualityTierSelector`(36 例，环形窗口/迟滞/冷却零分配) + `UnityQualitySettingsPort` + `QualityTierAutoAdapter`；BootScene 接线 |
 | T7-6 | 跨平台存档迁移 | 游客→正式账号合并、设备迁移夹具 | [x] `SaveMigrationService`（四策略裁决、备份先写、目标坏档绝不覆盖、重复迁移幂等）39 例；Console `[SaveMigrate]`、宿主 `SaveMigration` 已接 |
-| T7-7 | 运营后台模拟器 | 活动/礼包/公告热配置校验 + 冲突检测 | [x] `tools/opcheck`：跨表排期冲突（同组同优先级=错误、可按 priority 裁决=提示）、同道具礼包重叠=错误、空窗/超并发=提示；14 例；verify-all 第 7 层 |
+| T7-7 | 运营后台模拟器 | 活动/礼包/公告热配置校验 + 冲突检测 | [x] `tools/opcheck`：跨表排期冲突（同组同优先级=错误、可按 priority 裁决=提示）、同道具礼包重叠=错误、空窗/超并发=提示；14 例；已进 verify-all 闸门 |
 | T7-8 | 本地化语音/字幕 | 语音 key 与字幕时间轴、缺语言回退 | [x] `Feature.VoiceOver` + `TbVoiceLine`(8 行 3 语言) 左闭右开字幕时间轴、缺语言回退；tablecheck 复合主键规则；Console `[VoiceOver]`、宿主 `VoiceOver` 已接 |
 | T7-9 | 性能基线回归 | PlayMode 帧耗时/分配阈值 + 回归报告 | [x] `PerformanceBudget`（平均/P95/分配 + 固定格式 [Perf] 报告行，宽松预算防跨机假红）14 例 + PlayMode 实测报告 |
 | T7-10 | 错误上报与降级面板 | 崩溃/异常聚合 + 一键上报假实现 | [x] `ErrorReportAggregator`（窗口去重、Fatal 立即上报、失败保留重试、容量只挤 Warning）+ 双端假通道；19 例；Console `[ErrorReport]` 已接 |
@@ -153,15 +162,15 @@
 | # | 能力 | 说明 | 状态 |
 |---|---|---|---|
 | T8-1 | 战斗 AI 行为树 | 数据驱动行为树 + 决策仲裁 | [x] `BehaviorTree`（Selector/Sequence/Condition/Action，环检测/深度上限/零分配）+ `ArenaEnemyAi` 接线；Core 58 例 |
-| T8-2 | 波次/关卡节奏编辑器 | 波次时间轴 + 难度曲线校验 | [x] `TbArenaWave`(10 波) + `tools/wavecheck`（难度单调/节奏突变/奖励脱钩/Boss 规则）+ ArenaController 表驱动回退；47 例；verify-all 第 8 层 |
-| T8-3 | 技能数据编辑器 | 技能配置表 + 效果组合校验 | [x] `TbSkill`(4 技能×3 级) + `tools/skillcheck`（复合主键/成长/冷却/效果一致性）；50 例；verify-all 第 10 层 |
+| T8-2 | 波次/关卡节奏编辑器 | 波次时间轴 + 难度曲线校验 | [x] `TbArenaWave`(10 波) + `tools/wavecheck`（难度单调/节奏突变/奖励脱钩/Boss 规则）+ ArenaController 表驱动回退；47 例；已进 verify-all 闸门 |
+| T8-3 | 技能数据编辑器 | 技能配置表 + 效果组合校验 | [x] `TbSkill`(4 技能×3 级) + `tools/skillcheck`（复合主键/成长/冷却/效果一致性）；50 例；已进 verify-all 闸门 |
 | T8-4 | 经济模拟器 | 掉落/消耗模拟 + 通胀检测 | [x] `EconomySimulator`（净流入/回收率/道具囤积三指标 + 固定 [Economy] 报告行）16 例；Console 30 天实测回收率 62.5% 非通胀 |
 | T8-5 | 存档加密与防篡改 | 密钥派生 + 签名 + 迁移兼容 | [x] `SaveProtector`（HMAC-SHA256 + KCV 判"密钥错 vs 内容被改"、52 字节容器、先认证后解析）+ 61 例 |
 | T8-6 | 玩家数据看板 | 本地指标聚合 + CSV 导出 | [x] `PlayerMetrics`（会话/胜场/购买/广告/软货币/DAU 连续天数）+ `ConsoleMetricsExport`（追加不丢表头）；82 例；Console 实测 CSV 行 |
 | T8-7 | 自走棋 AI 对手 | 棋子摆放与升级策略 | [x] `AutoChessAi`（凑三星→补前排→升人口→经济管理→低血搜牌，IRandomSource 确定性）+ 控制器接管开关；49 例 |
 | T8-8 | 三消难度评分 | 关卡可解性与难度估计 | [x] `Match3DifficultyEvaluator`（只吃 int[] 网格、可行手计数、死局/难度分/[Match3] 报告行）11 例 |
 | T8-9 | 引导自动演示 | 引导脚本录制/回放 | [x] `GuideDemoScript`（JSON 编解码，零第三方依赖）+ `GuideDemoPlayer`（延迟驱动、失败不中断）；18 例；Console `[GuideDemo]` 3/3 步完成 |
-| T8-10 | 翻译导入导出 | 本地化 CSV/JSON 双向转换 + 冲突检测 | [x] `tools/locconvert`：key,zh,en,ja 双向转换、CSV 转义往返、冲突中止导入；19 例；verify-all 第 8 层 |
+| T8-10 | 翻译导入导出 | 本地化 CSV/JSON 双向转换 + 冲突检测 | [x] `tools/locconvert`：key,zh,en,ja 双向转换、CSV 转义往返、冲突中止导入；19 例；已进 verify-all 闸门 |
 ---
 
 ## T9 · 工程质量与工具链（T8 清空后的下一梯队）
@@ -176,7 +185,7 @@
 | T9-4 | 回放列表 UI | 回放列表页数据 + 播放/删除交互 | [x] `Feature.ReplayBrowser`（分页/三种排序/删除事件/页码越界回退）+ `IReplayArchivePort` + Console 适配；19 例；Console 实测 12 条 3 页、删后剩 11 |
 | T9-5 | 邮件/公告富文本 | 富文本标签白名单 + 安全渲染 | [x] `Feature.RichText`（b/i/u/color/size 白名单、非法剥离+诊断、嵌套上限、往返稳定）；54 例；Console 实测 `<script>` 被剥离 |
 | T9-6 | 资源分包清单 | AB/分包清单 + 依赖校验 | [x] `AssetBundleValidator`（重名/重复资源/缺失依赖/循环依赖 = 错误；体积/深度/空包 = 提示）+ 固定 [Bundle] 报告行；18 例；Console 实测 3 分包 6 资源 0 错误 |
-| T9-7 | 埋点校验工具 | 事件号/字段/枚举一致性扫描 | [x] `tools/analyticscheck`：契约常量解析、悬空引用/魔法数字/废弃号/构造参数数；真实仓 9 事件 35 引用 0 错误；43 例；verify-all 第 11 层 |
+| T9-7 | 埋点校验工具 | 事件号/字段/枚举一致性扫描 | [x] `tools/analyticscheck`：契约常量解析、悬空引用/魔法数字/废弃号/构造参数数；真实仓 9 事件 35 引用 0 错误；43 例；已进 verify-all 闸门 |
 | T9-8 | 存档压缩 | 压缩编解码 + 体积回归 | [x] `SaveCompression`（AIFC 头 + Deflate、解压炸弹上限、`ShouldCompress` 阈值、固定 [Compress] 报告行）16 例；Console 实测 504B→295B（58.5%） |
 | T9-9 | 帧同步对拍工具 | 输入回放对拍（指纹/哈希） | [x] `FrameSyncComparer`（逐帧指纹比对、首个分歧定位、长度不一致处理、上下文描述）；22 例 |
 | T9-10 | GM 控制台 | GM 命令注册/权限/审计日志 | [x] `GmConsole`（三级权限/异常隔离/环形审计）+ `GmConsoleAdapter`（give/advance.time/set.language/reset.guide/stats）；Console 实测 4 条含越权拒绝 |
@@ -198,6 +207,24 @@
 - **T4-1 IAP**（35 例）、**T4-4 成就切片**（38 例，表 12→13）、**T4-6 埋点**（24 例）、**T4-8 大富翁内核**（50 例）
 - **T4-3 排行榜**（25 例，同分确定性裁决；修满榜插入丢条目 bug）与第 24 场景
 - 数字：纯逻辑 1376 例、24 场景、PlayMode 34
+
+### R22 / R21 — 缺失补录（区间说明，非原记录）
+
+> **诚实声明**：R21、R22 两轮当时没有写日志，现在也无法从 commit 可靠还原"哪几个 commit 属于哪一轮"，
+> 所以不编造轮次归属。下面按 commit 顺序列出这个空档里实际发生的事，**commit 哈希为准**，需要细节直接 `git show`。
+
+空档区间：`m21` ～ `m26`（位于 R20 与 R23 之间）
+
+| commit | 做了什么 |
+|---|---|
+| `75487ac` m21 | 安全区 + UI 层级（`SafeAreaMath` 27 例、`SafeAreaFitter`、`UiLayerKind` + `CanvasSortOrder`）+ 配置表导出器（`tables/*.json` → `tools/tablegen`，与既有 fixtures SHA256 全等，CI 加 `--check`） |
+| `8eee744` m22 | 云存档端口（`CloudSaveEnvelope` / 六态 `SyncResult` / `CloudSaveMerger` 四种冲突策略）+ 帧耗时基线（`FrameProfiler` + PlayMode 采样） |
+| `949e6d9` m23 | 战棋场景（第 21 个）+ 竞技场接入确定性回放（PlayMode `ArenaReplayTests`） |
+| `48e9f3f` m24 | 合成 / 异步 PVP 场景 + 编辑器一键校验工具（23 场景 · PlayMode 28） |
+| `2f4e453` m25 | 存档版本迁移 v2（`SaveMigrations` + codec v2）+ 特效端口 + Toast/Loading + Realtime 真机分配门禁 |
+| `1e496af` m26 | 宿主接入 VFX 端口 + Console 自检 + ROADMAP 状态收敛 |
+
+（另注：commit 编号里也缺 `m27` 与 `m34`，属于提交编号跳号，不是文档遗漏。）
 
 ### R20 — 2026-11-20
 - 场景扩到 **20 个**（+BoardGameScene / TycoonScene / IdleRpgScene），全部离屏生成 + 装配校验通过

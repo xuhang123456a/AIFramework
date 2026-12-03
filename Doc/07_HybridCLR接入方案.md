@@ -2,7 +2,10 @@
 
 > 结论先行：本仓的架构**天生适配** HybridCLR——纯逻辑四层（Contracts / Core / Kernel.Turn / Kernel.Realtime / Features）已经满足
 > "零引擎引用 + LangVersion 9 + 无 AOT 黑名单 API"，可以直接作为热更 DLL；适配层与 Unity 脚本留在主包里。
-> 本文给出可执行步骤、程序集划分、验证清单与已知风险，**当前尚未在工程里真正安装 HybridCLR**（原因见末尾"为什么没直接装"）。
+> 本文给出可执行步骤、程序集划分、验证清单与已知风险。
+>
+> **当前进度**：包安装、安装器自检、热更程序集切分、`hotUpdateAssemblies` 配置、`link.xml` 生成都已跑通；
+> 唯一卡点是本机 Editor 缺 IL2CPP 支持模块，出不了 IL2CPP 包（详见第六节）。
 
 ---
 
@@ -90,17 +93,19 @@
 
 ---
 
-## 五、为什么没在本轮直接装
+## 五、接入决策的历史记录（为什么当初没一步装完）
+
+> 本节记录的是**决策当时的处境**，不是当前状态。当前状态看第六节。
 
 1. HybridCLR 安装要修改 `Packages/` + `Assets/` 并联网拉取，且**必须真 Unity 交互一次**（Installer 有版本选择 UI）；
-2. 安装后 `generate-scenes.ps1` / `run-unity-tests.ps1` 的副本流水线要重新验证一遍包导入（当前 17 场景流水线是全绿的，不想在收尾阶段引入不确定性）；
-3. 本轮已用**可验证的替代证据**覆盖了 HybridCLR 的前提条件：
+2. 安装后 `generate-scenes.ps1` / `run-unity-tests.ps1` 的副本流水线要重新验证一遍包导入，不想在收尾阶段引入不确定性；
+3. 当时用**可验证的替代证据**覆盖了 HybridCLR 的前提条件：
    - 纯逻辑层零引擎引用（AIF002 + ArchTests 守卫）
    - `LangVersion 9` / `netstandard2.1`（`Directory.Build.props` 锁定）
-   - 热更边界内 1000+ 纯逻辑测试全绿
+   - 热更边界内的纯逻辑测试全绿
    - 确定性回放（`StateFingerprint`）已可用于"热更前后一致性"验收
 
-**下一步（下一轮）**：按第二节 1~4 步在真 Unity 里装包 → 加 `HostFactory` → 跑第三节验证清单 → 把结果写回本文。
+（后续进展见第六节：包已装、安装器自检已过、热更程序集与 `link.xml` 已配好，只剩 IL2CPP 出包。）
 
 ---
 
@@ -109,14 +114,19 @@
 ### 版本与前置
 | 项 | 实测值 |
 |---|---|
-| Unity | `6000.3.21f1`（IL2CPP 模块已安装，`Editor/Data/il2cpp` 存在） |
+| Unity | `6000.3.21f1` |
+| IL2CPP 出包模块 | **未安装**（`PlaybackEngines/windowsstandalonesupport/Variations` 下只有 mono 变体，没有 `win64_il2cpp`）——这是唯一卡点，见本节末尾 |
 | HybridCLR 包 | `com.code-philosophy.hybridclr@v9.1.0`（git URL，标签 `v9.1.0`） |
 | 安装器 API | `HybridCLR.Installer.InstallerController`（`InstallDefaultHybridCLR` / `HasInstalledHybridCLR`） |
 | 安装位置 | **工程内** `Library/HybridCLR/`：`hybridclr_repo` + `il2cpp_plus_repo` + `LocalIl2CppData-WindowsEditor` |
 | 自检结果 | `installed=True`、`InstalledLibil2cppVersion=9.1.0`、`HybridclrLocalVersion=v6000.3.x-9.1.0`、`localCache=True` |
 
+> 注意区分两个 `il2cpp`：`Editor/Data/il2cpp`（编辑器自带的 il2cpp 源码，**总是存在**）
+> 与 `PlaybackEngines/.../Variations/win64_il2cpp`（**出包用的支持模块**，本机缺的就是这个）。
+> 只看前者存在就断言"IL2CPP 模块已装"是错的，判定要看后者。
+
 **关键结论（与网上多数旧教程不同）**：v9 起是**工程级 local il2cpp**，不改写 Unity 安装目录。
-因此安装/卸载都是工程内可逆操作，不会污染同版本的其它项目——这是本轮敢在真机工程里直接装的原因。
+因此安装/卸载都是工程内可逆操作，不会污染同版本的其它项目——这是敢在真机工程里直接装的原因。
 
 ### 一键入口（已进仓库）
 - 菜单：`AIFramework/HybridCLR/安装并自检`、`AIFramework/HybridCLR/只做自检（不安装）`
@@ -136,20 +146,18 @@
 ```
 
 ### 装了包之后主工程仍然全绿（回归证据）
-- 23 场景重新生成 + `SceneVerifier` 装配校验通过
-- EditMode 11/11、PlayMode 33/33
-- 纯逻辑 1196 例全绿（包只影响 Unity 侧，纯逻辑程序集零改动）
+
+判定方式：装包前后各跑一遍 `pwsh tools/verify-all.ps1 -Unity`，两遍都"全部闸门通过"即可。
+包只影响 Unity 侧，纯逻辑程序集零改动——所以离线闸门那几层的结果应当完全一致。
 
 ### 仍未做的部分（下一阶段，需要真机出包窗口）
-1. 热更程序集切分：把"可热更业务"落成 `Assets/HotUpdate/` 下的 asmdef 并加入
-   `HybridCLRSettings.hotUpdateAssemblies`（当前业务代码在本地包 `src/AIFramework.Features`，
-   要热更需下沉一层壳程序集）。
-2. 生成 `link.xml` / AOT 元数据（`HybridCLR/Generate/All`），并产出 `AOTGenericReferences`。
-3. IL2CPP 出包 + 首次启动加载 `StreamingAssets/HotUpdate/*.dll.bytes` 的启动链路与回滚开关。
-4. 真机（Windows/Android）验证：热更 dll 版本替换、AOT 泛型缺失报错、回滚到内置版本。
+1. 生成 `link.xml` / AOT 元数据（`HybridCLR/Generate/All`），并产出 `AOTGenericReferences`。
+2. IL2CPP 出包 + 首次启动加载 `StreamingAssets/HotUpdate/*.dll.bytes` 的启动链路与回滚开关。
+3. 真机（Windows/Android）验证：热更 dll 版本替换、AOT 泛型缺失报错、回滚到内置版本。
 
-以上 4 项都依赖"完整 IL2CPP 出包 + 真机跑起来"，属于本仓当前唯一还停在 `[~]` 的条目（T3-8）。
-### 本轮追加（热更程序集 + 设置资产）
+以上都依赖"完整 IL2CPP 出包 + 真机跑起来"，属于本仓当前唯一还停在 `[~]` 的条目（T3-8）。
+
+### 已完成的部分（热更程序集 + 设置资产）
 
 | 项 | 结果 |
 |---|---|
@@ -162,24 +170,29 @@
 结论：**"包安装 + 热更程序集切分 + hotUpdateAssemblies 配置"已可复跑**；
 `link.xml` / `AOTGenericReferences.cs` / 方法桥需要以"先 IL2CPP 出包一次"为前提，
 因此下一步是 IL2CPP 出包（`AIFW_IL2CPP=1` 走 `BuildPlayer.BuildWindows`），再回到 GenerateAll。
-### 当前唯一阻塞点（实测，2026-11-20）
+
+### 当前唯一阻塞点（实测）
 
 `AIFW_IL2CPP=1` 出包直接失败：
 
 ```
 [Build] scriptingBackend=IL2CPP
-[Build] 开始出包 → .../Build/Windows-IL2CPP/AIFramework.exe（场景数 23）
+[Build] 开始出包 → .../Build/Windows-IL2CPP/AIFramework.exe（场景数 N）
 Error building Player: Currently selected scripting backend (IL2CPP) is not installed.
 ```
 
+（上面的 `场景数 N` 是当时的实际场景数，这里不写死——它会随场景增加而变。）
+
 根因与判定依据：
 - 该 Editor（`6000.3.21f1`）只装了 `WindowsStandaloneSupport`（Mono 后端），**没有装 IL2CPP 支持模块**；
-- 本机**没有 Unity Hub**（`C:\Program Files\Unity Hub` 是空目录，`Unity Hub.exe` 全盘找不到），
+  判定方法：看 `PlaybackEngines/windowsstandalonesupport/Variations/` 下有没有 `win64_il2cpp` 目录。
+  （`Editor/Data/il2cpp` 存在**不代表**装了出包模块，那是编辑器自带的源码，别拿它当判据。）
+- 本机**没有 Unity Hub**（`C:\Program Files\Unity Hub` 目录存在但为空，`Unity Hub.exe` 不存在），
   所以无法用 Hub CLI 补装模块；
 - 这是与我方代码无关的**环境前置缺失**，不是配置错误：`GenerateAll` 里 `GenerateStripedAOTDlls`
   同样依赖该模块产出的 `Il2CppOutputProject`。
 
-已能独立跑通、不依赖 IL2CPP 的部分（本轮实测）：
+已能独立跑通、不依赖 IL2CPP 的部分（实测）：
 ```
 [G] ok HybridCLR.Commands.LinkGeneratorCommand.GenerateLinkXml
 [G] ok HybridCLR.Commands.Il2CppDefGeneratorCommand.GenerateIl2CppDef
@@ -194,4 +207,4 @@ Error building Player: Currently selected scripting backend (IL2CPP) is not inst
 4. 验证热更：替换 `Build/Windows-IL2CPP/AIFramework_Data/StreamingAssets/HotUpdate/*.dll.bytes` 后启动，
    确认 `HotUpdateInfo.Version` 变化且旧包可回滚。
 
-在这 4 步完成前，T3-8 保持 `[~]`，其余条目已全部 `[x]`。
+在这几步完成前，T3-8 保持 `[~]`。
