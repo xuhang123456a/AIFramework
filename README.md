@@ -34,44 +34,69 @@ dotnet run --project src/Adapters/AIFramework.Adapters.Console/AIFramework.Adapt
 pwsh unity/tools/build-player.ps1
 ```
 
-> 闸门的层号与耗时以 `tools/verify-all.ps1` 自身打印为准；它具体跑哪些层、为什么这么设计，见 [§3.2](#32-tools--验证与生成工具)。
+> 闸门的层号与耗时以 `tools/verify-all.ps1` 自身打印为准；它跑哪些层、为什么这么设计，见 [§3.4](#34-tools--验证与生成工具)。
 
 ## 三、仓库结构
 
-一棵树看完全部，根目录**没有省略任何条目**：
+按文件浏览器顺序（目录在前，各自按名排序）：
 
 ```text
 AIFramework/
-├── src/                              纯逻辑源码 + 两个适配层（详见 3.1）
+├── .github/                          GitHub Actions 工作流（详见 3.1）
+├── artifacts/                        构建产物统一出口，不入库（详见 3.2）
+├── build/                            netstandard2.1 的 IsExternalInit 垫片，由 Directory.Build.targets 链接进工程
+├── Doc/                              架构总纲 / 切片规范 / 玩法卡带索引 / HybridCLR 方案 / 路线图 / 验证证据
+├── src/                              纯逻辑源码 + 两个适配层（详见 3.3）
+│   ├── Adapters/
+│   │   ├── AIFramework.Adapters.Console/   无头适配：冒烟、卡带巡礼、E2E 场景、GM 控制台
+│   │   └── AIFramework.Adapters.Unity/     引擎端口实现 + 场景绑定 + 视图 Binder（Unity 内嵌包）
+│   ├── AIFramework.Analyzer/         编译守卫 AIF001~AIF004
 │   ├── AIFramework.Contracts/        契约：CQE、Tag、数学、Session、端口、回放、服务端口
 │   ├── AIFramework.Core/             CQE 总线、因果环形日志、会话宿主、红点、存档、回放、校验台账
-│   ├── AIFramework.Kernel.Turn/      回合卡带：卡牌 / 三消 / 战棋 / 推箱子 / 俄罗斯方块 / 自走棋 /
-│   │                                 跑酷 / 音游 / 平台跳跃 / 肉鸽卡牌 / 黑白棋 / 大富翁 / 视觉小说
-│   ├── AIFramework.Kernel.Realtime/  实时固定帧管线（6 阶段、零 GC、护盾反射、出界回收）
 │   ├── AIFramework.Features/         业务切片：每个切片一个 Feature.<Name>/ + 60 行 CONTRACT.md
-│   ├── AIFramework.Analyzer/         编译守卫 AIF001~AIF004
-│   └── Adapters/
-│       ├── Console/                  无头适配：冒烟、卡带巡礼、E2E 场景、GM 控制台
-│       └── Unity/                    引擎端口实现 + 场景绑定 + 视图 Binder（Unity 内嵌包）
-├── tests/                            纯逻辑测试 + ArchTests 架构守卫 + Unity EditMode/PlayMode 测试
-├── tools/                            验证与生成工具（详见 3.2）
+│   ├── AIFramework.Kernel.Realtime/  实时固定帧管线（6 阶段、零 GC、护盾反射、出界回收）
+│   └── AIFramework.Kernel.Turn/      回合卡带：卡牌 / 三消 / 战棋 / 推箱子 / 俄罗斯方块 / 自走棋 /
+│                                     跑酷 / 音游 / 平台跳跃 / 肉鸽卡牌 / 黑白棋 / 大富翁 / 视觉小说
 ├── tables/                           配置表源 JSON，经 tablegen 导出为 .bin
+├── tests/                            纯逻辑测试 + ArchTests 架构守卫 + Unity EditMode/PlayMode 测试
+├── tools/                            验证与生成工具（详见 3.4）
 ├── unity/                            Unity 工程（完整可打开；场景与脚本都在这里）
-├── Doc/                              架构总纲 / 切片规范 / 玩法卡带索引 / HybridCLR 方案 / 路线图 / 验证证据
-├── .github/                          GitHub Actions 工作流（详见 3.4）
-├── artifacts/                        构建产物统一出口，不入库（详见 3.3）
-├── build/                            netstandard2.1 的 IsExternalInit 垫片，由 Directory.Build.targets 链接进工程
+├── .gitignore                        忽略构建产物、IDE 文件、Unity 缓存
+├── AGENTS.md                         工程宪法：分层拓扑、红线、AI 施工流，改代码前必读
 ├── AIFramework.Pure.sln              纯逻辑解决方案（不含 Unity 侧）
 ├── Directory.Build.props             全局编译基线（LangVersion 9 / Nullable / 警告即错误）+ 产物重定向
 ├── Directory.Build.targets           按目标框架追加编译项（目前只有那个垫片）
-├── AGENTS.md                         工程宪法：分层拓扑、红线、AI 施工流，改代码前必读
-├── README.md                         本文件
-└── .gitignore                        忽略构建产物、IDE 文件、Unity 缓存
+└── README.md                         本文件
 ```
 
-> 目录树只列**职责**，不列条目数——具体有多少切片/场景/表，看 `Doc/06` 与 `tables/` 目录本身。
+### 3.1 `.github/` —— CI 流水线
 
-### 3.1 `src/` —— 分层与依赖方向
+| 文件 | 作用 | 触发条件 |
+|---|---|---|
+| `workflows/ci.yml` | **纯逻辑闸门**：装 .NET SDK → build → test → 生成物/配置表/各体检工具 → 适配层形状校验。无需 Unity 授权。 | `push` 到 main/master、`pull_request`、手动 |
+| `workflows/unity-gated.yml` | **Unity 闸门**：场景生成 + EditMode + PlayMode + 出包。 | 仅手动，且需仓库变量 `UNITY_CI_ENABLED == 'true'` |
+
+`unity-gated.yml` 默认不跑的原因写在它自己的文件头：Unity 需要授权（托管 runner 上没有 license）、一次跑 20~40 分钟。启用方式有两种——配 `UNITY_LICENSE` / `UNITY_EMAIL` / `UNITY_PASSWORD` 走 game-ci，或改 `runs-on` 用装了 Unity 的自建 runner。
+
+### 3.2 `artifacts/` —— 构建产物，不入库，可随时删
+
+`dotnet build` 的 `bin/`、`obj/` 全部落在这里，由 `Directory.Build.props` 强制重定向：
+
+```xml
+<BaseIntermediateOutputPath>…/artifacts/obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
+<BaseOutputPath>…/artifacts/bin/$(MSBuildProjectName)/</BaseOutputPath>
+```
+
+**为什么必须重定向**：Unity 会把本地 `file:` 包目录（`src/AIFramework.*`）里的所有文件当资源导入。若 `bin/`、`obj/` 留在各工程目录下，Unity 会重复导入编译产物，可能报重复程序集。
+
+| 情况 | 说明 |
+|---|---|
+| 是否入库 | **否**，`.gitignore` 整目录忽略（`git ls-files artifacts` 返回 0） |
+| 能否删除 | **能**，整目录删掉即可，下次 `dotnet build` 自动重建 |
+| 体积 | 会涨到上百 MB，属正常；不定期清理不影响任何闸门 |
+| 其他内容 | 历史上手工验证留下的 `tablegen-tamper/`、`tablegen-verify/`（`tablegen --out` 产物）与若干调试 `.log`，都是可丢弃的 |
+
+### 3.3 `src/` —— 分层与依赖方向
 
 依赖是**单向平行**的：`Core`、`Kernel.*`、`Features` 都只依赖 `Contracts`，彼此不可见；`Adapters` 是唯一装配入口。越界由 `AIFramework.Analyzer` 在编译期报错拦截（`AIF001`~`AIF004`）。
 
@@ -83,7 +108,7 @@ AIFramework/
 
 `src/` 下 5 个纯逻辑程序集锁 `netstandard2.1` + `LangVersion 9`，零引擎引用，可直接编译进 Unity 与 HybridCLR 热更 DLL；`Adapters.Unity` 以 `file:` 包形式被 `unity/Packages/manifest.json` 引用。
 
-### 3.2 `tools/` —— 验证与生成工具
+### 3.4 `tools/` —— 验证与生成工具
 
 | 工具 | 作用 |
 |---|---|
@@ -108,33 +133,6 @@ pwsh tools/verify-all.ps1 -Unity     # 追加真 Unity 层：场景生成 + Edit
 > **`tablegen --verify-against` 是自证，不是校验**：它会**先按 JSON 重新导出并覆盖目标目录，再比对**，所以永远返回一致。
 > 真正的漂移检测是 `--check`（只读比对、不写盘，漂移返回退出码 1），它默认已覆盖 `unity/Assets/StreamingAssets/AIFrameworkDemo`
 > 与 `src/Adapters/AIFramework.Adapters.Console/DemoTables` 两个目录。CI 里原有的两条 `--verify-against` 步骤已因此移除。
-
-### 3.3 `artifacts/` —— 构建产物，不入库，可随时删
-
-`dotnet build` 的 `bin/`、`obj/` 全部落在这里，由 `Directory.Build.props` 强制重定向：
-
-```xml
-<BaseIntermediateOutputPath>…/artifacts/obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
-<BaseOutputPath>…/artifacts/bin/$(MSBuildProjectName)/</BaseOutputPath>
-```
-
-**为什么必须重定向**：Unity 会把本地 `file:` 包目录（`src/AIFramework.*`）里的所有文件当资源导入。若 `bin/`、`obj/` 留在各工程目录下，Unity 会重复导入编译产物，可能报重复程序集。
-
-| 情况 | 说明 |
-|---|---|
-| 是否入库 | **否**，`.gitignore` 整目录忽略（`git ls-files artifacts` 返回 0） |
-| 能否删除 | **能**，整目录删掉即可，下次 `dotnet build` 自动重建 |
-| 体积 | 会涨到上百 MB，属正常；不定期清理不影响任何闸门 |
-| 其他内容 | 历史上手工验证留下的 `tablegen-tamper/`、`tablegen-verify/`（`tablegen --out` 产物）与若干调试 `.log`，都是可丢弃的 |
-
-### 3.4 `.github/` —— CI 流水线
-
-| 文件 | 作用 | 触发条件 |
-|---|---|---|
-| `workflows/ci.yml` | **纯逻辑闸门**：装 .NET SDK → build → test → 生成物/配置表/各体检工具 → 适配层形状校验。无需 Unity 授权。 | `push` 到 main/master、`pull_request`、手动 |
-| `workflows/unity-gated.yml` | **Unity 闸门**：场景生成 + EditMode + PlayMode + 出包。 | 仅手动，且需仓库变量 `UNITY_CI_ENABLED == 'true'` |
-
-`unity-gated.yml` 默认不跑的原因写在它自己的文件头：Unity 需要授权（托管 runner 上没有 license）、一次跑 20~40 分钟。启用方式有两种——配 `UNITY_LICENSE` / `UNITY_EMAIL` / `UNITY_PASSWORD` 走 game-ci，或改 `runs-on` 用装了 Unity 的自建 runner。
 
 ## 四、核心设计决策（为什么这么定）
 
