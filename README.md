@@ -36,7 +36,50 @@ pwsh unity/tools/build-player.ps1
 
 > 闸门的**层号与耗时以 `tools/verify-all.ps1` 脚本自身打印为准**，本文不复述层数——工具链在加层，文档写死必然对不上。
 
-## 三、目录地图
+### `tools/verify-all.ps1` 是干什么的
+
+**一句话**：本地版的"提交前体检"——一条命令按"越靠后越贵"的顺序跑完全部**不需要 Unity**的闸门，任一层失败立即中止并打印失败层名。
+
+```powershell
+pwsh tools/verify-all.ps1            # 离线闸门（编译/测试/生成物/数据体检/适配层形状）
+pwsh tools/verify-all.ps1 -Unity     # 追加第 13 层：真 Unity 场景生成 + EditMode + PlayMode
+```
+
+- **通过判据只有一条**：退出码 `0` 且末尾打印「全部闸门通过」。CI 也靠退出码判定。
+- **它跑什么**：`dotnet build` → `dotnet test` → `viewgen --all` → `tablegen --check` → 各体检工具（tablecheck / loccheck / opcheck / wavecheck / locconvert / skillcheck / analyticscheck）→ `check-adapter-compile.ps1`（Unity 适配层形状桩编译，不需要装 Unity）→ 可选的真 Unity 层。
+- **它和 CI 的关系**：`ci.yml` 跑的是**同一组离线闸门**，但目前是两份各自维护的清单（YAML 里逐条写 vs 脚本里逐条写），加新体检工具时两处都要改。
+- **它跑不了的**：渲染观感、UI 布局、手感、动画时序——这些只能人眼验收。
+
+> **关于 `tablegen --verify-against`**：这个参数看起来像"额外校验"，实际行为是**先按 JSON 重新导出并覆盖目标目录，再比对**——
+> 所以它永远返回一致，属于自证，不能当校验用。真正的漂移检测是 `--check`（只读比对、不写盘，漂移返回退出码 1），
+> 它默认就覆盖 `unity/Assets/StreamingAssets/AIFrameworkDemo` 与 `src/Adapters/AIFramework.Adapters.Console/DemoTables` 两个目标目录。
+> CI 里原有的两条 `--verify-against` 步骤已因此移除（既冗余，又会在 CI 里改写工作区文件）。
+
+## 三、仓库结构
+
+根目录每个条目都在下面，**没有省略**：
+
+```
+src/                          纯逻辑源码 + 两个适配层（见下方展开）
+tests/                        纯逻辑测试 + ArchTests 架构守卫 + Unity EditMode/PlayMode 测试
+tools/                        verify-all.ps1 / new-slice.ps1 / viewgen / tablegen 及各类体检工具
+tables/                       配置表源 JSON（经 tablegen 导出为 .bin）
+unity/                        Unity 工程（完整可打开；场景与脚本都在这里）
+Doc/                          架构总纲 / 切片规范 / 玩法卡带索引 / HybridCLR 方案 / 路线图 / 验证证据
+
+.github/                      GitHub Actions 工作流（见 §3.2）
+artifacts/                    构建产物统一出口，不入库（见 §3.1）
+build/                        netstandard2.1 的 IsExternalInit 垫片，由 Directory.Build.targets 链接进工程
+
+AIFramework.Pure.sln          纯逻辑解决方案（不含 Unity 侧）
+Directory.Build.props         全局编译基线（LangVersion 9 / Nullable / 警告即错误）+ 产物重定向
+Directory.Build.targets       按目标框架追加编译项（目前只有那个垫片）
+AGENTS.md                     工程宪法：分层拓扑、红线、AI 施工流，改代码前必读
+README.md                     本文件
+.gitignore                    忽略构建产物、IDE 文件、Unity 缓存
+```
+
+`src/` 展开：
 
 ```
 src/
@@ -50,13 +93,39 @@ src/
   AIFramework.Analyzer/       编译守卫 AIF001~AIF004
   Adapters/Console/           无头适配（冒烟、卡带巡礼、E2E 场景、GM 控制台）
   Adapters/Unity/             引擎端口实现 + 场景绑定 + 视图 Binder（Unity 内嵌包）
-unity/                        Unity 工程（场景 + 场景生成器 + Editor 流水线脚本）
-tests/                        纯逻辑测试 + ArchTests 架构守卫 + Unity EditMode/PlayMode
-tools/                        verify-all / new-slice / viewgen / tablegen 及各类体检工具
-Doc/                          架构总纲 / 切片规范与验证流 / 玩法卡带索引 / HybridCLR 方案 / 路线图
 ```
 
 > 目录树只列**职责**，不列条目数——具体有多少切片/场景/表，看 `Doc/06` 与 `tables/` 目录本身。
+
+### 3.1 `artifacts/` —— 构建产物，不入库，可随时删
+
+`dotnet build` 的 `bin/`、`obj/` 全部落在这里，由 `Directory.Build.props` 强制重定向：
+
+```xml
+<BaseIntermediateOutputPath>…/artifacts/obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
+<BaseOutputPath>…/artifacts/bin/$(MSBuildProjectName)/</BaseOutputPath>
+```
+
+**为什么必须重定向**：Unity 会把本地 `file:` 包目录（`src/AIFramework.*`）里的所有文件当资源导入。若 `bin/`、`obj/` 留在各工程目录下，Unity 会重复导入编译产物，可能报重复程序集。
+
+| 情况 | 说明 |
+|---|---|
+| 是否入库 | **否**，`.gitignore` 整目录忽略（`git ls-files artifacts` 返回 0） |
+| 能否删除 | **能**，整目录删掉即可，下次 `dotnet build` 自动重建 |
+| 体积 | 会涨到上百 MB，属正常；不定期清理不影响任何闸门 |
+| 其他内容 | 历史上手工验证留下的 `tablegen-tamper/`、`tablegen-verify/`（`tablegen --out` 产物）与若干调试 `.log`，都是可丢弃的 |
+
+### 3.2 `.github/` —— CI 流水线
+
+| 文件 | 作用 | 触发条件 |
+|---|---|---|
+| `workflows/ci.yml` | **纯逻辑闸门**：装 .NET SDK → build → test → 生成物/配置表/各体检工具 → 适配层形状校验。无需 Unity 授权。 | `push` 到 main/master、`pull_request`、手动 |
+| `workflows/unity-gated.yml` | **Unity 闸门**：场景生成 + EditMode + PlayMode + 出包。 | 仅手动，且需仓库变量 `UNITY_CI_ENABLED == 'true'` |
+
+`unity-gated.yml` 默认不跑的原因写在它自己的文件头：Unity 需要授权（托管 runner 上没有 license）、一次跑 20~40 分钟。启用方式有两种——配 `UNITY_LICENSE` / `UNITY_EMAIL` / `UNITY_PASSWORD` 走 game-ci，或改 `runs-on` 用装了 Unity 的自建 runner。
+
+> **已知重复**：`ci.yml` 与 `tools/verify-all.ps1` 跑的是同一组离线闸门，但步骤分别写在 YAML 和脚本里，
+> 加新的体检工具时**两处都要改**，否则会漏。（`ci.yml` 里不再有 `--verify-against` 步骤，原因见 §2。）
 
 ## 四、核心设计决策（为什么这么定）
 
