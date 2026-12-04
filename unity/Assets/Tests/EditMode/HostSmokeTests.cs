@@ -5,6 +5,7 @@ using AIFramework.Contracts.Localization;
 using AIFramework.Contracts.Meta;
 using AIFramework.Contracts.Services;
 using AIFramework.Contracts.Numerics;
+using AIFramework.Demo.Editor;
 using AIFramework.Features.DailySignIn;
 using AIFramework.Features.Localization;
 using AIFramework.Features.Mail;
@@ -286,22 +287,38 @@ namespace AIFramework.Tests.EditMode
             bool rejectedDiagonal = input.TrySwap(0, 0, 1, 1);
             Assert.IsFalse(rejectedDiagonal, "对角交换应被拒绝。");
 
-            // 扫一遍找到一次有效交换；找不到就让内核走完步数（防御性，避免死循环）。
+            // 扫一遍找到一次有效交换；死局就洗牌，直到对局结束。
+            // <b>横纵都要扫</b>：内核的 TryShuffle 只在"横+纵可行手总数为 0"时放行，
+            // 只扫横向会出现"横向无解、洗牌又被拒"的僵局，循环既不推进步数也不换局面，
+            // 最后卡在保护上限上——7 色棋盘让这种局面从罕见变成常态。
             int guard = 0;
             while (!session.IsFinished && guard++ < 200)
             {
                 bool swapped = false;
                 for (int y = 0; y < view.Height && !swapped; y++)
                 {
-                    for (int x = 0; x + 1 < view.Width && !swapped; x++)
+                    for (int x = 0; x < view.Width && !swapped; x++)
                     {
-                        swapped = input.TrySwap(x, y, x + 1, y);
+                        if (x + 1 < view.Width && input.TrySwap(x, y, x + 1, y))
+                        {
+                            swapped = true;
+                            break;
+                        }
+
+                        if (y + 1 < view.Height && input.TrySwap(x, y, x, y + 1))
+                        {
+                            swapped = true;
+                        }
                     }
                 }
 
                 if (!swapped)
                 {
-                    session.Step(1f / 60f);
+                    // 死局洗牌（消耗 1 步）；被拒说明级联还没结算完，那就推进一级。
+                    if (!input.TryShuffle())
+                    {
+                        session.Step(1f / 60f);
+                    }
                 }
             }
 
@@ -313,34 +330,29 @@ namespace AIFramework.Tests.EditMode
     /// <summary>场景资产守卫：Build Settings 必须按启动顺序包含全部演示场景。</summary>
     public sealed class SceneAssetTests
     {
-        private static readonly string[] ExpectedScenes =
+        /// <summary>
+        /// 期望场景清单<b>直接取 <see cref="SceneCatalog.All"/></b>，不再本地抄一份。
+        /// <para>
+        /// 早期这里手写了 25 条路径，与生成清单、校验清单、Build Settings 清单互为第 4、5 份副本；
+        /// 加场景时只改一处，这条测试就会因为"数量对不上/顺序对不上"而红，
+        /// 但它红的原因是"副本过期"，不是"真的有问题"——假阳性。
+        /// 改成读同一张表后，这条测试守住的是真正该守的东西：
+        /// <b>Build Settings 的实际写入结果与登记表一致且顺序不变</b>。
+        /// </para>
+        /// </summary>
+        private static string[] ExpectedScenes
         {
-            "Assets/AIFrameworkDemo/Scenes/BootScene.unity",
-            "Assets/AIFrameworkDemo/Scenes/LobbyScene.unity",
-            "Assets/AIFrameworkDemo/Scenes/CardBattleScene.unity",
-            "Assets/AIFrameworkDemo/Scenes/Match3Scene.unity",
-            "Assets/AIFrameworkDemo/Scenes/TowerDefenseScene.unity",
-            "Assets/AIFrameworkDemo/Scenes/ArenaScene.unity",
-            "Assets/AIFrameworkDemo/Scenes/IdleScene.unity",
-            "Assets/AIFrameworkDemo/Scenes/GachaScene.unity",
-            "Assets/AIFrameworkDemo/Scenes/PuzzleScene.unity",
-            "Assets/AIFrameworkDemo/Scenes/TetrisScene.unity",
-            "Assets/AIFrameworkDemo/Scenes/AutoChessScene.unity",
-            "Assets/AIFrameworkDemo/Scenes/RhythmScene.unity",
-            "Assets/AIFrameworkDemo/Scenes/BulletHellScene.unity",
-            "Assets/AIFrameworkDemo/Scenes/RunnerScene.unity",
-            "Assets/AIFrameworkDemo/Scenes/PlatformerScene.unity",
-            "Assets/AIFrameworkDemo/Scenes/RoguelikeScene.unity",
-            "Assets/AIFrameworkDemo/Scenes/BoardGameScene.unity",
-            "Assets/AIFrameworkDemo/Scenes/TacticsScene.unity",
-            "Assets/AIFrameworkDemo/Scenes/MergeScene.unity",
-            "Assets/AIFrameworkDemo/Scenes/AsyncPvpScene.unity",
-            "Assets/AIFrameworkDemo/Scenes/TycoonScene.unity",
-            "Assets/AIFrameworkDemo/Scenes/IdleRpgScene.unity",
-            "Assets/AIFrameworkDemo/Scenes/DemoScene.unity",
-            "Assets/AIFrameworkDemo/Scenes/MonopolyScene.unity",
-            "Assets/AIFrameworkDemo/Scenes/VisualNovelScene.unity"
-        };
+            get
+            {
+                var paths = new string[SceneCatalog.All.Length];
+                for (int i = 0; i < SceneCatalog.All.Length; i++)
+                {
+                    paths[i] = SceneCatalog.All[i].AssetPath;
+                }
+
+                return paths;
+            }
+        }
 
         [Test]
         public void BuildSettings_ContainsAllDemoScenes_InOrder()

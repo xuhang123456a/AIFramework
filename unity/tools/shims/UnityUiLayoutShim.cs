@@ -78,16 +78,44 @@ namespace UnityEngine
         public int sortingOrder;
     }
 
-    /// <summary>画布缩放。</summary>
+    /// <summary>
+    /// 画布缩放（形状桩）。
+    /// <para>
+    /// <b>为什么必须把枚举补成嵌套类型而不是 int</b>：真实 Unity 里 <c>uiScaleMode</c> 与
+    /// <c>screenMatchMode</c> 的类型分别是 <c>CanvasScaler.ScaleMode</c> 和
+    /// <c>CanvasScaler.ScreenMatchMode</c>。桩若退化成 <c>int</c>，建场景脚本里
+    /// <c>scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize</c> 这种真实写法就编不过，
+    /// 而"为了编过而改成 int"又会造出真实 Unity 没有的 API——形状校验的全部意义就是拦住这两类偏差。
+    /// </para>
+    /// </summary>
     public class CanvasScaler : MonoBehaviour
     {
+        /// <summary>缩放模式（与真实 Unity 同名同序）。</summary>
+        public enum ScaleMode
+        {
+            ConstantPixelSize = 0,
+            ScaleWithScreenSize = 1,
+            ConstantPhysicalSize = 2
+        }
+
+        /// <summary>参考分辨率下的屏幕匹配模式（与真实 Unity 同名同序）。</summary>
+        public enum ScreenMatchMode
+        {
+            MatchWidthOrHeight = 0,
+            Expand = 1,
+            Shrink = 2
+        }
+
+        /// <summary>缩放模式。</summary>
+        public ScaleMode uiScaleMode;
+
         /// <summary>参考分辨率。</summary>
         public Vector2 referenceResolution;
 
         /// <summary>屏幕匹配模式。</summary>
-        public int screenMatchMode = 0;
+        public ScreenMatchMode screenMatchMode;
 
-        /// <summary>匹配权重。</summary>
+        /// <summary>匹配权重（0 = 按宽度，1 = 按高度，0.5 = 折中）。</summary>
         public float matchWidthOrHeight;
     }
 

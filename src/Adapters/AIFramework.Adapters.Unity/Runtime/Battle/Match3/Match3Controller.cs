@@ -21,7 +21,9 @@ namespace AIFramework.Adapters.Unity.Battle
     /// </para>
     /// <para>
     /// <b>操作</b>：点第一格记锚点，点第二格调用 <see cref="IMatch3Input.TrySwap"/>；交换被内核拒绝
-    /// （不相邻/换完不消除）时把锚点移到新格，玩家不必重新点两下。
+    /// （不相邻/换完不消除）时把锚点移到新格，玩家不必重新点两下。死局时状态行会提示可洗牌，
+    /// 洗牌按钮经 <see cref="RequestShuffle"/> 走 <see cref="IMatch3Input.TryShuffle"/>，
+    /// <b>是否允许洗仍由内核判定</b>。
     /// </para>
     /// </summary>
     [DisallowMultipleComponent]
@@ -124,6 +126,7 @@ namespace AIFramework.Adapters.Unity.Battle
             if (hud != null)
             {
                 hud.OnCellClicked += HandleCellClicked;
+                hud.OnShuffleClicked += RequestShuffle;
                 hud.Render(_readView);
             }
 
@@ -185,6 +188,7 @@ namespace AIFramework.Adapters.Unity.Battle
             if (view != null)
             {
                 view.OnCellClicked -= HandleCellClicked;
+                view.OnShuffleClicked -= RequestShuffle;
             }
 
             _session = null;
@@ -243,6 +247,42 @@ namespace AIFramework.Adapters.Unity.Battle
             // 这次不成：把锚点挪到刚点的格子上，玩家下一次点击即可与它配对。
             _selectedX = x;
             _selectedY = y;
+        }
+
+        /// <summary>
+        /// 洗牌意图（洗牌按钮调用）。<b>本类不判断"是不是死局"</b>——<see cref="IMatch3Input.TryShuffle"/>
+        /// 的契约已经把拒绝条件写死（对局结束 / 级联未结算完 / 当前并非死局），这里再判一遍就是第二套规则。
+        /// 只做两件适配层该做的事：把结果落成日志，并在成功后清掉锚点（洗牌后原来的两格已无意义）。
+        /// </summary>
+        public void RequestShuffle()
+        {
+            if (_finished)
+            {
+                return;
+            }
+
+            IMatch3Input? input = _input;
+            if (input == null)
+            {
+                return;
+            }
+
+            bool shuffled = input.TryShuffle();
+            ClearSelection();
+
+            if (!shuffled)
+            {
+                // 不做成 Error 级：玩家在非死局点到洗牌按钮是正常操作，冒烟测试把 Error 当失败。
+                AIFrameworkUnityHost? host = _host;
+                if (host != null)
+                {
+                    host.Log.Info("[Match3] 洗牌被内核拒绝（非死局或正在消解），本步无变化。");
+                }
+
+                return;
+            }
+
+            RenderHud();
         }
 
         /// <summary>渲染一次棋盘（会话可能已被销毁，故先取本地副本）。</summary>

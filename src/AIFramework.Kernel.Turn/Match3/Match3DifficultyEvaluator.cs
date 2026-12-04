@@ -69,8 +69,15 @@ namespace AIFramework.Kernel.Turn.Match3
     /// </summary>
     public static class Match3DifficultyEvaluator
     {
-        /// <summary>有效颜色数（0 表示空位；1..colorCount 为颜色）。</summary>
-        public const int DefaultColorCount = 5;
+        /// <summary>
+        /// 有效颜色数（0 表示空位；1..colorCount 为颜色）。
+        /// <para>
+        /// <b>必须与内核的 <c>Match3Board.ColorCount</c> 保持一致</b>：评估器与内核各持一份口径时，
+        /// 一旦内核改色数而这里没跟，颜色占比统计就会把高编号颜色全算成"越界"而漏计，
+        /// 难度报告会凭空变好看。两者的一致性由测试对账（见 Match3UpgradeTests）。
+        /// </para>
+        /// </summary>
+        public const int DefaultColorCount = 7;
 
         /// <summary>评估一张棋盘。</summary>
         /// <param name="cells">行优先网格（长度 = width*height；0 表示空位，1..colorCount 为颜色）。</param>

@@ -24,7 +24,14 @@ namespace AIFramework.Core.Tests.Kernel
 
         private const int TargetScore = 1000;
 
+        /// <summary>每格基础分（第 1 级连消按 1 倍计，即每格 10 分）。</summary>
         private const int ScorePerGem = 10;
+
+        /// <summary>宝石颜色种类数（合法格值 <c>1..ColorCount</c>）。</summary>
+        private const int ColorCount = 7;
+
+        /// <summary>连击倍率上限：第 n 级连消按 <c>min(n, 6)</c> 倍计分。</summary>
+        private const int MaxComboMultiplier = 6;
 
         // ── 初始状态 ────────────────────────────────────────────────────
 
@@ -52,7 +59,22 @@ namespace AIFramework.Core.Tests.Kernel
             Assert.Equal(Width * Height, cells.Length);
             foreach (int gem in cells)
             {
-                Assert.InRange(gem, 1, 5);
+                Assert.InRange(gem, 1, ColorCount);
+            }
+        }
+
+        [Fact]
+        public void Constructor_ColorCount_MatchesBoardCapacity()
+        {
+            // 颜色种类是玩法参数（7 色比 5 色更难凑三连），视图层按它挑贴图，必须与格值域一致。
+            Match3World world = CreateWorld(1);
+
+            Assert.Equal(ColorCount, world.ColorCount);
+
+            // 全盘格值不得越过声明出来的颜色数，否则视图层会取到不存在的贴图。
+            foreach (int gem in Snapshot(world))
+            {
+                Assert.InRange(gem, 1, world.ColorCount);
             }
         }
 
@@ -184,12 +206,58 @@ namespace AIFramework.Core.Tests.Kernel
 
             Assert.True(expectedCleared >= 3);
             Assert.Equal(expectedCleared, world.ClearedCount);
+
+            // 第 1 级连消倍率为 1，所以首级仍是"每格 10 分"。
             Assert.Equal(ScorePerGem * expectedCleared, world.Score);
             Assert.Equal(1, world.CascadeDepth);
             Assert.Equal(1, world.ProcessedSteps);
 
             // 清完立刻下落补格：棋盘重新填满，不残留空位。
             Assert.Equal(0, CountEmpty(Snapshot(world)));
+        }
+
+        [Fact]
+        public void Step_SecondLevelCascade_DoublesPerGemScore()
+        {
+            // 连击是收益来源：第 n 级按 n 倍计分（封顶 MaxComboMultiplier）。
+            // 这里找一个能连出二级的种子，逐级核对倍率，而不是只看总分。
+            for (int seed = 1; seed <= 16; seed++)
+            {
+                Match3World world = CreateWorld(seed);
+                if (!TryFindSwap(Snapshot(world), out int x1, out int y1, out int x2, out int y2))
+                {
+                    continue;
+                }
+
+                Assert.True(world.TrySwap(x1, y1, x2, y2));
+
+                int level = 0;
+                while (!world.IsFinished && HasThreeInARow(Snapshot(world)) && level < 8)
+                {
+                    int scoreBefore = world.Score;
+                    int clearedBefore = world.ClearedCount;
+
+                    world.Step(1f);
+                    level++;
+
+                    int clearedDelta = world.ClearedCount - clearedBefore;
+                    int multiplier = level < MaxComboMultiplier ? level : MaxComboMultiplier;
+
+                    // 破冰轮次不推进级数也不加分，因此只对"真的清了宝石"的级别断言倍率。
+                    if (clearedDelta > 0)
+                    {
+                        Assert.Equal(ScorePerGem * multiplier * clearedDelta, world.Score - scoreBefore);
+                        Assert.Equal(level, world.CascadeDepth);
+                    }
+                }
+
+                if (level >= 2)
+                {
+                    return;
+                }
+            }
+
+            Assert.Fail("16 个种子内没有触发过二级连消，无法验证连击倍率。");
         }
 
         [Fact]
@@ -221,13 +289,13 @@ namespace AIFramework.Core.Tests.Kernel
                 // 空位全部集中在顶部，由新宝石填满。
                 for (int y = write; y < Height; y++)
                 {
-                    Assert.InRange(after[(y * Width) + x], 1, 5);
+                    Assert.InRange(after[(y * Width) + x], 1, ColorCount);
                 }
             }
         }
 
         [Fact]
-        public void Step_EachCallScoresTenPerGemAndAdvancesExactlyOneLevel()
+        public void Step_EachCallScoresByComboMultiplierAndAdvancesExactlyOneLevel()
         {
             for (int seed = 1; seed <= 12; seed++)
             {
@@ -235,7 +303,11 @@ namespace AIFramework.Core.Tests.Kernel
 
                 for (int move = 0; move < 3 && !world.IsFinished; move++)
                 {
-                    Assert.True(TryFindSwap(Snapshot(world), out int x1, out int y1, out int x2, out int y2));
+                    if (!TryFindSwap(Snapshot(world), out int x1, out int y1, out int x2, out int y2))
+                    {
+                        break;
+                    }
+
                     Assert.True(world.TrySwap(x1, y1, x2, y2));
 
                     int guard = 0;
@@ -248,9 +320,16 @@ namespace AIFramework.Core.Tests.Kernel
                         world.Step(1f);
 
                         int clearedDelta = world.ClearedCount - clearedBefore;
-                        Assert.True(clearedDelta >= 3);
-                        Assert.Equal(ScorePerGem * clearedDelta, world.Score - scoreBefore);
-                        Assert.Equal(depthBefore + 1, world.CascadeDepth);
+                        if (clearedDelta > 0)
+                        {
+                            // 级数先推进，再按新级数取倍率。
+                            int level = depthBefore + 1;
+                            int multiplier = level < MaxComboMultiplier ? level : MaxComboMultiplier;
+
+                            Assert.True(clearedDelta >= 3);
+                            Assert.Equal(ScorePerGem * multiplier * clearedDelta, world.Score - scoreBefore);
+                            Assert.Equal(level, world.CascadeDepth);
+                        }
                     }
 
                     // 消解结束后棋盘必须没有三连，否则下一个 Step 还会继续消。
@@ -677,7 +756,14 @@ namespace AIFramework.Core.Tests.Kernel
             return HasThreeInARow(copy);
         }
 
-        /// <summary>推演到结束：有可消交换就交换并逐级消解，否则空推（覆盖"无可消交换"的棋盘）。</summary>
+        /// <summary>
+        /// 推演到结束：有可消交换就交换并逐级消解；<b>死局就洗牌</b>（与真实玩家行为一致）。
+        /// <para>
+        /// <b>为什么必须处理死局</b>：7 色棋盘凑三连的概率明显低于 5 色，死局是常态而非异常。
+        /// 死局时既不洗牌也不推进，<c>MovesLeft</c> 永远不会减少，对局会永久卡住——
+        /// 早期版本的辅助函数就是这样在 2000 步保护上限上超时的。
+        /// </para>
+        /// </summary>
         private static void PlayUntilFinished(Match3World world)
         {
             int guard = 0;
@@ -685,7 +771,13 @@ namespace AIFramework.Core.Tests.Kernel
             {
                 if (!TryFindSwap(Snapshot(world), out int x1, out int y1, out int x2, out int y2))
                 {
-                    world.Step(1f);
+                    // 死局：洗牌换局面（消耗 1 步）。洗牌被拒绝说明局面其实还有可行手，
+                    // 那是快照辅助函数与内核口径不一致，必须直接失败而不是空转。
+                    Assert.True(
+                        world.TryShuffle(),
+                        "无可行手却拒绝洗牌：MovesLeft=" + world.MovesLeft
+                        + " AvailableMoveCount=" + world.AvailableMoveCount
+                        + " IsResolving=" + world.IsResolving);
                     continue;
                 }
 

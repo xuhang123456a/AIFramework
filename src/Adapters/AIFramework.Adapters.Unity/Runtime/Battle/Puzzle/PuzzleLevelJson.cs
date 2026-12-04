@@ -40,8 +40,15 @@ namespace AIFramework.Adapters.Unity.Battle
         /// <summary>单边最大尺寸：与内核 <c>PuzzleLevel.MaxSide</c> 对齐（8×8）。</summary>
         public const int MaxSide = 8;
 
-        /// <summary>Resources 下的关卡子目录（<c>Resources.Load</c> 的 key 前缀）。</summary>
-        public const string LevelsFolder = "Levels";
+        /// <summary>
+        /// Resources 下的关卡子目录（<c>Resources.Load</c> 的 key 前缀），<b>按玩法名取</b>：
+        /// <c>unity/Assets/Resources/Puzzle/</c>。
+        /// <para>
+        /// 不能叫 <c>Levels</c>：那是个与玩法无关的泛称，仓库里二十多套玩法都有"关卡"，
+        /// 谁都可能再开一个 <c>Levels</c>，撞名之后靠猜才知道哪个是哪个。
+        /// </para>
+        /// </summary>
+        public const string LevelsFolder = "Puzzle";
 
         /// <summary>关卡 id 前缀。文件名 = 归一化 id + <c>.json</c>，例如 <c>puzzle-demo.json</c>。</summary>
         public const string IdPrefix = "puzzle-";
@@ -49,7 +56,7 @@ namespace AIFramework.Adapters.Unity.Battle
         /// <summary>关卡文件后缀。</summary>
         public const string FileExtension = ".json";
 
-        /// <summary>示例关卡的 id（完整 id 含前缀），对应 <c>Resources/Levels/puzzle-demo.json</c>。</summary>
+        /// <summary>示例关卡的 id（完整 id 含前缀），对应 <c>Resources/Puzzle/puzzle-demo.json</c>。</summary>
         public const string DemoId = IdPrefix + "demo";
 
         /// <summary>墙：不可站立、不可推入。</summary>
@@ -269,7 +276,7 @@ namespace AIFramework.Adapters.Unity.Battle
             return NormalizeId(id) + FileExtension;
         }
 
-        /// <summary><c>Resources.Load</c> 用的 key（不含扩展名），例如 <c>Levels/puzzle-demo</c>。</summary>
+        /// <summary><c>Resources.Load</c> 用的 key（不含扩展名），例如 <c>Puzzle/puzzle-demo</c>。</summary>
         /// <param name="id">裸 id 或完整 id。</param>
         /// <returns>资源 key。</returns>
         public static string ResourceNameFor(string? id)
@@ -277,7 +284,7 @@ namespace AIFramework.Adapters.Unity.Battle
             return LevelsFolder + "/" + NormalizeId(id);
         }
 
-        /// <summary>按数字关卡 ID 推出资源 key（与 <c>PuzzleController</c> 的内置关卡编号对应），例如 <c>Levels/puzzle-3</c>。</summary>
+        /// <summary>按数字关卡 ID 推出资源 key（与 <c>PuzzleController</c> 的内置关卡编号对应），例如 <c>Puzzle/puzzle-3</c>。</summary>
         /// <param name="levelId">关卡编号。</param>
         /// <returns>资源 key。</returns>
         public static string ResourceNameForLevel(int levelId)

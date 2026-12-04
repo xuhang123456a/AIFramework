@@ -40,7 +40,7 @@ namespace AIFramework.Adapters.Unity.Battle
     /// </para>
     /// <para>
     /// <b>关卡 JSON（T5-9）</b>：<see cref="Awake"/> 里先按 <see cref="puzzleDataFile"/>（可配）→
-    /// <c>Levels/puzzle-&lt;levelId&gt;</c> → <c>Levels/puzzle-demo</c> 的顺序找
+    /// <c>Puzzle/puzzle-&lt;levelId&gt;</c> → <c>Puzzle/puzzle-demo</c> 的顺序找
     /// <c>Resources</c> 下的关卡 JSON，解析并校验（格式见 <see cref="PuzzleLevelJson"/>）。
     /// 通过 → <b>直接用该布局建会话</b>（见上）；缺失/非法/内核拒绝 → <c>Log.Warn</c> 并回退内置关卡，
     /// 绝不让玩法崩。
@@ -95,8 +95,8 @@ namespace AIFramework.Adapters.Unity.Battle
         [SerializeField] private int randomSeed = 20261120;
 
         /// <summary>
-        /// 关卡 JSON 的 <c>Resources</c> 名（可配）。可写 <c>puzzle-demo</c> 或 <c>Levels/puzzle-demo</c>；
-        /// 留空时按关卡 ID 推导 <c>Levels/puzzle-&lt;levelId&gt;</c>，再退到示例 <c>Levels/puzzle-demo</c>。
+        /// 关卡 JSON 的 <c>Resources</c> 名（可配）。可写 <c>puzzle-demo</c> 或 <c>Puzzle/puzzle-demo</c>；
+        /// 留空时按关卡 ID 推导 <c>Puzzle/puzzle-&lt;levelId&gt;</c>，再退到示例 <c>Puzzle/puzzle-demo</c>。
         /// </summary>
         [SerializeField] private string puzzleDataFile = string.Empty;
 
@@ -467,7 +467,7 @@ namespace AIFramework.Adapters.Unity.Battle
 
         /// <summary>
         /// 按优先级找关卡 JSON 的 <c>Resources</c> 名：<see cref="puzzleDataFile"/>（显式配置）→
-        /// <c>Levels/puzzle-&lt;levelId&gt;</c>（按关卡编号）→ <c>Levels/puzzle-demo</c>（示例兜底）。
+        /// <c>Puzzle/puzzle-&lt;levelId&gt;</c>（按关卡编号）→ <c>Puzzle/puzzle-demo</c>（示例兜底）。
         /// </summary>
         /// <param name="level">已夹取到 1..3 的关卡 ID。</param>
         /// <returns>资源名；一个都不存在时返回 <c>null</c>。</returns>
@@ -476,7 +476,7 @@ namespace AIFramework.Adapters.Unity.Battle
             string configured = puzzleDataFile == null ? string.Empty : puzzleDataFile.Trim();
             if (configured.Length > 0)
             {
-                // 允许两种写法："puzzle-demo" 与 "Levels/puzzle-demo"。
+                // 允许两种写法："puzzle-demo" 与 "Puzzle/puzzle-demo"。
                 return configured.IndexOf('/') >= 0 ? configured : PuzzleLevelJson.ResourceNameFor(configured);
             }
 

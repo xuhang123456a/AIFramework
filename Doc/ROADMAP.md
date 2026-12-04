@@ -35,7 +35,7 @@
 | T1-1 | `Boot` | 启动/装配/加载 | Bootstrap | 装配入口、场景切换、存档加载、日志导出 | [x] BootScene + BootController + UnitySceneDirector；PlayMode 冒烟通过 |
 | T1-2 | `Lobby` | 大厅/主城 | Core + Features | 背包/商店/任务/邮件/红点/弹窗队列/签到/本地化/23 场景导航 | [x] LobbyScene（258KB）+ 全部 HUD/Presenter；PlayMode 验证 |
 | T1-3 | `CardBattle` | 回合卡牌 | Kernel.Turn（通用化） | 抽牌/能量/出牌/回合状态机/结算 | [x] 内核 + 测试 + CardBattleScene |
-| T1-4 | `Match3` | 三消 | Kernel.Turn 棋盘变体 | 网格状态/消除/连击/目标步数 | [x] 内核 + 测试 + Match3Scene |
+| T1-4 | `Match3` | 三消 | Kernel.Turn 棋盘变体 | 网格状态/消除/连击/目标步数 | [x] 内核 + 测试 + Match3Scene；M53 升级为 7 色/覆冰/连击评级/死局洗牌/精灵表现层 |
 | T1-5 | `RealtimeArena` | MOBA/ARPG 向 | Kernel.Realtime | 技能时间轴/弹幕/位移/打断/固定步长/回放 | [x] ArenaScene + RealtimeSceneBinder + 回放比对 |
 | T1-6 | `TowerDefense` | 塔防 | **双内核共存** | Meta 建造 + Realtime 战斗，验证多卡带隔离 | [x] 切片 + TowerDefenseController + 场景 |
 | T1-7 | `IdleTycoon` | 放置/经营 | Meta + ITimeProvider | 离线收益/升级曲线/时间快进断言 | [x] 切片 + IdlePresenter + IdleScene |

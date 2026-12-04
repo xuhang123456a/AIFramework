@@ -38,6 +38,15 @@ namespace UnityEngine.UI
 
         /// <summary>是否参与射线检测。</summary>
         public bool raycastTarget = true;
+
+        /// <summary>
+        /// 该控件自身的 <see cref="RectTransform"/>（<b>追加桩</b>）：真实 Unity 里 <c>Graphic.rectTransform</c>
+        /// 是只读属性，就是 <c>GetComponent&lt;RectTransform&gt;()</c> 的缓存。进度条要靠它改 <c>anchorMax</c>。
+        /// </summary>
+        public RectTransform rectTransform
+        {
+            get { return (RectTransform)transform; }
+        }
     }
 
     /// <summary>文本控件。</summary>
@@ -59,11 +68,57 @@ namespace UnityEngine.UI
         public float lineSpacing = 1f;
     }
 
-    /// <summary>图片控件。</summary>
+    /// <summary>
+    /// 图片控件。
+    /// <para>
+    /// <b><c>sprite</c> 的类型必须是 <see cref="Sprite"/></b>：真实 Unity 里它是 <c>public Sprite sprite</c>。
+    /// 早期桩写成 <c>UnityEngine.Object?</c> 只是"够编译"，反而掩盖了"把 Texture2D / Material 赋给
+    /// sprite"这类真机上编不过的错误——形状桩的意义就是让这类错误在离线就暴露。
+    /// </para>
+    /// </summary>
     public class Image : Graphic
     {
-        /// <summary>精灵（未使用，保留形状）。</summary>
-        public UnityEngine.Object? sprite;
+        /// <summary>精灵（null = 不绘制任何图）。</summary>
+        public Sprite? sprite;
+
+        /// <summary>是否保留宽高比（九宫格/进度条填充图通常关掉，让图随容器拉伸）。</summary>
+        public bool preserveAspect;
+
+        /// <summary>绘制类型（Simple / Sliced / Tiled / Filled）。</summary>
+        public Type type;
+
+        /// <summary>填充比例（仅 <see cref="Type.Filled"/> 生效，0~1）。</summary>
+        public float fillAmount = 1f;
+
+        /// <summary>填充方式（仅 <see cref="Type.Filled"/> 生效）。</summary>
+        public FillMethod fillMethod;
+
+        /// <summary>填充原点（仅 <see cref="Type.Filled"/> 生效）。</summary>
+        public int fillOrigin;
+
+        /// <summary>
+        /// 绘制类型（形状桩）：与真实 Unity 同名同序。
+        /// <b>本仓的进度条刻意不用 <see cref="Type.Filled"/></b>——Filled 需要美术资源按"填充图"切好
+        /// （<c>spriteBorder</c>/<c>fillAmount</c> 语义），而 <c>bar_fill_*</c> 是普通拉伸图；
+        /// 用锚点伸缩能保持圆角与高光不被横向压扁。
+        /// </summary>
+        public enum Type
+        {
+            Simple = 0,
+            Sliced = 1,
+            Tiled = 2,
+            Filled = 3
+        }
+
+        /// <summary>填充方式（形状桩）：与真实 Unity 同名同序。</summary>
+        public enum FillMethod
+        {
+            Horizontal = 0,
+            Vertical = 1,
+            Radial90 = 2,
+            Radial180 = 3,
+            Radial360 = 4
+        }
     }
 
     /// <summary>可交互控件基类。</summary>

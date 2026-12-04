@@ -186,6 +186,16 @@ namespace UnityEngine
         {
             return null!;
         }
+
+        /// <summary>
+        /// 按名字查子节点（<b>追加桩</b>，真实 Unity 同名同签名，找不到返回 null）。
+        /// 三消格子模板要把「宝石层 / 覆冰层」做成两个具名子图，靠它一次性取到；桩恒返回 null，
+        /// 因此离线只能证明"调用形状对"，真正取不取得到仍需真机验收。
+        /// </summary>
+        public Transform Find(string n)
+        {
+            return null!;
+        }
     }
 
     public class Collider : Component
@@ -213,6 +223,18 @@ namespace UnityEngine
             this.b = b;
             this.a = a;
         }
+
+        /// <summary>纯白（<b>追加桩</b>）：三消宝石贴图自带颜色，<c>Image.color</c> 必须保持纯白才不会二次着色。</summary>
+        public static Color white
+        {
+            get { return new Color(1f, 1f, 1f, 1f); }
+        }
+
+        /// <summary>全透明（<b>追加桩</b>）：覆冰层靠 alpha 表达厚度，需要一个已知的基准色。</summary>
+        public static Color clear
+        {
+            get { return new Color(0f, 0f, 0f, 0f); }
+        }
     }
 
     /// <summary>内置图元类型。</summary>
@@ -238,6 +260,19 @@ namespace UnityEngine
 
     /// <summary>字体资产（形状桩）。</summary>
     public class Font : Object
+    {
+    }
+
+    /// <summary>
+    /// 精灵（形状桩）。<b>真实层级就是 <c>Sprite : Object</c></b>，因此必须能被
+    /// <see cref="Resources.Load{T}(string)"/> 的泛型约束接受。
+    /// <para>
+    /// 桩里给一个无参构造是刻意的：真机上的 <c>Sprite</c> 只能由 <c>Sprite.Create</c> 或资源导入产生，
+    /// 但离线桩的 <c>Resources.Load</c> 靠 <c>new T()</c> 返回实例；形状校验只关心"类型存在、
+    /// 能作为 <c>Resources.Load</c> 的类型实参、能赋给 <c>Image.sprite</c>"，不复制实例化规则。
+    /// </para>
+    /// </summary>
+    public class Sprite : Object
     {
     }
 

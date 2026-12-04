@@ -262,7 +262,19 @@ namespace AIFramework.Adapters.Console
             GrantLoots(result);
         }
 
-        /// <summary>三消冒烟：按固定顺序尝试相邻交换，读取 <see cref="IMatch3ReadView"/> 打印棋盘状态。</summary>
+        /// <summary>
+        /// 三消冒烟：按固定顺序尝试相邻交换，读取 <see cref="IMatch3ReadView"/> 打印棋盘状态。
+        /// <para>
+        /// <b>横纵两个方向都要扫</b>：早期版本只扫横向，而 <see cref="IMatch3Input.TryShuffle"/> 是按
+        /// "横+纵可行手总数为 0"才放行的。当盘面只剩纵向可行手时，横向扫不到、洗牌又被拒，
+        /// 循环既推进不了步数也换不了局面，会一路空转到保护上限，
+        /// 最后 <c>EndAndCollect</c> 抛出"对局尚未结束"——一个看似"跑完了"的假成功。
+        /// </para>
+        /// <para>
+        /// <b>死局必须洗牌</b>：7 色棋盘凑三连的概率远低于 5 色，死局是常态；
+        /// 只空推不减步数，对局永远结束不了。
+        /// </para>
+        /// </summary>
         private void RunMatch3Sandbox()
         {
             var init = new GameplayInitData(1, 20261120, 0);
@@ -271,30 +283,68 @@ namespace AIFramework.Adapters.Console
             var view = (IMatch3ReadView)session;
             var input = (IMatch3Input)session;
             int guard = 0;
+            int shuffles = 0;
 
             while (!session.IsFinished && guard++ < 200)
             {
-                bool swapped = false;
-                for (int y = 0; y < view.Height && !swapped; y++)
+                if (TrySwapAnyDirection(input, view))
                 {
-                    for (int x = 0; x + 1 < view.Width && !swapped; x++)
-                    {
-                        swapped = input.TrySwap(x, y, x + 1, y);
-                    }
+                    continue;
                 }
 
-                if (!swapped)
+                // 没有任何可消的相邻交换：先洗牌解开死局（消耗 1 步），再退一步空推推进级联。
+                if (input.TryShuffle())
                 {
-                    // 没有可消的相邻交换：走步进让内核推进级联，直到结束。
+                    shuffles++;
+                }
+                else
+                {
                     session.Step(1f / 60f);
                 }
             }
 
+            if (!session.IsFinished)
+            {
+                // 走到这里说明推演没能收敛：显式报错，不要伪造一个"已结算"的结果。
+                _writer.WriteLine("[Match3] 未在 " + guard + " 步内收敛（分数=" + view.Score
+                    + " 步数=" + view.MovesLeft + " 可行手=" + view.AvailableMoveCount
+                    + " 级联中=" + view.IsResolving + "）。");
+                return;
+            }
+
             GameplayResult result = _host.EndAndCollect();
             _writer.WriteLine("[Match3] 分数=" + view.Score + "/" + view.TargetScore
-                + " 步数=" + view.MovesLeft + " 胜负=" + result.IsVictory
+                + " 步数=" + view.MovesLeft + " 颜色=" + view.ColorCount
+                + " 破冰/清除=" + view.ClearedCount + " 评级=" + view.LastRating
+                + " 进度‰=" + view.ProgressPermille + " 洗牌=" + shuffles
+                + " 胜负=" + result.IsVictory
                 + " 战斗步数=" + result.StepCount + " 战利品=" + DescribeLoots(result));
             GrantLoots(result);
+        }
+
+        /// <summary>
+        /// 按固定顺序找一手可成的交换：先横后纵、从上到下、从左到右。
+        /// 返回值只表示"是否交换成功"，交换失败（构不成三连）不消耗步数，可以继续找下一手。
+        /// </summary>
+        private static bool TrySwapAnyDirection(IMatch3Input input, IMatch3ReadView view)
+        {
+            for (int y = 0; y < view.Height; y++)
+            {
+                for (int x = 0; x < view.Width; x++)
+                {
+                    if (x + 1 < view.Width && input.TrySwap(x, y, x + 1, y))
+                    {
+                        return true;
+                    }
+
+                    if (y + 1 < view.Height && input.TrySwap(x, y, x, y + 1))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
 
         private int RunRealtimeSandbox()
