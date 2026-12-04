@@ -223,8 +223,11 @@ namespace AIFramework.TableGen
 
                 output.WriteLine("--check 通过：" + exports.Count + " 张表 × " + targets.Count + " 个目标目录逐字节一致。");
             }
-            else
+            else if (verifyDirectories.Count == 0)
             {
+                // 只有在"既不 --check、也没有 --verify-against"时才是导出写盘模式。
+                // 给了 --verify-against 就必须保持只读：否则会先把目标目录覆盖成正确内容，
+                // 再去比对，等于自证（历史上就是这么错的，CI 里永远绿）。
                 try
                 {
                     for (int i = 0; i < targets.Count; i++)
@@ -257,6 +260,7 @@ namespace AIFramework.TableGen
                 }
             }
 
+            // 只读比对既有产物目录：绝不写盘，漂移即返回 ExitDrift。
             for (int i = 0; i < verifyDirectories.Count; i++)
             {
                 string verifyTarget = ResolvePath(baseDirectory, verifyDirectories[i]);
@@ -319,7 +323,8 @@ namespace AIFramework.TableGen
             output.WriteLine("                             unity/Assets/StreamingAssets/AIFrameworkDemo");
             output.WriteLine("                             src/Adapters/AIFramework.Adapters.Console/DemoTables");
             output.WriteLine("  --check                  只校验：把 JSON 重新编码并与目标目录逐字节比对（漂移返回 1，不写盘）");
-            output.WriteLine("  --verify-against <dir>   额外与既有产物目录逐字节比对，可重复（迁移期用）");
+            output.WriteLine("  --verify-against <dir>   只读比对指定目录的既有产物，可重复；漂移返回 1，绝不写盘");
+            output.WriteLine("                           （给了本选项即进入只读模式，不会再导出覆盖目标目录）");
             output.WriteLine("  -h, --help               打印本帮助");
             output.WriteLine();
             output.WriteLine("退出码：0 成功 / 1 漂移 / 2 用法或环境错误 / 3 表定义不合法");

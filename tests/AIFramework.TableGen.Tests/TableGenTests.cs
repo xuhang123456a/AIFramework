@@ -543,6 +543,82 @@ namespace AIFramework.TableGen.Tests
             Assert.Equal(TableGenCli.ExitUsage, result.Code);
             Assert.Contains("未知参数", result.Err);
         }
+
+        // ------------------------------------------------------------------
+        // --verify-against 必须只读。
+        // 历史 bug：它跑在导出写盘之后，等于先把目标目录覆盖成正确内容再比对，
+        // 永远返回一致（自证）。CI 里那两条步骤因此从来没有真正校验过任何东西。
+        // ------------------------------------------------------------------
+
+        [Fact]
+        public void VerifyAgainst_AfterSingleByteTamper_FailsAndNamesTable()
+        {
+            using var workspace = new TempWorkspace();
+            workspace.WriteTable("TbTestA.json", TableA);
+            workspace.WriteTable("TbTestB.json", TableB);
+            workspace.RunCli("--tables", workspace.TablesDirectory, "--out", workspace.OutputDirectory);
+
+            string path = Path.Combine(workspace.OutputDirectory, "TbTestB.bin");
+            byte[] bytes = File.ReadAllBytes(path);
+            bytes[bytes.Length - 1] ^= 0xFF;
+            File.WriteAllBytes(path, bytes);
+
+            CliResult result = workspace.RunCli(
+                "--tables", workspace.TablesDirectory,
+                "--out", workspace.OutputDirectory,
+                "--verify-against", workspace.OutputDirectory);
+
+            Assert.Equal(TableGenCli.ExitDrift, result.Code);
+            Assert.Contains("TbTestB", result.Err);
+            Assert.Contains("内容不一致", result.Err);
+        }
+
+        [Fact]
+        public void VerifyAgainst_WhenDrifted_DoesNotRewriteTargetFile()
+        {
+            using var workspace = new TempWorkspace();
+            workspace.WriteTable("TbTestA.json", TableA);
+            workspace.WriteTable("TbTestB.json", TableB);
+            workspace.RunCli("--tables", workspace.TablesDirectory, "--out", workspace.OutputDirectory);
+
+            string path = Path.Combine(workspace.OutputDirectory, "TbTestB.bin");
+            byte[] tampered = File.ReadAllBytes(path);
+            tampered[tampered.Length - 1] ^= 0xFF;
+            File.WriteAllBytes(path, tampered);
+
+            workspace.RunCli(
+                "--tables", workspace.TablesDirectory,
+                "--out", workspace.OutputDirectory,
+                "--verify-against", workspace.OutputDirectory);
+
+            // 关键断言：跑完 --verify-against 之后，被篡改的字节必须原样还在。
+            // 如果这里变回"正确"字节，说明它又把目标目录覆盖了（旧 bug 回归）。
+            byte[] after = File.ReadAllBytes(path);
+            Assert.Equal(tampered, after);
+        }
+
+        [Fact]
+        public void VerifyAgainst_CleanDirectory_PassesWithoutWriting()
+        {
+            using var workspace = new TempWorkspace();
+            workspace.WriteTable("TbTestA.json", TableA);
+            workspace.WriteTable("TbTestB.json", TableB);
+            workspace.RunCli("--tables", workspace.TablesDirectory, "--out", workspace.OutputDirectory);
+
+            string path = Path.Combine(workspace.OutputDirectory, "TbTestA.bin");
+            DateTime before = File.GetLastWriteTimeUtc(path);
+            byte[] beforeBytes = File.ReadAllBytes(path);
+
+            CliResult result = workspace.RunCli(
+                "--tables", workspace.TablesDirectory,
+                "--out", workspace.OutputDirectory,
+                "--verify-against", workspace.OutputDirectory);
+
+            Assert.Equal(TableGenCli.ExitSuccess, result.Code);
+            Assert.Contains("逐字节一致", result.Out);
+            Assert.Equal(beforeBytes, File.ReadAllBytes(path));
+            Assert.Equal(before, File.GetLastWriteTimeUtc(path));
+        }
     }
 
     /// <summary>

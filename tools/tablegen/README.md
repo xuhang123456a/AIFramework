@@ -13,7 +13,7 @@ tables/<Table>.json  ──tablegen──>  unity/Assets/StreamingAssets/AIFrame
 - **消灭手写二进制**：`tools/fixtures` 里一行行 `writer.Write(...)` 改成可读 JSON，改数值不再碰 C#。
 - **两宿主同源**：Console 无头宿主与 Unity 读同一份 `.bin`，杜绝"冒烟过、Unity 里另一套数值"。
 - **漂移可拦截**：`--check` 逐字节比对，改了 JSON 忘导出会被 CI 与 `dotnet test` 同时拦下。
-- **迁移期可证伪**：`--verify-against <dir>` 直接与既有 fixtures 产物比对，本次迁移 12 张表逐字节一致。
+- **迁移期可证伪**：`--verify-against <dir>` 与既有 fixtures 产物**只读**比对（不写盘），本次迁移 12 张表逐字节一致。
 
 ## 二、JSON 格式
 
@@ -104,7 +104,7 @@ dotnet run --project tools/tablegen -- --out artifacts/tables-out
 # 漂移门禁：重新编码并与目标目录逐字节比对，不一致返回 1（CI 用这个）
 dotnet run --project tools/tablegen -- --check
 
-# 迁移期：额外与既有 fixtures 产物比对（可重复）
+# 迁移期：只读比对既有 fixtures 产物（可重复）
 dotnet run --project tools/tablegen -- --verify-against unity/Assets/StreamingAssets/AIFrameworkDemo
 
 # 指定表定义目录（默认 <仓库根>/tables）
@@ -116,12 +116,17 @@ dotnet run --project tools/tablegen -- --tables D:\tmp\tables --out D:\tmp\out -
 | `--tables <dir>` | JSON 源目录，默认 `<仓库根>/tables` |
 | `--out <dir>` | 输出目录，可重复；省略时写两个默认目标 |
 | `--check` | 只校验不写盘：重新编码 → 与目标目录逐字节比对 |
-| `--verify-against <dir>` | 额外与既有产物目录比对，可重复 |
+| `--verify-against <dir>` | 只读比对既有产物目录，可重复；漂移返回 1，**绝不写盘** |
 | `-h` / `--help` | 用法 |
 
 退出码：`0` 成功 / `1` 漂移 / `2` 用法或环境错误 / `3` 表定义不合法（未知列类型、行字段缺失、值类型不匹配等）。
 
 `--check` 除了比对已有 `.bin`，还会抓"目标目录多出 `tables/` 里没有的 `.bin`"（删表忘删产物同样是漂移）。
+
+> **`--verify-against` 是只读的**：一旦给了这个选项就不再进入导出写盘分支。
+> 早期版本不是这样——它跑在导出之后，等于先把目标目录覆盖成正确内容再比对，永远返回一致（自证），
+> CI 里挂着的两条步骤因此从未真正校验过任何东西。现已修正，并由
+> `VerifyAgainst_WhenDrifted_DoesNotRewriteTargetFile` 等 3 条用例锁死行为。
 
 ## 五、与 `tools/fixtures` 的关系
 

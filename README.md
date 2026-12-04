@@ -132,9 +132,9 @@ pwsh tools/verify-all.ps1 -Unity     # 追加真 Unity 层：场景生成 + Edit
 - **它和 CI 的关系**：`ci.yml` 跑的是**同一组离线闸门**，但步骤分别写在 YAML 和脚本里，加新体检工具时两处都要改。
 - **它跑不了的**：渲染观感、UI 布局、手感、动画时序——这些只能人眼验收。
 
-> **`tablegen --verify-against` 是自证，不是校验**：它会**先按 JSON 重新导出并覆盖目标目录，再比对**，所以永远返回一致。
-> 真正的漂移检测是 `--check`（只读比对、不写盘，漂移返回退出码 1），它默认已覆盖 `unity/Assets/StreamingAssets/AIFrameworkDemo`
-> 与 `src/Adapters/AIFramework.Adapters.Console/DemoTables` 两个目录。CI 里原有的两条 `--verify-against` 步骤已因此移除。
+> **配置表漂移检测统一用 `tablegen --check`**：只读比对、不写盘，漂移返回退出码 1，
+> 默认已覆盖 `unity/Assets/StreamingAssets/AIFrameworkDemo` 与 `src/Adapters/AIFramework.Adapters.Console/DemoTables` 两个目录。
+> `--verify-against <dir>` 是同一套只读比对的额外目录版本（迁移期用），同样不写盘。
 
 ## 四、核心设计决策（为什么这么定）
 
