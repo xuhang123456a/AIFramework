@@ -3,10 +3,10 @@ using System;
 using System.Collections.Generic;
 using AIFramework.Contracts.Ai;
 using AIFramework.Contracts.Ports;
-using AIFramework.Core.Ai;
+using AIFramework.Kernel.Turn.AutoChess;
 using Xunit;
 
-namespace AIFramework.Core.Tests.Ai
+namespace AIFramework.Core.Tests.Kernel.AutoChess
 {
     /// <summary>
     /// <see cref="AutoChessAi"/> 的策略契约验收：八条规则（超编卖出 / 凑星 / 补满棋盘 / 升人口 /

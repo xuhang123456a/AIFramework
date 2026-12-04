@@ -15,6 +15,7 @@ using AIFramework.Core.Replay;
 using AIFramework.Core.Save;
 using AIFramework.Core.Testing;
 using AIFramework.Core.Services;
+using AIFramework.Kernel.Turn.Match3;
 using AIFramework.Features.Achievement;
 using AIFramework.Features.ActivitySchedule;
 using AIFramework.Features.DailySignIn;

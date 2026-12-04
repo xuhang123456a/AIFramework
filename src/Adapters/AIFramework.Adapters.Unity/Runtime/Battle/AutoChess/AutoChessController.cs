@@ -5,7 +5,7 @@ using AIFramework.Contracts.Ai;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Gameplay.Turn;
 using AIFramework.Contracts.Meta;
-using AIFramework.Core.Ai;
+using AIFramework.Kernel.Turn.AutoChess;
 using UnityEngine;
 
 namespace AIFramework.Adapters.Unity.Battle
@@ -31,7 +31,7 @@ namespace AIFramework.Adapters.Unity.Battle
     /// <see cref="Update"/> 只做一件事：发现对局结束就收口一次。
     /// </para>
     /// <para>
-    /// <b>AI 接管开关</b>：<c>aiTakesOverRounds</c> 打开后，"开战"会先让 Core 的 <see cref="AutoChessAi"/>
+    /// <b>AI 接管开关</b>：<c>aiTakesOverRounds</c> 打开后，"开战"会先让 <see cref="AutoChessAi"/>
     /// 把备战席交出去，"下一回合"结算后会立刻接手下一轮；AI 的每条决策仍然被翻译成
     /// <see cref="IAutoChessInput"/> 意图，本类不新增任何玩法规则（详见 <see cref="PlaceWithAi"/>）。
     /// </para>

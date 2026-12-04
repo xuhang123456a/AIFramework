@@ -1,8 +1,8 @@
 using System;
-using AIFramework.Core.Services;
+using AIFramework.Kernel.Turn.Match3;
 using Xunit;
 
-namespace AIFramework.Core.Tests.Services
+namespace AIFramework.Core.Tests.Kernel.Match3
 {
     /// <summary>
     /// 三消难度评估：可行手计数（交换后是否成三连）、死局判定、难度分单调性与报告口径。

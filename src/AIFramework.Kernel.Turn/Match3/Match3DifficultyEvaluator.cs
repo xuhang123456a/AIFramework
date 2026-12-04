@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace AIFramework.Core.Services
+namespace AIFramework.Kernel.Turn.Match3
 {
     /// <summary>三消棋盘的难度评估结论。</summary>
     public readonly struct Match3DifficultyReport

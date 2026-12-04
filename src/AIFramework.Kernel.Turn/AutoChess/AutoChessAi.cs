@@ -3,7 +3,7 @@ using System;
 using AIFramework.Contracts.Ai;
 using AIFramework.Contracts.Ports;
 
-namespace AIFramework.Core.Ai
+namespace AIFramework.Kernel.Turn.AutoChess
 {
     /// <summary>
     /// 自走棋 AI 对手的策略大脑：吃一份 <see cref="AutoChessState"/> 快照，吐<b>一个</b> <see cref="AutoChessDecision"/>。
