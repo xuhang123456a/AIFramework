@@ -108,6 +108,8 @@ AIFramework/
 
 `src/` 下 5 个纯逻辑程序集锁 `netstandard2.1` + `LangVersion 9`，零引擎引用，可直接编译进 Unity 与 HybridCLR 热更 DLL；`Adapters.Unity` 以 `file:` 包形式被 `unity/Packages/manifest.json` 引用。
 
+**一个玩法横跨 4 层，用同名子目录镜像**：`Match3/` 会同时出现在 `Contracts/Gameplay/Turn/`、`Kernel.Turn/`、`Adapters/.../Runtime/Battle/`、`tests/Core.Tests/Kernel/` 下，搜索一个玩法时结果按层聚成几坨而不是散在各处。命名空间保持层内扁平（不随目录加深），因此加玩法目录不影响外部 `using`。为什么不能做成"一个玩法一个物理文件夹"，见 [Doc/09](Doc/09_玩法目录归并方案.md)。
+
 ### 3.4 `tools/` —— 验证与生成工具
 
 | 工具 | 作用 |
@@ -156,7 +158,7 @@ pwsh tools/verify-all.ps1 -Unity     # 追加真 Unity 层：场景生成 + Edit
 | [Doc/07 HybridCLR 接入方案](Doc/07_HybridCLR接入方案.md) | 热更边界、接入步骤、验证清单、风险 |
 | [Doc/ROADMAP](Doc/ROADMAP.md) | 分层无限队列与每轮里程碑 |
 | [Doc/08 当前状态与验证证据](Doc/08_当前状态与验证证据.md) | 怎么自己复跑出证据，以及已知未验证项 |
-| [Doc/09 玩法目录归并方案](Doc/09_玩法目录归并方案.md) | 玩法跨 4 层的目录镜像方案与两处 Core 越界整改（仅方案，未执行） |
+| [Doc/09 玩法目录归并方案](Doc/09_玩法目录归并方案.md) | 玩法跨 4 层的同名镜像目录方案、为什么不合并程序集、两处 Core 越界整改与执行结果 |
 
 ## 六、已知边界（诚实记录）
 
