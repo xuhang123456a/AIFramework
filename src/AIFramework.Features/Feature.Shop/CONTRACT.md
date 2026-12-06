@@ -2,21 +2,21 @@
 
 ## 1. 职责定位
 
-Phase 1 商店：按本切片子表判定商品是否存在，校验单价购买与货币余额，按"先扣后给"发起扣款/发货并广播购买事实。
+Phase 1 商店按本切片子表校验商品和购买数量，委托背包原子提交交换，并在收到提交事实后广播购买。
 不含货币与道具存储实现、折扣、限购计数、库存扣减、UI 弹窗与红点调度。
 
 购买规则（逐条锁死）：
 1. 数量 `count != 1` 或表中无该 `itemId` → 静默拒绝：不查背包、不发指令、不发事件。
-2. 余额 = `bus.Query<InventoryQueryRequest, InventorySnapshot>(new InventoryQueryRequest(def.PriceItemId))`；余额 < `PriceCount` → 静默拒绝。
-3. 余额足够 → 顺序固定：`ConsumeItemCommand(PriceItemId, PriceCount, 6101)` → `GrantItemCommand(ItemId, 1, 6102)` → `Publish(ShopItemPurchasedEvent)`。
+2. 有效购买使用 `ExchangeItemsCommand` 提交计价货币及商品。背包验证余额和道具容量。
+3. 收到 `ItemsExchangedEvent` 且原因是 `MetaReasonTags.ShopExchange` 后广播 `ShopItemPurchasedEvent`。
 4. 货币 ID 复用 `MetaItemIds`（金币 = `MetaItemIds.Gold`）；商品道具 ID 见 `ShopItemIds`。
 
 ## 2. 跨模块契约依赖（唯一合法入口）
 
 * **处理指令（In）**：`BuyShopItemCommand`（itemId + count，Phase 1 只支持 count = 1）
 * **处理查询（In）**：`ShopCatalogQueryRequest`（空结构体）→ `ShopCatalogSnapshot`（全量商品，顺序 = 子表行序）
-* **只读查询（Out）**：`IInventoryQuery`，请求体 `InventoryQueryRequest(PriceItemId)`，只读货币数量
-* **发出指令（Out）**：`ConsumeItemCommand`（扣货币，原因标签 6101）、`GrantItemCommand`（发货，原因标签 6102）
+* **发出指令（Out）**：`ExchangeItemsCommand`（扣款与发货由背包一次提交）
+* **订阅事件（In）**：`ItemsExchangedEvent`（收到后确认购买）
 * **广播事件（Out）**：`ShopItemPurchasedEvent`（itemId / count / priceItemId / priceCount）
 * **端口依赖（In）**：`IBinaryTableLoader`（加载本切片子表）
 
@@ -32,7 +32,7 @@ Phase 1 商店：按本切片子表判定商品是否存在，校验单价购买
 * 禁止引用或 `using` 任何其他 `AIFramework.Features.*` 命名空间（AIF001）。
 * 禁止引用 `AIFramework.Core`、`AIFramework.Kernel.*`、`AIFramework.Adapters.*`（AIF004）。
 * 禁止 `UnityEngine` / 协程 / `DateTime.Now` / `DateTime.UtcNow` / 无参 `new Random()`（AIF002、AIF003）。
-* 禁止 LINQ；禁止直接改背包/货币数量，写操作只能走 `ConsumeItemCommand` / `GrantItemCommand`。
+* 禁止 LINQ；禁止直接改背包/货币数量，购买写操作走 `ExchangeItemsCommand`。
 * 禁止把商品堆进全局大表单例，只允许读本切片 `TbShopItem`。
 * 禁止在切片内做折扣、限购、库存扣减与 UI 提示；被拒绝的请求不发任何事件。
 

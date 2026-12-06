@@ -68,6 +68,12 @@ namespace AIFramework.Adapters.Unity
         /// </summary>
         public BattleWorld? LastRealtime { get; private set; }
 
+        internal void SetRealtimeCompletionRule(Func<IUnitWorldReadView, int, bool?> evaluateCompletion)
+        {
+            BattleWorld world = LastRealtime ?? throw new InvalidOperationException("当前没有实时会话。");
+            world.SetCompletionRule(evaluateCompletion);
+        }
+
         /// <inheritdoc />
         public IGameplaySession Create(GameplayKernelType type, in GameplayInitData init)
         {

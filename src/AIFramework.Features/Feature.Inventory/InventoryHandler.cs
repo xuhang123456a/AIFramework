@@ -22,6 +22,7 @@ namespace AIFramework.Features.Inventory
     public sealed class InventoryHandler
         : ICommandHandler<GrantItemCommand>,
           ICommandHandler<ConsumeItemCommand>,
+          ICommandHandler<ExchangeItemsCommand>,
           IQueryHandler<InventoryQueryRequest, InventorySnapshot>,
           IQueryHandler<InventoryListQueryRequest, InventoryListSnapshot>
     {
@@ -38,8 +39,7 @@ namespace AIFramework.Features.Inventory
         }
 
         /// <summary>
-        /// 注册 2 条命令处理器（<see cref="GrantItemCommand"/>、<see cref="ConsumeItemCommand"/>）
-        /// 与 1 条查询处理器（<see cref="InventoryQueryRequest"/>）。
+        /// 注册发放、消耗、交换命令及背包查询。
         /// 重复注册由总线抛 <see cref="InvalidOperationException"/>，本切片不吞异常。
         /// </summary>
         /// <param name="bus">装配入口注入的总线。</param>
@@ -53,6 +53,7 @@ namespace AIFramework.Features.Inventory
             // 先把三条处理器挂稳再记总线：注册冲突抛出时保持"未接入总线"的原状态，避免半接入。
             bus.RegisterCommandHandler<GrantItemCommand>(this);
             bus.RegisterCommandHandler<ConsumeItemCommand>(this);
+            bus.RegisterCommandHandler<ExchangeItemsCommand>(this);
             bus.RegisterQueryHandler<InventoryQueryRequest, InventorySnapshot>(this);
             bus.RegisterQueryHandler<InventoryListQueryRequest, InventoryListSnapshot>(this);
             _bus = bus;
@@ -90,18 +91,57 @@ namespace AIFramework.Features.Inventory
                 return;
             }
 
-            int remaining = current - command.Count;
-            if (remaining == 0)
-            {
-                // 扣到 0 即删除条目：GetCount 仍为 0，Snapshot 不会出现 0 数量条目。
-                _counts.Remove(command.ItemId);
-            }
-            else
-            {
-                _counts[command.ItemId] = remaining;
-            }
+            SetCount(command.ItemId, current - command.Count);
 
             Publish(new ItemConsumedEvent(command.ItemId, command.Count));
+        }
+
+        /// <summary>验证完整交换，提交两侧余额，再通知订阅者。</summary>
+        public void Handle(in ExchangeItemsCommand command)
+        {
+            if (command.CostItemId <= 0 || command.CostCount <= 0
+                || command.GrantItemId <= 0 || command.GrantCount <= 0)
+            {
+                return;
+            }
+
+            int funds = GetCount(command.CostItemId);
+            if (funds < command.CostCount)
+            {
+                return;
+            }
+
+            int remaining = funds - command.CostCount;
+            bool sameItem = command.CostItemId == command.GrantItemId;
+            int beforeGrant = sameItem ? remaining : GetCount(command.GrantItemId);
+            if (command.GrantCount > int.MaxValue - beforeGrant)
+            {
+                return;
+            }
+
+            if (!sameItem)
+            {
+                SetCount(command.CostItemId, remaining);
+            }
+
+            _counts[command.GrantItemId] = beforeGrant + command.GrantCount;
+
+            // 所有通知观察到的都是已提交账本。单个通知抛出时仍尝试发送其它已提交通知。
+            try
+            {
+                Publish(new ItemConsumedEvent(command.CostItemId, command.CostCount));
+            }
+            finally
+            {
+                try
+                {
+                    Publish(new ItemGrantedEvent(command.GrantItemId, command.GrantCount));
+                }
+                finally
+                {
+                    Publish(new ItemsExchangedEvent(in command));
+                }
+            }
         }
 
         /// <summary>只读查询：未持有的道具返回数量 0 的快照，任何输入都不抛异常。</summary>
@@ -179,6 +219,11 @@ namespace AIFramework.Features.Inventory
                 return;
             }
 
+            SetCount(itemId, count);
+        }
+
+        private void SetCount(int itemId, int count)
+        {
             if (count <= 0)
             {
                 _counts.Remove(itemId);

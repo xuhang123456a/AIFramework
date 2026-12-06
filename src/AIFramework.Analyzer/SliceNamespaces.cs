@@ -110,7 +110,7 @@ namespace AIFramework.Analyzer
 
         /// <summary>
         /// 从 "AIFramework.Features.SliceA.Tabs" 中取出切片名 "SliceA"；
-        /// 不是 Features 子命名空间（含 Features 根本身、AIFramework.Contracts 等）时返回 null。
+        /// 根命名空间保留独立身份，非 Features 命名空间返回 null。
         /// </summary>
         internal static string? GetSliceName(string namespaceName)
         {
@@ -121,13 +121,25 @@ namespace AIFramework.Analyzer
 
             if (namespaceName.Length == FeaturesRootNamespace.Length)
             {
-                // AIFramework.Features 根命名空间本身：没有切片身份，一律放行。
-                return null;
+                return "(Features 根命名空间)";
             }
 
             string remainder = namespaceName.Substring(FeaturesRootNamespace.Length + 1);
             int separatorIndex = remainder.IndexOf('.');
-            return separatorIndex < 0 ? remainder : remainder.Substring(0, separatorIndex);
+            if (separatorIndex < 0)
+            {
+                return remainder;
+            }
+
+            string slice = remainder.Substring(0, separatorIndex);
+            if (slice != InteractionsSliceName)
+            {
+                return slice;
+            }
+
+            // Interactions 下的每项交互都有自己的切片身份。
+            int interactionNameEnd = remainder.IndexOf('.', separatorIndex + 1);
+            return interactionNameEnd < 0 ? remainder : remainder.Substring(0, interactionNameEnd);
         }
 
         /// <summary>
@@ -145,8 +157,9 @@ namespace AIFramework.Analyzer
                 return null;
             }
 
-            // using 指令内部的名字统一由 using 分支出报告，这里直接跳过，保证同一处只报一次。
-            if (nameNode.FirstAncestorOrSelf<UsingDirectiveSyntax>() != null)
+            // using 节点负责报告外层类型，泛型实参有自己的引用位置。
+            if (nameNode.FirstAncestorOrSelf<UsingDirectiveSyntax>() != null
+                && nameNode.FirstAncestorOrSelf<TypeArgumentListSyntax>() == null)
             {
                 return null;
             }
@@ -282,21 +295,7 @@ namespace AIFramework.Analyzer
 
         private static NamespaceReference? ResolveUsingDirective(UsingDirectiveSyntax usingDirective, SemanticModel semanticModel)
         {
-            // 别名 using 不在本分支处理，避免与标识符分支对同一处重复报点。
-            if (usingDirective.Alias != null)
-            {
-                return null;
-            }
-
-            switch (usingDirective.Name)
-            {
-                case QualifiedNameSyntax qualifiedName:
-                    return ResolveUsingName(qualifiedName, semanticModel, usingDirective);
-                case IdentifierNameSyntax identifierName:
-                    return ResolveUsingName(identifierName, semanticModel, usingDirective);
-                default:
-                    return null;
-            }
+            return usingDirective.Name is NameSyntax name ? ResolveUsingName(name, semanticModel, usingDirective) : null;
         }
 
         private static NamespaceReference? ResolveUsingName(

@@ -8,6 +8,8 @@
 ## 2. 跨模块契约依赖（唯一合法入口）
 
 * **处理指令（In）**：`GrantItemCommand`、`ConsumeItemCommand`（只用 `ItemId`/`Count`，原因标签原样透传不解析）
+* **交换（In）**：`ExchangeItemsCommand` 同时校验余额和容量，成功后一次提交扣除与到账。拒绝时保持两侧余额并静默返回。
+* **交换成功（Out）**：`ItemsExchangedEvent`，与扣除和发放事件均在提交之后广播。
 * **处理查询（In）**：`InventoryQueryRequest`（实现 `IInventoryQuery`）→ 返回 `InventorySnapshot`
 * **广播事件（Out）**：`ItemGrantedEvent`、`ItemConsumedEvent`、`ItemChangeRejectedEvent`（原因取 `MetaReasonTags.NotEnoughItem` / `MetaReasonTags.InvalidRequest`）
 * **端口依赖（In）**：仅 `AIFramework.Contracts.Cqe.ICqeBus`，由装配入口经 `Register` 注入

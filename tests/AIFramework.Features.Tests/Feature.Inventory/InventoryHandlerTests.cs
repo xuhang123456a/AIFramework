@@ -225,19 +225,20 @@ namespace AIFramework.Features.Tests.Inventory
 
             handler.Register(bus);
 
-            // 2 条命令 + 2 条查询（单个 + 整包），全部落在真实总线上。
-            Assert.Equal(2, bus.RegisteredCommandHandlerCount);
+            Assert.Equal(3, bus.RegisteredCommandHandlerCount);
             Assert.Equal(2, bus.RegisteredQueryHandlerCount);
 
             bus.Send(new GrantItemCommand(Gold, 4, ReasonTagId));
             bus.Send(new ConsumeItemCommand(Gold, 1, ReasonTagId));
+            bus.Send(new ExchangeItemsCommand(Gold, 2, Card, 1, ReasonTagId));
 
-            Assert.Equal(3, handler.GetCount(Gold));
+            Assert.Equal(1, handler.GetCount(Gold));
+            Assert.Equal(1, handler.GetCount(Card));
 
             InventorySnapshot snapshot = bus.Query<InventoryQueryRequest, InventorySnapshot>(
                 new InventoryQueryRequest(Gold));
             Assert.Equal(Gold, snapshot.ItemId);
-            Assert.Equal(3, snapshot.Count);
+            Assert.Equal(1, snapshot.Count);
         }
 
         [Fact]

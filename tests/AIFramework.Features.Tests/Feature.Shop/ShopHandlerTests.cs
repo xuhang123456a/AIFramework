@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using AIFramework.Contracts.Cqe;
 using AIFramework.Contracts.Meta;
 using AIFramework.Features.Shop;
 using AIFramework.Features.Tests.Fakes;
@@ -7,130 +8,110 @@ using Xunit;
 
 namespace AIFramework.Features.Tests.Shop
 {
-    /// <summary>
-    /// 商店业务规则验收：真实 <c>CqeBus</c>（经 <see cref="RecordingBus"/> 记录）+ 本切片自带的桩端口，
-    /// 断言只落在"切片发出了什么消息"与"目录快照内容"两处。
-    /// </summary>
     public sealed class ShopHandlerTests
     {
-        // ---------- 购买正常路径 ----------
-
-        [Fact]
-        public void BuyWithEnoughGold_ConsumesPriceThenGrantsItemThenPublishesEvent()
+        [Theory]
+        [InlineData(ShopItemIds.HealthPotion, ShopTestHarness.HealthPotionPrice)]
+        [InlineData(ShopItemIds.ReviveToken, ShopTestHarness.ReviveTokenPrice)]
+        public void Buy_ExchangesExactPriceAndPublishesAfterCommit(int itemId, int price)
         {
             ShopTestHarness harness = ShopTestHarness.CreateWithDefaultRows();
-            harness.Inventory.SetCount(MetaItemIds.Gold, 500);
+            harness.Inventory.Seed(MetaItemIds.Gold, price);
+
+            harness.Buy(itemId, 1);
+
+            ExchangeItemsCommand exchange = Assert.Single(harness.Bus.SentOf<ExchangeItemsCommand>());
+            Assert.Equal(MetaItemIds.Gold, exchange.CostItemId);
+            Assert.Equal(price, exchange.CostCount);
+            Assert.Equal(itemId, exchange.GrantItemId);
+            Assert.Equal(1, exchange.GrantCount);
+            Assert.Equal(MetaReasonTags.ShopExchange, exchange.ReasonTagId);
+            Assert.Equal(0, harness.Inventory.GetCount(MetaItemIds.Gold));
+            Assert.Equal(1, harness.Inventory.GetCount(itemId));
+
+            ShopItemPurchasedEvent purchased = Assert.Single(harness.Bus.PublishedOf<ShopItemPurchasedEvent>());
+            Assert.Equal(itemId, purchased.ItemId);
+            Assert.Equal(1, purchased.Count);
+            Assert.Equal(MetaItemIds.Gold, purchased.PriceItemId);
+            Assert.Equal(price, purchased.PriceCount);
+            Assert.Collection(harness.Bus.PublishedEvents,
+                evt => Assert.IsType<ItemConsumedEvent>(evt),
+                evt => Assert.IsType<ItemGrantedEvent>(evt),
+                evt => Assert.IsType<ItemsExchangedEvent>(evt),
+                evt => Assert.IsType<ShopItemPurchasedEvent>(evt));
+        }
+
+        [Theory]
+        [InlineData(ShopTestHarness.HealthPotionPrice - 1, 0)]
+        [InlineData(ShopTestHarness.HealthPotionPrice, int.MaxValue)]
+        public void Buy_WhenBalanceOrCapacityIsInsufficient_LeavesBothBalancesUntouched(int gold, int items)
+        {
+            ShopTestHarness harness = ShopTestHarness.CreateWithDefaultRows();
+            harness.Inventory.Seed(MetaItemIds.Gold, gold);
+            harness.Inventory.Seed(ShopItemIds.HealthPotion, items);
 
             harness.Buy(ShopItemIds.HealthPotion, 1);
 
-            ConsumeItemCommand consume = Assert.Single(harness.Bus.SentOf<ConsumeItemCommand>());
-            Assert.Equal(MetaItemIds.Gold, consume.ItemId);
-            Assert.Equal(ShopTestHarness.HealthPotionPrice, consume.Count);
-            Assert.Equal(6101, consume.ReasonTagId);
-
-            GrantItemCommand grant = Assert.Single(harness.Bus.SentOf<GrantItemCommand>());
-            Assert.Equal(ShopItemIds.HealthPotion, grant.ItemId);
-            Assert.Equal(1, grant.Count);
-            Assert.Equal(6102, grant.ReasonTagId);
-
-            ShopItemPurchasedEvent purchased = Assert.Single(harness.Bus.PublishedOf<ShopItemPurchasedEvent>());
-            Assert.Equal(ShopItemIds.HealthPotion, purchased.ItemId);
-            Assert.Equal(1, purchased.Count);
-            Assert.Equal(MetaItemIds.Gold, purchased.PriceItemId);
-            Assert.Equal(ShopTestHarness.HealthPotionPrice, purchased.PriceCount);
-
-            // 顺序契约：命令本身 → 先扣钱 → 后给货；事件在两条指令之后广播。
-            Assert.Equal(3, harness.Bus.SentCommands.Count);
-            Assert.IsType<BuyShopItemCommand>(harness.Bus.SentCommands[0]);
-            Assert.IsType<ConsumeItemCommand>(harness.Bus.SentCommands[1]);
-            Assert.IsType<GrantItemCommand>(harness.Bus.SentCommands[2]);
-            Assert.Single(harness.Bus.PublishedEvents);
-
-            // 只查了这一次余额，且查的是该行声明的计价货币。
-            Assert.Equal(1, harness.Inventory.QueryCount);
-            Assert.Equal(MetaItemIds.Gold, harness.Inventory.QueriedItemIds[0]);
+            Assert.Equal(gold, harness.Inventory.GetCount(MetaItemIds.Gold));
+            Assert.Equal(items, harness.Inventory.GetCount(ShopItemIds.HealthPotion));
+            Assert.Empty(harness.Bus.PublishedEvents);
         }
 
         [Fact]
-        public void BuyWithExactlyEnoughGold_SucceedsBecauseBalanceIsInclusive()
+        public void Buy_WhenObserverThrows_BothBalancesAndThePurchaseAreAlreadyCommitted()
         {
             ShopTestHarness harness = ShopTestHarness.CreateWithDefaultRows();
-            harness.Inventory.SetCount(MetaItemIds.Gold, ShopTestHarness.HealthPotionPrice);
+            harness.Inventory.Seed(MetaItemIds.Gold, 1000);
+            harness.Bus.Subscribe<ItemConsumedEvent>(new ThrowingConsumeObserver(() =>
+            {
+                Assert.Equal(900, harness.Inventory.GetCount(MetaItemIds.Gold));
+                Assert.Equal(1, harness.Inventory.GetCount(ShopItemIds.HealthPotion));
+            }));
 
-            harness.Buy(ShopItemIds.HealthPotion, 1);
+            Assert.Throws<InvalidOperationException>(() => harness.Buy(ShopItemIds.HealthPotion, 1));
 
-            Assert.Single(harness.Bus.SentOf<ConsumeItemCommand>());
-            Assert.Single(harness.Bus.SentOf<GrantItemCommand>());
+            Assert.Single(harness.Bus.PublishedOf<ItemGrantedEvent>());
             Assert.Single(harness.Bus.PublishedOf<ShopItemPurchasedEvent>());
         }
 
         [Fact]
-        public void BuyDifferentItem_ChargesThatRowsPriceNotTheFirstRows()
+        public void Exchange_WithSameItem_UsesCapacityAfterTheDebit()
         {
             ShopTestHarness harness = ShopTestHarness.CreateWithDefaultRows();
-            harness.Inventory.SetCount(MetaItemIds.Gold, 1000);
+            harness.Inventory.Seed(MetaItemIds.Gold, int.MaxValue);
+            harness.Bus.Send(new ExchangeItemsCommand(MetaItemIds.Gold, 2, MetaItemIds.Gold, 1, 0));
 
-            harness.Buy(ShopItemIds.ReviveToken, 1);
-
-            ConsumeItemCommand consume = Assert.Single(harness.Bus.SentOf<ConsumeItemCommand>());
-            Assert.Equal(ShopTestHarness.ReviveTokenPrice, consume.Count);
-
-            GrantItemCommand grant = Assert.Single(harness.Bus.SentOf<GrantItemCommand>());
-            Assert.Equal(ShopItemIds.ReviveToken, grant.ItemId);
-        }
-
-        // ---------- 静默拒绝 ----------
-
-        [Fact]
-        public void BuyWithInsufficientGold_IsSilentlyRejected()
-        {
-            ShopTestHarness harness = ShopTestHarness.CreateWithDefaultRows();
-            harness.Inventory.SetCount(MetaItemIds.Gold, ShopTestHarness.HealthPotionPrice - 1);
-
-            harness.Buy(ShopItemIds.HealthPotion, 1);
-
-            // 余额不足是"查过之后才发现"：查询发生一次，但没有任何指令/事件。
-            Assert.Equal(1, harness.Inventory.QueryCount);
-            Assert.Single(harness.Bus.SentCommands);
-            Assert.IsType<BuyShopItemCommand>(harness.Bus.SentCommands[0]);
-            Assert.Empty(harness.Bus.SentOf<ConsumeItemCommand>());
-            Assert.Empty(harness.Bus.SentOf<GrantItemCommand>());
-            Assert.Empty(harness.Bus.PublishedOf<ShopItemPurchasedEvent>());
-        }
-
-        [Fact]
-        public void BuyUnknownItem_IsSilentlyRejectedWithoutTouchingInventory()
-        {
-            ShopTestHarness harness = ShopTestHarness.CreateWithDefaultRows();
-            harness.Inventory.SetCount(MetaItemIds.Gold, 9999);
-
-            harness.Buy(4242, 1);
-
-            // 未知商品连背包都不该查。
-            Assert.Equal(0, harness.Inventory.QueryCount);
-            Assert.Single(harness.Bus.SentCommands);
-            Assert.Empty(harness.Bus.SentOf<ConsumeItemCommand>());
-            Assert.Empty(harness.Bus.SentOf<GrantItemCommand>());
+            Assert.Equal(int.MaxValue - 1, harness.Inventory.GetCount(MetaItemIds.Gold));
+            Assert.Single(harness.Bus.PublishedOf<ItemsExchangedEvent>());
             Assert.Empty(harness.Bus.PublishedOf<ShopItemPurchasedEvent>());
         }
 
         [Theory]
-        [InlineData(0)]
-        [InlineData(2)]
-        [InlineData(-1)]
-        public void BuyWithCountOtherThanOne_IsSilentlyRejected(int count)
+        [InlineData(ShopItemIds.HealthPotion, 0)]
+        [InlineData(ShopItemIds.HealthPotion, 2)]
+        [InlineData(ShopItemIds.HealthPotion, -1)]
+        [InlineData(4242, 1)]
+        public void Buy_WithUnknownItemOrInvalidCount_SkipsTheLedger(int itemId, int count)
         {
             ShopTestHarness harness = ShopTestHarness.CreateWithDefaultRows();
-            harness.Inventory.SetCount(MetaItemIds.Gold, 9999);
+            harness.Buy(itemId, count);
 
-            harness.Buy(ShopItemIds.HealthPotion, count);
-
-            // Phase 1 只支持单价购买：其余数量一律拒绝，且不查背包。
-            Assert.Equal(0, harness.Inventory.QueryCount);
             Assert.Single(harness.Bus.SentCommands);
-            Assert.Empty(harness.Bus.SentOf<ConsumeItemCommand>());
-            Assert.Empty(harness.Bus.SentOf<GrantItemCommand>());
-            Assert.Empty(harness.Bus.PublishedOf<ShopItemPurchasedEvent>());
+            Assert.Empty(harness.Bus.Queries);
+            Assert.Empty(harness.Bus.PublishedEvents);
+        }
+
+        private sealed class ThrowingConsumeObserver : IEventHandler<ItemConsumedEvent>
+        {
+            private readonly Action _assertBalances;
+
+            public ThrowingConsumeObserver(Action assertBalances) => _assertBalances = assertBalances;
+
+            public void Handle(in ItemConsumedEvent evt)
+            {
+                _assertBalances();
+                throw new InvalidOperationException("observer");
+            }
         }
 
         // ---------- 子表加载校验 ----------
@@ -241,16 +222,14 @@ namespace AIFramework.Features.Tests.Shop
         public void EmptyTable_IsValidButEveryPurchaseIsRejected()
         {
             ShopTestHarness harness = ShopTestHarness.Create(ShopLoaderStub.WithRows());
-            harness.Inventory.SetCount(MetaItemIds.Gold, 9999);
+            harness.Inventory.Seed(MetaItemIds.Gold, 9999);
 
             Assert.Empty(harness.QueryCatalog().Items);
 
             harness.Buy(ShopItemIds.HealthPotion, 1);
 
-            Assert.Equal(0, harness.Inventory.QueryCount);
             Assert.Single(harness.Bus.SentCommands);
-            Assert.Empty(harness.Bus.SentOf<ConsumeItemCommand>());
-            Assert.Empty(harness.Bus.SentOf<GrantItemCommand>());
+            Assert.Empty(harness.Bus.SentOf<ExchangeItemsCommand>());
             Assert.Empty(harness.Bus.PublishedOf<ShopItemPurchasedEvent>());
         }
 

@@ -152,6 +152,9 @@ namespace AIFramework.Contracts.Meta
         /// <summary>商店：发货。</summary>
         public const int ShopGrant = 6102;
 
+        /// <summary>商店：购买交换。</summary>
+        public const int ShopExchange = 6103;
+
         /// <summary>任务：领奖发货。</summary>
         public const int QuestReward = 6201;
 

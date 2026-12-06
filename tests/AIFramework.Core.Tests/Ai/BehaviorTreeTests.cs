@@ -9,7 +9,7 @@ namespace AIFramework.Core.Tests.Ai
     /// <summary>
     /// 行为树解释器的行为契约验收：Selector/Sequence 短路与空子节点语义、Condition 七个条件码、
     /// Action 四个动作码与未知码、嵌套/优先级、构造期校验（节点上限/深度/环/未知引用/未知类型）、
-    /// 诊断计数、Reset、重复求值稳定性、零分配基线，以及默认竞技场敌人树的分支顺序。
+    /// 诊断计数、Reset、重复求值稳定性、零分配基线，及零分配回归。
     /// <para>
     /// <b>为什么这些用例值得单独写</b>：行为树的错误通常不是"崩"，而是"某个分支永远不生效"
     /// 或"低血不撤退"这类静默逻辑错；真机上只能靠观感发现。这里把每个条件码/动作码和短路顺序钉死，
@@ -588,7 +588,7 @@ namespace AIFramework.Core.Tests.Ai
         [Fact]
         public void RepeatedEvaluate_IsStable()
         {
-            BehaviorTree tree = BehaviorTreeLibrary.CreateArenaEnemyTree();
+            BehaviorTree tree = Compile(0, ActionNode(0, BehaviorAction.MoveToward));
             Blackboard board = Board(hpPercent: 100, enemyDistance: 4, cooldownReady: false);
 
             for (int i = 0; i < 16; i++)
@@ -601,7 +601,7 @@ namespace AIFramework.Core.Tests.Ai
         [Fact]
         public void Evaluate_AfterWarmup_DoesNotAllocate()
         {
-            BehaviorTree tree = BehaviorTreeLibrary.CreateArenaEnemyTree();
+            BehaviorTree tree = Compile(0, ActionNode(0, BehaviorAction.MoveToward));
             Blackboard board = Board(hpPercent: 100, enemyDistance: 4, cooldownReady: false);
 
             for (int i = 0; i < 200; i++)
@@ -617,65 +617,6 @@ namespace AIFramework.Core.Tests.Ai
 
             long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             Assert.Equal(0L, allocated);
-        }
-
-        // ────────────────────────────────────────────────────────────────
-        // 默认竞技场敌人树
-        // ────────────────────────────────────────────────────────────────
-
-        [Fact]
-        public void ArenaEnemyTree_HasStableIdAndCompiles()
-        {
-            BehaviorTree tree = BehaviorTreeLibrary.CreateArenaEnemyTree();
-
-            Assert.Equal(BehaviorTreeLibrary.ArenaEnemyTreeId, tree.TreeId);
-
-            // 正常状态走兜底追击分支。
-            Assert.Equal(BehaviorAction.MoveToward, Eval(tree, Board()));
-        }
-
-        [Fact]
-        public void ArenaEnemyTree_LowHp_Retreats()
-        {
-            BehaviorTree tree = BehaviorTreeLibrary.CreateArenaEnemyTree();
-
-            // 即使贴脸且冷却就绪，撤退分支也排在攻击之前。
-            Assert.Equal(
-                BehaviorAction.MoveAway,
-                Eval(tree, Board(
-                    hpPercent: 20,
-                    enemyDistance: 1,
-                    enemyCount: 3,
-                    cooldownReady: true,
-                    retreatThreshold: 30)));
-        }
-
-        [Fact]
-        public void ArenaEnemyTree_InRangeAndReady_Attacks()
-        {
-            BehaviorTree tree = BehaviorTreeLibrary.CreateArenaEnemyTree();
-
-            Assert.Equal(
-                BehaviorAction.Attack,
-                Eval(tree, Board(
-                    hpPercent: 100,
-                    enemyDistance: 1,
-                    cooldownReady: true,
-                    retreatThreshold: 30)));
-        }
-
-        [Fact]
-        public void ArenaEnemyTree_InRangeButNotReady_Waits()
-        {
-            BehaviorTree tree = BehaviorTreeLibrary.CreateArenaEnemyTree();
-
-            Assert.Equal(
-                BehaviorAction.Wait,
-                Eval(tree, Board(
-                    hpPercent: 100,
-                    enemyDistance: 1,
-                    cooldownReady: false,
-                    retreatThreshold: 30)));
         }
 
         // ────────────────────────────────────────────────────────────────

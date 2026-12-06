@@ -65,7 +65,7 @@ namespace AIFramework.Features.Tests.Shop
             Assert.Equal(new[] { false, false, false }, Affordables(view.LastItems));
 
             // 恰好够：余额等于单价即可买（与 ShopHandler 的含边界判定一致）。
-            harness.Inventory.SetCount(MetaItemIds.Gold, ShopTestHarness.HealthPotionPrice);
+            harness.Inventory.Seed(MetaItemIds.Gold, ShopTestHarness.HealthPotionPrice);
             presenter.Refresh();
 
             Assert.Equal(ShopTestHarness.HealthPotionPrice, presenter.Gold);
@@ -76,8 +76,8 @@ namespace AIFramework.Features.Tests.Shop
         public void Refresh_WithEmptyCatalog_StillRendersGold()
         {
             // rowCount = 0 是合法配置（空商店）：金币仍要渲染，不能因为没商品就不查余额。
-            ShopTestHarness harness = ShopTestHarness.CreateWithWallet(ShopLoaderStub.WithRows());
-            harness.Inventory.SetCount(MetaItemIds.Gold, 7);
+            ShopTestHarness harness = ShopTestHarness.Create(ShopLoaderStub.WithRows());
+            harness.Inventory.Seed(MetaItemIds.Gold, 7);
             RecordingShopView view = new RecordingShopView();
             ShopPresenter presenter = new ShopPresenter(harness.Bus, view);
 
@@ -107,7 +107,7 @@ namespace AIFramework.Features.Tests.Shop
             BuyShopItemCommand buy = Assert.Single(harness.Bus.SentOf<BuyShopItemCommand>());
             Assert.Equal(ShopItemIds.HealthPotion, buy.ItemId);
             Assert.Equal(1, buy.Count);
-            Assert.Single(harness.Bus.SentOf<ConsumeItemCommand>());
+            Assert.Single(harness.Bus.SentOf<ExchangeItemsCommand>());
             Assert.Single(harness.Bus.PublishedOf<ShopItemPurchasedEvent>());
 
             // 金币减少来自"重新查询账本"，不是 Presenter 本地减法。
@@ -137,8 +137,7 @@ namespace AIFramework.Features.Tests.Shop
             presenter.Buy(ShopItemIds.HealthPotion);
 
             // 处理器静默拒绝：没有任何扣款/发货/事件，也不抛异常。
-            Assert.Empty(harness.Bus.SentOf<ConsumeItemCommand>());
-            Assert.Empty(harness.Bus.SentOf<GrantItemCommand>());
+            Assert.Single(harness.Bus.SentOf<ExchangeItemsCommand>());
             Assert.Empty(harness.Bus.PublishedOf<ShopItemPurchasedEvent>());
 
             Assert.Equal(ShopTestHarness.HealthPotionPrice - 1, harness.Inventory.GetCount(MetaItemIds.Gold));
@@ -213,9 +212,9 @@ namespace AIFramework.Features.Tests.Shop
 
         private static ShopTestHarness CreateHarness(int gold)
         {
-            ShopTestHarness harness = ShopTestHarness.CreateWithWallet(
+            ShopTestHarness harness = ShopTestHarness.Create(
                 ShopLoaderStub.WithRows(ShopTestHarness.DefaultRows()));
-            harness.Inventory.SetCount(MetaItemIds.Gold, gold);
+            harness.Inventory.Seed(MetaItemIds.Gold, gold);
             return harness;
         }
 

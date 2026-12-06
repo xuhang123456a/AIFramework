@@ -19,28 +19,25 @@ namespace AIFramework.Core.Ai
     public static class BehaviorTreeLibrary
     {
         /// <summary>条件码 0：HP 低于撤退门槛。</summary>
-        public const int ConditionHpBelowRetreat = 0;
+        public const int ConditionHpBelowRetreat = (int)BehaviorCondition.HpBelowRetreat;
 
         /// <summary>条件码 1：敌人在射程内（距离 &lt;= 1）。</summary>
-        public const int ConditionEnemyInRange = 1;
+        public const int ConditionEnemyInRange = (int)BehaviorCondition.EnemyInRange;
 
         /// <summary>条件码 2：攻击冷却就绪。</summary>
-        public const int ConditionCooldownReady = 2;
+        public const int ConditionCooldownReady = (int)BehaviorCondition.CooldownReady;
 
         /// <summary>条件码 3：敌人数量 &gt;= 2（被包夹/多目标）。</summary>
-        public const int ConditionOutnumbered = 3;
+        public const int ConditionOutnumbered = (int)BehaviorCondition.Outnumbered;
 
         /// <summary>条件码 4：波次 &gt;= 3（后期波）。</summary>
-        public const int ConditionLateWave = 4;
+        public const int ConditionLateWave = (int)BehaviorCondition.LateWave;
 
         /// <summary>条件码 5：永远成功（用于"兜底分支"）。</summary>
-        public const int ConditionAlwaysSucceed = 5;
+        public const int ConditionAlwaysSucceed = (int)BehaviorCondition.AlwaysSucceed;
 
         /// <summary>条件码 6：永远失败（用于占位/禁用分支）。</summary>
-        public const int ConditionAlwaysFail = 6;
-
-        /// <summary>竞技场敌人默认树 ID。</summary>
-        public const int ArenaEnemyTreeId = 9001;
+        public const int ConditionAlwaysFail = (int)BehaviorCondition.AlwaysFail;
 
         /// <summary>构造一个选择节点（children 顺序即尝试顺序）。</summary>
         public static BehaviorNodeConfig Selector(int nodeId, int priority, params int[] children)
@@ -138,55 +135,6 @@ namespace AIFramework.Core.Ai
         public static BehaviorNodeConfig Wait(int nodeId, int priority = 0)
         {
             return Action(nodeId, (int)BehaviorAction.Wait, priority);
-        }
-
-        /// <summary>
-        /// 竞技场敌人默认策略（纯数据，可被表驱动配置整体替换）：
-        /// <list type="number">
-        /// <item>HP 低于撤退门槛 → 远离；</item>
-        /// <item>敌人在射程内且冷却就绪 → 攻击；</item>
-        /// <item>敌人在射程内但冷却未就绪 → 等待；</item>
-        /// <item>其余情况 → 追击。</item>
-        /// </list>
-        /// 分支顺序就是优先级：撤退 &gt; 攻击 &gt; 等待 &gt; 追击。
-        /// </summary>
-        public static BehaviorTreeConfig CreateArenaEnemyConfig()
-        {
-            BehaviorNodeConfig[] nodes =
-            {
-                // 根：按 100 → 90 → 80 → 10 的创作优先级排列（实际求值只看数组顺序）。
-                Selector(0, 0, 1, 4, 8, 11),
-
-                // 1) 低血撤退。
-                Sequence(1, 100, 2, 3),
-                HpBelowRetreat(2),
-                MoveAway(3),
-
-                // 2) 射程内且冷却就绪：攻击。
-                Sequence(4, 90, 5, 6, 7),
-                EnemyInRange(5),
-                CooldownReady(6),
-                Attack(7),
-
-                // 3) 射程内但冷却未就绪：等待（避免贴脸空转）。
-                Sequence(8, 80, 9, 10),
-                EnemyInRange(9),
-                Wait(10),
-
-                // 4) 兜底：追击。
-                Sequence(11, 10, 12, 13),
-                AlwaysSucceed(12),
-                MoveToward(13),
-            };
-
-            return new BehaviorTreeConfig(ArenaEnemyTreeId, nodes, 0);
-        }
-
-        /// <summary>编译竞技场敌人默认策略；等价于 <c>new BehaviorTree(CreateArenaEnemyConfig())</c>。</summary>
-        public static BehaviorTree CreateArenaEnemyTree()
-        {
-            BehaviorTreeConfig config = CreateArenaEnemyConfig();
-            return new BehaviorTree(in config);
         }
     }
 }

@@ -52,7 +52,7 @@ namespace AIFramework.Features.SliceB
 }
 ";
 
-        /// <summary>AIF001 白名单反例：Interactions 切片允许引用任意其他切片（using + 使用点各一处）。</summary>
+        /// <summary>Interactions 需显式白名单，未登记的 using 及类型引用均报错。</summary>
         internal const string InteractionsSliceProbeSource = @"
 namespace AIFramework.Features.Interactions
 {
@@ -234,11 +234,34 @@ namespace AIFramework.Features.SliceA
         }
 
         [Fact]
-        public async Task InteractionsSlice_MayReferenceOtherSlices_WithoutAIF001()
+        public async Task UnlistedInteractionsSlice_CannotReferenceOtherSlices()
         {
             ImmutableArray<Diagnostic> diagnostics = await AnalyzeFeaturesAsync(InteractionsSliceProbeSource);
 
-            AssertDiagnosticCount(diagnostics, DiagnosticIds.CrossSlice, 0);
+            AssertDiagnosticCount(diagnostics, DiagnosticIds.CrossSlice, 2);
+        }
+
+        [Theory]
+        [InlineData("AIFramework.Features.SliceA", "AIFramework.Features.Interactions.Example", 2)]
+        [InlineData("AIFramework.Features.Interactions.First", "AIFramework.Features.Interactions.Second", 2)]
+        [InlineData("AIFramework.Features", "AIFramework.Features.SliceA", 3)]
+        [InlineData("AIFramework.Features.SliceA", "AIFramework.Features", 3)]
+        [InlineData("Shared", "AIFramework.Features.SliceA", 3)]
+        public async Task CrossSliceIncludingAliasAndRoot_ReportsAIF001(string source, string target, int expected)
+        {
+            string code = $@"
+namespace {source}
+{{
+    using Alias = {target}.Widget;
+    public sealed class Probe {{ public Alias Value; }}
+}}
+
+namespace {target}
+{{
+    public sealed class Widget {{ }}
+}}
+";
+            AssertDiagnosticCount(await AnalyzeFeaturesAsync(code), DiagnosticIds.CrossSlice, expected);
         }
 
         [Fact]
@@ -251,13 +274,31 @@ namespace AIFramework.Features.SliceA
         }
 
         [Fact]
+        public async Task UsingAliasWithCrossSliceTypeArgument_ReportsAIF001()
+        {
+            const string code = @"
+namespace AIFramework.Features.SliceA
+{
+    using Widgets = System.Collections.Generic.List<AIFramework.Features.SliceB.Widget>;
+    public sealed class Probe { public Widgets Values; }
+}
+
+namespace AIFramework.Features.SliceB
+{
+    public sealed class Widget { }
+}
+";
+            AssertDiagnosticCount(await AnalyzeFeaturesAsync(code), DiagnosticIds.CrossSlice, 1);
+        }
+
+        [Fact]
         public async Task UsingCoreNamespace_InFeaturesAssembly_ReportsAIF004()
         {
             ImmutableArray<Diagnostic> diagnostics = await AnalyzeFeaturesAsync(ForbiddenLayerProbeSource);
 
             // 显式论证条数：using 指令一处 + 字段类型使用点一处，共 2 处引用点；AIF004 不按切片身份去重。
             AssertDiagnosticCount(diagnostics, DiagnosticIds.ForbiddenLayerReference, 2);
-            AssertDiagnosticCount(diagnostics, DiagnosticIds.CrossSlice, 0);
+            AssertDiagnosticCount(diagnostics, DiagnosticIds.CrossSlice, 1);
         }
 
         [Theory]
@@ -272,7 +313,7 @@ namespace AIFramework.Features.SliceA
                 BuildForbiddenLayerProbeSource(forbiddenNamespaceName));
 
             AssertDiagnosticCount(diagnostics, DiagnosticIds.ForbiddenLayerReference, 1);
-            AssertDiagnosticCount(diagnostics, DiagnosticIds.CrossSlice, 0);
+            AssertDiagnosticCount(diagnostics, DiagnosticIds.CrossSlice, 1);
         }
 
         [Theory]
@@ -295,11 +336,11 @@ namespace AIFramework.Features.SliceA
         [Fact]
         public async Task CrossSliceAndLayerFixture_ReallyViolates_WhenCompiledAsFeatures()
         {
-            // 门禁对照：同一份夹具在 Features 程序集名下必须同时触发 AIF001 与 AIF004（各 2 条），
+            // 门禁对照：同一份夹具在 Features 程序集名下必须同时触发 AIF001 与 AIF004（含一条越权命名空间声明），
             // 否则上面「门禁关闭 → 0 诊断」的用例会退化成无意义的假绿。
             ImmutableArray<Diagnostic> diagnostics = await AnalyzeFeaturesAsync(CrossSliceAndLayerProbeSource);
 
-            AssertDiagnosticCount(diagnostics, DiagnosticIds.CrossSlice, 2);
+            AssertDiagnosticCount(diagnostics, DiagnosticIds.CrossSlice, 3);
             AssertDiagnosticCount(diagnostics, DiagnosticIds.ForbiddenLayerReference, 2);
         }
 

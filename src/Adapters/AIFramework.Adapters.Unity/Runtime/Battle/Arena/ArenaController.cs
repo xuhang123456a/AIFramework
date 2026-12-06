@@ -10,55 +10,14 @@ using AIFramework.Contracts.Ports;
 using AIFramework.Core.Ai;
 using AIFramework.Core.Replay;
 using AIFramework.Core.Services;
+using AIFramework.Features.Arena;
 using UnityEngine;
 
 namespace AIFramework.Adapters.Unity.Battle
 {
     /// <summary>
-    /// 实时竞技场场景控制器：<b>逐波敌人的推进全部编排在适配层，内核每次只负责一场沙盒</b>。
-    /// <para>
-    /// <b>波次从哪来</b>：开局前先读 <c>TbArenaWave</c>（<see cref="LoadWaveTable"/>），行数就是总波数、
-    /// 每行的数量/血量/速度决定这一波的布场参数；表缺失或非法时打 Warn 并退回内置 3 波。
-    /// 波次曲线的合法性由工具侧 <c>tools/wavecheck</c> 在构建期把关，运行期只做"布场能用"的最小校验。
-    /// </para>
-    /// <para>
-    /// <b>为什么"一波一局"而不是"一局多波"</b>：<c>Kernel.Realtime</c> 的 <c>IsFinished</c> 语义是
-    /// "任意单位 HP &lt;= 0 即整场结束"（首个阵亡即收场，死掉的槽位不会被回收），而 <c>Step</c> 在结束之后是空操作、
-    /// <c>CollectResult</c> 只能取一次。也就是说单场沙盒里观察不到"第二个阵亡"这个事件，
-    /// 多波不可能塞进同一场会话。所以波次序列由本类持有：每波
-    /// <c>Release</c> 旧会话 → <c>Begin(Realtime, seed + 波次)</c> → 布场 → 逐帧 <c>Step</c>，
-    /// 只有<b>终结那波</b>用 <c>EndAndCollect</c> 结算（一场竞技场只广播一次 <c>GameFinishedEvent</c>、只发一次战利品）。
-    /// </para>
-    /// <para>
-    /// <b>为什么只认 Contracts 接口</b>：本类不引用 <c>AIFramework.Kernel.Realtime</c> 的任何类型，
-    /// 布场走 <see cref="IRealtimeSandbox"/>，读状态走 <see cref="IUnitWorldReadView"/> /
-    /// <see cref="IProjectileWorldReadView"/>（都用 <c>session as</c> 转），
-    /// 因此换内核实现不需要改本文件。
-    /// </para>
-    /// <para>
-    /// <b>谁死谁活怎么判</b>：视图里没有阵营字段，主角靠 <see cref="GameplayTags.UnitShieldActive"/>
-    /// 标签识别（契约级判定，不认"0 号槽位"这种内核实现细节），其余单位一律按敌人统计。
-    /// 判定优先级：主角 HP 归零 → 失败；存活敌人归零 → 推进波次；总帧数触顶 → 兜底判负；
-    /// 内核先收场（首杀即结束）→ 本波按清空推进。
-    /// </para>
-    /// <para>
-    /// <b>场景表现与碰撞体</b>：只做数据布场的话，场上没有任何 Unity 碰撞体，而装配层的
-    /// <c>UnitySpatialQuery</c> 走 <c>Physics.OverlapSphereNonAlloc</c> + "碰撞体 → 句柄"映射，
-    /// 没登记过的物体一律查不到——真机表现就是"飞行物穿过去、既不反射也不掉血"。
-    /// 所以布场时每个单位/飞行物都经 <see cref="RealtimeSceneBinder"/> 变成<b>已登记碰撞体</b>的图元，
-    /// 每个逻辑步 <c>Step</c> 之后同步一次 Transform；换波前先 <c>Dispose</c> 旧绑定再重建
-    /// （新会话的句柄从 0 号槽位重新发放，旧映射留着会把新单位串成旧单位）。
-    /// 碰撞体尺寸直接取布场时给内核的半径（胶囊/球体缩放 = 半径 × 2），位置与内核一致地落在
-    /// X-Z 平面（y = 0）。
-    /// </para>
-    /// <para>
-    /// <b>物理帧时序（真机需知）</b>：工程设置里 <c>Physics.autoSyncTransforms</c> 是关的，
-    /// 所以每次写完 Transform 都必须显式 <c>Physics.SyncTransforms()</c>：逐帧由
-    /// <see cref="RealtimeSceneBinder.Sync"/> 负责，布场当帧由 <see cref="DeployWave"/> 末尾兜底。
-    /// 少了布场这一次同步，新建碰撞体会停在创建位姿，首帧空间查询会读到"所有碰撞体挤在原点"；
-    /// 更关键的是，录制局每波布场后会跨一次帧边界，回放局则在同一帧里连续布场 + <c>Step</c>，
-    /// 两边 PhysX 位姿不同就会让回放从换波首帧开始假不一致。
-    /// </para>
+    /// 竞技场 Unity 适配。装配每波会话，并在逻辑步之间同步场景碰撞体；
+    /// 正常运行与回放共用竞技场规则与敌人意图。
     /// </summary>
     [DisallowMultipleComponent]
     public sealed class ArenaController : MonoBehaviour
@@ -75,78 +34,10 @@ namespace AIFramework.Adapters.Unity.Battle
         /// <summary>波次表所在目录（相对 StreamingAssets，与宿主/塔防控制器同一约定）。</summary>
         private const string TableRelativeDirectory = "AIFrameworkDemo";
 
-        /// <summary>竞技场总逻辑帧上限（整场共用，不随波数变化），到顶即兜底判负，防"一局永远打不完"。</summary>
-        private const int MaxTotalFrames = 1200;
-
-        /// <summary>回放帧数硬上限：与 <see cref="ArenaRecorder"/> 默认容量一致，保证一次回放在有限时间内结束。</summary>
+        /// <summary>回放帧数上限，与录制器默认容量一致。</summary>
         private const int MaxReplayFrames = 2400;
 
-        /// <summary>步进兜底值：字段被 Inspector 改成 0 或负数时用它，避免时间轴停摆。</summary>
-        private const float FallbackStepSeconds = 1f / 60f;
-
-        /// <summary>主角判定半径；护盾反射阶段的采样圈是它 + 内核自己的 padding。</summary>
-        private const float ProtagonistRadius = 1f;
-
-        /// <summary>主角霸体等级：高到不会被普通的敌方飞行物打断（打断只影响控制位，不影响血量）。</summary>
-        private const int ProtagonistArmorLevel = 5;
-
-        /// <summary>主角生命值：刻意给足，撑过"护盾正常反射"的一整场；但在完全没有反射时会被磨死。</summary>
-        private const int ProtagonistHp = 60;
-
-        /// <summary>敌人判定半径。</summary>
-        private const float EnemyRadius = 0.35f;
-
-        /// <summary>敌人霸体等级。</summary>
-        private const int EnemyArmorLevel = 0;
-
-        /// <summary>敌人生命值：低于一发飞行物伤害，被反射回来的一发即阵亡（"清波"要能在一帧内发生）。</summary>
-        private const int EnemyHp = 10;
-
-        /// <summary>
-        /// 敌人站位圆半径。<b>同一波的所有敌人等距</b>，这是"同时出膛 → 同时进护盾圈 → 同时被反射 →
-        /// 同帧阵亡"的前提；只有同帧全灭，"当前波敌人全部死亡"才有机会在第一次收场前被观察到。
-        /// </summary>
-        private const float EnemyRingDistance = 4f;
-
-        /// <summary>
-        /// 敌人 AI 追击速度（世界单位/秒）。<b>刻意远低于飞行物速度（8）</b>：
-        /// 位移只改变"敌人站在射线上的哪一段"，不改变"反射弹沿原射线飞回"这一命中几何。
-        /// </summary>
-        private const float EnemyChaseSpeed = 0.6f;
-
-        /// <summary>
-        /// 追击停止半径。<b>必须大于护盾反射查询半径（主角半径 1 + padding 0.5 = 1.5）</b>：
-        /// 敌人停在这个半径外，反射弹从护盾圈向外飞时必然还会经过它；一旦让它挤进护盾圈内侧，
-        /// 自己的反射弹就可能"从它背后飞走"，本波永远清不掉，胜负会被 AI 位移改写。
-        /// </summary>
-        private const float EnemyChaseStopRadius = 2f;
-
-        /// <summary>
-        /// 撤退最远半径。<b>必须远小于飞行物出界回收半径（40）</b>：反射弹速度 8 远高于撤退速度 0.6，
-        /// 敌人退到 5.5 之前就会被追上；再远则可能先出界，波次同样清不掉。
-        /// </summary>
-        private const float EnemyRetreatMaxRadius = 5.5f;
-
-        /// <summary>敌人 AI 的撤退血量百分比（黑板 0..100 口径）。</summary>
-        private const int EnemyRetreatHpPercent = 30;
-
-        /// <summary>敌人 AI 诊断日志间隔（逻辑帧）：60 fps 下约每半秒一条，不参与任何战斗判定。</summary>
         private const int EnemyAiLogIntervalFrames = 30;
-
-        /// <summary>敌方飞行物伤害：够一击打死敌人（14 ≥ 10），也够在没有反射时逐步磨死主角。</summary>
-        private const int EnemyProjectileDamage = 14;
-
-        /// <summary>敌方飞行物速度（世界单位/秒）。</summary>
-        private const float EnemyProjectileSpeed = 8f;
-
-        /// <summary>出膛点相对敌人中心的外扩距离，避免出生当帧就与自己扫掠相交。</summary>
-        private const float EnemyMuzzleOffset = 0.2f;
-
-        /// <summary>
-        /// 飞行物的判定半径（世界单位），<b>必须与 <c>Kernel.Realtime</c> 的私有常量
-        /// <c>ProjectileRadius</c>（0.1f）保持一致</b>：内核用"单位半径 + 本半径"做精确命中判定，
-        /// 场景侧的球体碰撞体用同一个值缩放，两边一旦不一致，物理查询的命中圈就会与内核判定错位。
-        /// </summary>
         private const float ProjectileRadius = 0.1f;
 
         /// <summary>第一波序号（<see cref="CurrentWave"/> 从这个值开始）。</summary>
@@ -187,6 +78,8 @@ namespace AIFramework.Adapters.Unity.Battle
         /// 树本身不存跨帧状态，每帧每个敌人各喂一次黑板；诊断字段保留"最后一个被求值的敌人"。
         /// </summary>
         private ArenaEnemyAi? _enemyAi;
+        private ArenaEnemyDecision? _decideEnemy;
+        private ArenaStepClock _stepClock;
 
         /// <summary>敌人 AI 诊断日志的帧计数（每 <see cref="EnemyAiLogIntervalFrames"/> 帧输出一条）。</summary>
         private int _enemyAiLogCounter;
@@ -376,6 +269,8 @@ namespace AIFramework.Adapters.Unity.Battle
 
             _host = host;
 
+            _stepClock = new ArenaStepClock(fixedStepSeconds);
+
             // 波次表必须在第一波布场之前读完：总波数与每波参数都会被开局路径（CreateScript/StartWave）读到。
             // 读失败只 Warn 并回退内置三波——竞技场是演示场景，"表没配"不该让整场玩不了。
             LoadWaveTable(host);
@@ -389,8 +284,8 @@ namespace AIFramework.Adapters.Unity.Battle
 
             // T8-1 敌人 AI：树在开局前编译一次（配置校验也发生在这一刻），之后每波复用。
             // 决策是纯函数（只读视图 + 黑板），所以回放局能逐帧复现同一串动作。
-            _enemyAi = new ArenaEnemyAi(BehaviorTreeLibrary.CreateArenaEnemyTree());
-            _enemyAiLogCounter = 0;
+            _enemyAi = new ArenaEnemyAi(new BehaviorTree(ArenaEnemyStrategy.Create()));
+            _decideEnemy = _enemyAi.Tick;
 
             ArenaHud? view = hud;
             if (view != null)
@@ -406,62 +301,82 @@ namespace AIFramework.Adapters.Unity.Battle
             StartArena();
         }
 
-        /// <summary>
-        /// 每帧推进一个固定逻辑步，然后判定波次/胜负并刷新 HUD。
-        /// <b>固定步长而不是 <c>Time.deltaTime</c></b>：内核按固定帧推进，胜负不该随帧率漂移。
-        /// <para>
-        /// <b>Step 之后必须 Sync</b>：内核这一帧改过位置（飞行物积分、位移仲裁），
-        /// 下一次 <c>Step</c> 里的空间查询才会读场景碰撞体，所以同步要落在两次 <c>Step</c> 之间。
-        /// </para>
-        /// </summary>
         private void Update()
         {
-            IGameplaySession? session = _session;
-            if (session == null || _finished || _replaying)
+            if (_session == null || _finished || _replaying)
             {
                 return;
             }
 
-            session.Step(EffectiveStepSeconds());
-            _framesTotal++;
-
-            TickAudio();
-
-            RecordFrame();
-
-            RealtimeSceneBinder? binder = _binder;
-            if (binder != null)
+            int steps = _stepClock.Consume(Time.deltaTime);
+            for (int i = 0; i < steps && !_finished && _session is IGameplaySession session; i++)
             {
-                binder.Sync();
+                ArenaWaveOutcome outcome = AdvanceFrame(session, _wave, _totalWaves, ++_framesTotal, verifier: null);
+                switch (outcome)
+                {
+                    case ArenaWaveOutcome.NextWave:
+                        _reflectedTotal += _sandbox?.ReflectedCount ?? 0;
+                        StartWave(_wave + 1);
+                        break;
+                    case ArenaWaveOutcome.Victory:
+                    case ArenaWaveOutcome.Defeat:
+                    case ArenaWaveOutcome.Timeout:
+                        Finish();
+                        break;
+                }
             }
 
-            // T8-1 钩子：Step 之后、换波裁决之前读一次现场。AI 只做两件事——
-            // 把 MoveToward/MoveAway 翻成一次有界的径向 MoveIntent（下一帧才落位），
-            // 其余动作只记诊断。伤害/命中/胜负仍全部由内核管线结算。
-            TickEnemyAi(_wave, log: true);
-
-            Tick();
-
-            if (_finished)
+            if (steps > 0 && !_finished)
             {
-                return;
+                RenderHud();
             }
-
-            RenderHud();
         }
 
-        /// <summary>
-        /// 帧内音效推进：采样只读视图 → 选择器算 cue → <c>PlaySfx</c>。
-        /// <para>
-        /// <b>为什么紧跟 <c>Step</c> 之后、<see cref="Tick"/> 之前</b>：本帧的伤害/阵亡/反射都发生在这一次
-        /// <c>Step</c> 里，而 <see cref="Tick"/> 在换波时会释放会话（<c>_units</c> 置空），
-        /// 晚一步就再也读不到"这一帧死了人"的现场。
-        /// </para>
-        /// <para>
-        /// <b>时间用逻辑帧长而不是 <c>Time.deltaTime</c></b>：节流窗口要对齐内核的固定步长，
-        /// 否则高刷屏会让同一串连击响得更密（同一份回放在 30/144 fps 下听感不同）。
-        /// </para>
-        /// </summary>
+        /// <summary>推进、采样、同步碰撞体，再提交下一步的敌人意图和判定波次。</summary>
+        private ArenaWaveOutcome AdvanceFrame(
+            IGameplaySession session, int wave, int waveCount, int frames, ArenaReplayVerifier? verifier)
+        {
+            float stepSeconds = _stepClock.StepSeconds;
+            session.Step(stepSeconds);
+
+            bool live = verifier == null;
+            if (live)
+            {
+                TickAudio();
+            }
+
+            // 下一逻辑步可以紧接着在同一个渲染帧中执行。
+            _binder?.Sync();
+
+            IUnitWorldReadView units = _units!;
+            ArenaField field = ArenaRules.ReadField(units, _protagonist);
+            ArenaWaveOutcome outcome = ArenaRules.ResolveWave(in field, wave, waveCount, frames);
+            long fingerprint = StateFingerprint.Of(units, _projectiles!);
+            if (verifier != null)
+            {
+                verifier.PushFrame(fingerprint, outcome);
+            }
+            else
+            {
+                _recorder?.RecordFrame(fingerprint, outcome);
+            }
+
+            if (outcome == ArenaWaveOutcome.Continue && _decideEnemy != null && _intents != null)
+            {
+                int moved = ArenaEnemyMotion.SubmitMoves(
+                    _decideEnemy, units, _projectiles, _intents, _protagonist, field.AliveEnemies, wave, stepSeconds);
+                if (live && ++_enemyAiLogCounter >= EnemyAiLogIntervalFrames)
+                {
+                    _enemyAiLogCounter = 0;
+                    _host?.Log.Info("[Arena][AI] 波=" + wave + "，存活敌=" + field.AliveEnemies
+                        + "，动作=" + LastEnemyAction + "，求值节点=" + LastEnemyEvaluationCount + "，本帧位移敌=" + moved);
+                }
+            }
+
+            return outcome;
+        }
+
+        /// <summary>在波次释放之前采样音效，节流窗口按逻辑步长计时。</summary>
         private void TickAudio()
         {
             BattleAudioBridge? bridge = _audioBridge;
@@ -473,554 +388,126 @@ namespace AIFramework.Adapters.Unity.Battle
             }
 
             BattleAudioFrame frame = sampler.Capture(_units, _projectiles, _sandbox);
-            bridge.Tick(audio, in frame, EffectiveStepSeconds());
+            bridge.Tick(audio, in frame, _stepClock.StepSeconds);
         }
 
-        /// <summary>
-        /// 一步之后的竞技场裁决，优先级：主角阵亡 → 敌人清空 → 内核先收场 → 总帧数触顶。
-        /// <para>
-        /// <b>为什么主角阵亡排在最前</b>：主角与最后一个敌人同帧阵亡时必须判负（把"敌人清空"放前面会把失败读成胜利）。
-        /// </para>
-        /// <para>
-        /// <b>为什么"内核先收场"排在"帧数触顶"之前</b>：内核自己也有一条 1200 帧的收场线，
-        /// 而它的 <c>Step</c> 在收场后是空操作。若先判帧数触顶，兜底的"把主角打到 0 血"会写进一个已经停摆的世界，
-        /// <c>EndAndCollect</c> 反而报出"主角还活着"的胜利。先让内核收场这一波，下一帧在<b>新会话</b>里再兜底判负，
-        /// 结算才和竞技场判定一致。
-        /// </para>
-        /// </summary>
-        private void Tick()
-        {
-            IGameplaySession? session = _session;
-            if (session == null)
-            {
-                return;
-            }
-
-            ReadField(out int protagonistHp, out int aliveEnemies);
-
-            if (protagonistHp == 0)
-            {
-                Finish(false);
-                return;
-            }
-
-            if (protagonistHp > 0 && aliveEnemies == 0)
-            {
-                AdvanceWave();
-                return;
-            }
-
-            if (session.IsFinished)
-            {
-                // 内核单场已收场（首杀即结束，或本场撞上内核自己的 1200 帧线）：
-                // 本波按"清空"推进，并留下一条可排查的日志。
-                _host?.Log.Warn("[Arena] 第 " + _wave + " 波由内核提前收场（仍存活敌人=" + aliveEnemies
-                    + "，已用帧=" + _framesTotal + "），按清空推进。");
-                AdvanceWave();
-                return;
-            }
-
-            if (_framesTotal >= MaxTotalFrames)
-            {
-                // 兜底：打不完就判负。先把主角打到 0 血再结算，保证 EndAndCollect 读到的胜负与这里一致。
-                ForceDefeat();
-                Finish(false);
-            }
-        }
-
-        /// <summary>
-        /// 从只读视图里数出战场快照。主角按护盾标签识别（契约判定，不认槽位下标），
-        /// 其余单位按敌人统计且只数存活者。
-        /// </summary>
-        /// <param name="protagonistHp">主角当前 HP；视图不可读或找不到主角时为 -1。</param>
-        /// <param name="aliveEnemies">存活（HP &gt; 0）的敌人数量。</param>
-        private void ReadField(out int protagonistHp, out int aliveEnemies)
-        {
-            protagonistHp = -1;
-            aliveEnemies = 0;
-
-            IUnitWorldReadView? units = _units;
-            if (units == null)
-            {
-                // 内核没暴露单位视图：波次判定退化成"内核收场即换波"，HUD 也不会有状态。
-                return;
-            }
-
-            int count = units.Count;
-            for (int i = 0; i < count; i++)
-            {
-                UnitReadView view = units[i];
-                if (view.Tags.Has(GameplayTags.UnitShieldActive))
-                {
-                    if (protagonistHp < 0)
-                    {
-                        protagonistHp = view.Hp;
-                    }
-
-                    continue;
-                }
-
-                if (view.Hp > 0)
-                {
-                    aliveEnemies++;
-                }
-            }
-        }
-
-        /// <summary>
-        /// T8-1 敌人 AI 每帧决策：对每个存活敌人构造一次黑板 → <see cref="ArenaEnemyAi.Tick"/> →
-        /// 把 MoveToward/MoveAway 翻成一次<b>有界径向</b> <see cref="MoveIntent"/>（下一帧 Phase 5 才落位）。
-        /// <para>
-        /// <b>为什么不直接改坐标</b>：本类从不写内核状态，位移也走 <see cref="IIntentWriter"/>，
-        /// 由管线统一仲裁。这样 AI 只是"多提交一条意图"，伤害/命中/胜负仍由内核结算。
-        /// </para>
-        /// <para>
-        /// <b>为什么位移必须保持径向且有内外半径</b>：本关的敌人是"朝原点发射一枚弹，护盾把弹沿原射线反射回来"。
-        /// 敌人沿射线接近/远离时，反射弹的返回路径仍然穿过它，命中与否不变；一旦允许切向移动，
-        /// 反射弹就可能擦过，波次清不掉、胜负会被 AI 改写。追到 <see cref="EnemyChaseStopRadius"/> 就停、
-        /// 退到 <see cref="EnemyRetreatMaxRadius"/> 就停，两个边界都用注释写清了与护盾/回收半径的关系。
-        /// </para>
-        /// <para>
-        /// <b>Attack / Wait 为什么只记诊断</b>：内核没有"敌人攻击冷却/重新出膛"的端口——敌人的弹在布场时
-        /// 一次性生成，之后没有按单位补弹的 API。强行用 DamageIntent 补伤害就会改战斗规则，所以这两类动作
-        /// 只落在 <see cref="LastEnemyAction"/> 与诊断日志里，等内核将来暴露攻击端口再接。
-        /// </para>
-        /// </summary>
-        /// <param name="wave">当前波次（回放局用回放循环的局部波次，保证与录制局同一黑板）。</param>
-        /// <param name="log">是否输出节流诊断日志（回放局关闭，避免刷屏且不影响状态）。</param>
-        private void TickEnemyAi(int wave, bool log)
-        {
-            ArenaEnemyAi? ai = _enemyAi;
-            IUnitWorldReadView? units = _units;
-            if (ai == null || units == null || !_protagonist.IsValid)
-            {
-                return;
-            }
-
-            if (!units.TryGetUnit(_protagonist, out UnitReadView protagonist))
-            {
-                return;
-            }
-
-            int count = units.Count;
-            int aliveEnemies = 0;
-            for (int i = 0; i < count; i++)
-            {
-                UnitReadView view = units[i];
-                if (view.Tags.Has(GameplayTags.UnitShieldActive))
-                {
-                    continue;
-                }
-
-                if (view.Hp > 0)
-                {
-                    aliveEnemies++;
-                }
-            }
-
-            if (aliveEnemies <= 0)
-            {
-                return;
-            }
-
-            IProjectileWorldReadView? projectiles = _projectiles;
-            IIntentWriter? intents = _intents;
-            float stepSeconds = EffectiveStepSeconds();
-            BehaviorAction lastAction = BehaviorAction.None;
-            int lastEvaluationCount = 0;
-            int movedCount = 0;
-
-            for (int i = 0; i < count; i++)
-            {
-                UnitReadView enemy = units[i];
-                if (enemy.Tags.Has(GameplayTags.UnitShieldActive) || enemy.Hp <= 0)
-                {
-                    continue;
-                }
-
-                // 黑板口径（全部取"这一帧能读到的近似值"，不引入额外状态）：
-                // HP 百分比按满血常量归一；距离是到主角的世界距离四舍五入；
-                // 数量取本波存活敌人总数（场景级近似，不区分"谁是谁的敌人"）；
-                // 冷却就绪 = 这个敌人名下已经没有在飞的弹（弹被反射后 Owner 会改成主角）。
-                int hpPercent = enemy.Hp >= EnemyHp ? 100 : enemy.Hp * 100 / EnemyHp;
-                float distance = Vec2.Distance(enemy.Position, protagonist.Position);
-                int enemyDistance = (int)(distance + 0.5f);
-                bool cooldownReady = !HasProjectileOwnedBy(projectiles, enemy.Handle);
-
-                var blackboard = new Blackboard(
-                    hpPercent,
-                    enemyDistance,
-                    aliveEnemies,
-                    cooldownReady,
-                    wave,
-                    EnemyRetreatHpPercent);
-
-                BehaviorAction action = ai.Tick(in blackboard);
-                lastAction = action;
-                lastEvaluationCount = ai.LastEvaluationCount;
-
-                if (intents != null)
-                {
-                    movedCount += ApplyEnemyMotion(
-                        intents, in enemy, in protagonist, action, stepSeconds);
-                }
-            }
-
-            _enemyAiLogCounter++;
-            if (!log || _enemyAiLogCounter < EnemyAiLogIntervalFrames)
-            {
-                return;
-            }
-
-            _enemyAiLogCounter = 0;
-            AIFrameworkUnityHost? host = _host;
-            if (host != null)
-            {
-                // 只在节流点拼字符串：逐帧日志会制造每帧分配，也会把真机日志刷爆。
-                host.Log.Info("[Arena][AI] 波=" + wave + "，存活敌=" + aliveEnemies
-                    + "，动作=" + lastAction + "，求值节点=" + lastEvaluationCount
-                    + "，本帧位移敌=" + movedCount);
-            }
-        }
-
-        /// <summary>
-        /// 把 AI 动作翻成一次径向位移意图。只有 MoveToward/MoveAway 会写世界；
-        /// 位移量按固定帧长限速，且被夹在 [<see cref="EnemyChaseStopRadius"/>,
-        /// <see cref="EnemyRetreatMaxRadius"/>] 内，避免破坏反射弹的命中几何。
-        /// </summary>
-        /// <returns>是否提交了位移意图（0/1，供诊断计数）。</returns>
-        private static int ApplyEnemyMotion(
-            IIntentWriter writer,
-            in UnitReadView enemy,
-            in UnitReadView protagonist,
-            BehaviorAction action,
-            float stepSeconds)
-        {
-            if (action != BehaviorAction.MoveToward && action != BehaviorAction.MoveAway)
-            {
-                return 0;
-            }
-
-            Vec2 toTarget = protagonist.Position - enemy.Position;
-            float distance = toTarget.Length;
-            if (distance <= 0.0001f)
-            {
-                return 0;
-            }
-
-            Vec2 direction = toTarget / distance;
-            float travel;
-            float maxTravel = EnemyChaseSpeed * stepSeconds;
-
-            if (action == BehaviorAction.MoveToward)
-            {
-                if (distance <= EnemyChaseStopRadius)
-                {
-                    return 0;
-                }
-
-                travel = distance - EnemyChaseStopRadius;
-                if (travel > maxTravel)
-                {
-                    travel = maxTravel;
-                }
-            }
-            else
-            {
-                if (distance >= EnemyRetreatMaxRadius)
-                {
-                    return 0;
-                }
-
-                travel = EnemyRetreatMaxRadius - distance;
-                if (travel > maxTravel)
-                {
-                    travel = maxTravel;
-                }
-
-                direction = -direction;
-            }
-
-            if (travel <= 0f)
-            {
-                return 0;
-            }
-
-            writer.Submit(new MoveIntent(enemy.Handle, direction * travel));
-            return 1;
-        }
-
-        /// <summary>
-        /// 这个敌人名下是否还有在飞的弹。弹被护盾反射后 <c>Owner</c> 改成主角，
-        /// 因此"没有自己的弹"= 这一发已经打出去了，可以用来近似"冷却就绪"。
-        /// </summary>
-        private static bool HasProjectileOwnedBy(
-            IProjectileWorldReadView? projectiles, UnitHandle owner)
-        {
-            if (projectiles == null)
-            {
-                return false;
-            }
-
-            int count = projectiles.Count;
-            for (int i = 0; i < count; i++)
-            {
-                if (projectiles[i].Owner == owner)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        /// <summary>
-        /// 推进到下一波；已是最后一波则判胜。
-        /// 换波前把本波反射次数折进累计值——旧会话换掉后就再也读不到它了。
-        /// </summary>
-        private void AdvanceWave()
-        {
-            IRealtimeSandbox? sandbox = _sandbox;
-            if (sandbox != null)
-            {
-                _reflectedTotal += sandbox.ReflectedCount;
-            }
-
-            if (_wave >= _totalWaves)
-            {
-                Finish(true);
-                return;
-            }
-
-            _wave++;
-            StartWave(_wave);
-        }
-
-        /// <summary>
-        /// 开一波：交还旧会话 → <c>Begin(Realtime)</c> → 取三个端口 → 布场。
-        /// 初始化失败的路径一律把竞技场停在"未开局"，绝不用错的状态继续推演。
-        /// </summary>
-        /// <param name="wave">要开的波次（1..<see cref="TotalWaves"/>）。</param>
         private void StartWave(int wave)
         {
             AIFrameworkUnityHost? host = _host;
-            if (host == null)
+            ArenaReplayScript? script = _script;
+            _wave = wave;
+            if (host == null || script == null || !TryBeginWave(host, script, wave, _framesTotal, replaying: false))
             {
-                return;
+                _finished = true;
+                _wave = 0;
             }
+        }
 
-            // 上一波的场景对象与碰撞体必须先撤：Dispose 会逐个 Unregister 并销毁 GameObject。
-            // 放在 Release 之前是刻意的——绑定器只依赖构造期抓住的旧视图，先撤干净再换会话，
-            // 就不会出现"旧碰撞体仍挂在 host.Spatial 上、新单位却复用了同一个槽位句柄"的串号。
-            DisposeBinder();
+        private bool TryBeginWave(
+            AIFrameworkUnityHost host, ArenaReplayScript script, int wave, int framesUsed, bool replaying)
+        {
+            // 句柄由新一波重新发放。先移除旧碰撞体，再交还旧会话。
+            ReleaseWave(host);
 
-            // 上一波已经收场（或本波放弃）：先交还会话，否则 Begin 会抛"已有活跃会话"。
-            if (host.Sessions.HasActiveSession)
-            {
-                host.Sessions.Release();
-            }
-
+            WaveSpec spec = script.Waves[wave - FirstWave];
             IGameplaySession session;
-            WaveSpec spec = WaveSpecFor(wave);
             try
             {
-                var init = new GameplayInitData(levelId, randomSeed + wave, spec.EnemyCount + 1);
+                var init = new GameplayInitData(levelId, script.RandomSeed + wave, spec.EnemyCount + 1);
                 session = host.Sessions.Begin(GameplayKernelType.Realtime, in init);
             }
             catch (InvalidOperationException exception)
             {
-                host.Log.Error("[Arena] 第 " + wave + " 波开局失败（宿主工厂未接 Realtime 分支？）：" + exception.Message);
-                _finished = true;
-                _wave = 0;
-                return;
+                host.Log.Error("[Arena] 第 " + wave + " 波开局失败：" + exception.Message);
+                return false;
             }
 
-            IRealtimeSandbox? sandbox = session as IRealtimeSandbox;
-            if (sandbox == null)
+            var sandbox = session as IRealtimeSandbox;
+            var units = session as IUnitWorldReadView;
+            var projectiles = session as IProjectileWorldReadView;
+            if (sandbox == null || units == null || projectiles == null || session is not IIntentWriter intents)
             {
-                // 布不了场就绝不能让 Update 去空转这一场：交还会话并停掉竞技场。
-                host.Log.Error("[Arena] 会话未实现 IRealtimeSandbox，无法布场（本场放弃）。");
+                host.Log.Error("[Arena] 会话缺少竞技场所需的布场或只读端口。");
                 host.Sessions.Release();
-                _finished = true;
-                _wave = 0;
-                return;
+                return false;
             }
 
             _session = session;
             _sandbox = sandbox;
-            _units = session as IUnitWorldReadView;
-            _projectiles = session as IProjectileWorldReadView;
-            _intents = session as IIntentWriter;
-
-            if (_units == null || _projectiles == null)
+            _units = units;
+            _projectiles = projectiles;
+            _intents = intents;
+            _protagonist = ArenaRules.DeployWave(sandbox, spec.EnemyCount, spec.Radius);
+            if (!_protagonist.IsValid)
             {
-                host.Log.Warn("[Arena] 会话未完整实现只读视图，场景里不会创建任何碰撞体（HUD 也无法显示战场状态）。");
+                host.Log.Error("[Arena] 第 " + wave + " 波无法部署主角。");
+                ReleaseWave(host);
+                return false;
             }
 
-            // 新会话的音效基线必须重新起：上一波残弹数与本波开场弹数恰好相同时，
-            // "飞行物变多"的差分会把这一波的齐射整段漏掉（这一行只影响音效，不影响任何战斗状态）。
-            _audioSampler?.Reset();
+            UnitHandle protagonist = _protagonist;
+            host.Factory.SetRealtimeCompletionRule((view, waveFrames) =>
+                ArenaRules.EvaluateCompletion(view, protagonist, wave, script.WaveCount, framesUsed + waveFrames));
 
-            // 布场前先把绑定器建好：AddUnit/AddProjectile 要在 SpawnUnit/SpawnProjectile 之后立刻调用，
-            // 句柄只有在刚生成时才能与内核里的那一份对上。
-            _binder = CreateBinder(host);
-            _protagonist = DeployWave(sandbox, wave, _binder, in spec);
+            var binder = new RealtimeSceneBinder(host, units, projectiles, transform);
+            _binder = binder;
+            BindWave(binder, units, projectiles, wave);
 
-            host.Log.Info("[Arena] 第 " + wave + "/" + _totalWaves + " 波开战：主角 HP=" + ProtagonistHp
-                + "，敌人=" + spec.EnemyCount + "，已用帧=" + _framesTotal);
+            if (!replaying)
+            {
+                // 新一波的齐射独立采样，避免与上一波残弹数量相同而漏报。
+                _audioSampler?.Reset();
+                host.Log.Info("[Arena] 第 " + wave + "/" + _totalWaves + " 波开战：主角 HP=" + ArenaRules.ProtagonistHp
+                    + "，敌人=" + spec.EnemyCount + "，已用帧=" + _framesTotal);
+            }
+
+            return true;
         }
 
-        /// <summary>
-        /// 布场：主角先放，再按等角圆摆这一波的敌人，每个敌人朝主角发射一枚飞行物；
-        /// 每生成一个就立刻交给 <see cref="RealtimeSceneBinder"/> 建碰撞体并登记句柄。
-        /// <para>
-        /// <b>布场顺序即语义</b>：内核约定"首个 <c>SpawnUnit</c> 的单位是主角"，胜负读的就是它，
-        /// 所以主角必须先于敌人放入，否则"主角阵亡"会被读成"敌人阵亡"。
-        /// </para>
-        /// </summary>
-        /// <param name="sandbox">会话的布场端口。</param>
-        /// <param name="wave">当前波次。</param>
-        /// <param name="binder">场景绑定器；视图缺失（内核未实现只读视图）时为 <c>null</c>，此时只做数据布场。</param>
-        /// <param name="spec">本波参数（数量与半径来自回放脚本，回放时才能逐位复现）。</param>
-        /// <returns>主角句柄；槽位耗尽时为无效句柄。</returns>
-        private UnitHandle DeployWave(
-            IRealtimeSandbox sandbox,
-            int wave,
-            RealtimeSceneBinder? binder,
-            in WaveSpec spec)
+        private void BindWave(
+            RealtimeSceneBinder binder, IUnitWorldReadView units, IProjectileWorldReadView projectiles, int wave)
         {
-            GameplayTagMask shield = GameplayTagMask.Empty.Add(GameplayTags.UnitShieldActive);
-            UnitHandle protagonist = sandbox.SpawnUnit(
-                Vec2.Zero, ProtagonistRadius, ProtagonistArmorLevel, ProtagonistHp, shield);
-
-            if (!protagonist.IsValid)
+            int unitCount = units.Count;
+            int enemyIndex = 0;
+            for (int i = 0; i < unitCount; i++)
             {
-                _host?.Log.Error("[Arena] 主角槽位耗尽，第 " + wave + " 波布场失败（本波不会有任何战斗）。");
-                return default;
+                UnitReadView unit = units[i];
+                string name = unit.Handle == _protagonist ? "Protagonist" : "Enemy_" + wave + "_" + enemyIndex++;
+                binder.AddUnit(unit.Handle, unit.Position, unit.Radius, name);
             }
 
-            if (binder != null)
+            int projectileCount = projectiles.Count;
+            for (int i = 0; i < projectileCount; i++)
             {
-                binder.AddUnit(protagonist, Vec2.Zero, ProtagonistRadius, "Protagonist");
+                ProjectileReadView projectile = projectiles[i];
+                binder.AddProjectile(projectile.Handle, projectile.Position, ProjectileRadius, "Projectile_" + wave + "_" + i);
             }
 
-            int enemies = spec.EnemyCount;
-            for (int i = 0; i < enemies; i++)
-            {
-                Vec2 position = EnemyPosition(i, enemies);
-                UnitHandle enemy = sandbox.SpawnUnit(
-                    position, spec.Radius, EnemyArmorLevel, EnemyHp, GameplayTagMask.Empty);
-
-                if (!enemy.IsValid)
-                {
-                    // 槽位耗尽：少放一个敌人，本波照样能打（清空判定按存活数算）。
-                    continue;
-                }
-
-                if (binder != null)
-                {
-                    binder.AddUnit(enemy, position, spec.Radius, "Enemy_" + wave + "_" + i);
-                }
-
-                // 主角在原点，瞄准方向就是指向圆心的方向。
-                Vec2 direction = (-position).Normalized;
-                if (direction.SqrLength <= 0f)
-                {
-                    direction = new Vec2(0f, -1f);
-                }
-
-                Vec2 muzzle = position + (direction * (spec.Radius + EnemyMuzzleOffset));
-                ProjectileHandle projectile = sandbox.SpawnProjectile(
-                    enemy,
-                    muzzle,
-                    direction * EnemyProjectileSpeed,
-                    EnemyProjectileDamage,
-                    GameplayTagMask.Empty);
-
-                if (binder != null && projectile.IsValid)
-                {
-                    binder.AddProjectile(projectile, muzzle, ProjectileRadius, "Projectile_" + wave + "_" + i);
-                }
-            }
-
-            // 布场当帧显式同步物理位姿：新建碰撞体默认停在创建时的位姿，而工程里
-            // Physics.autoSyncTransforms 是关的。若不在第一次 Step 前同步，首帧空间查询会读到
-            // "所有碰撞体挤在原点"这种假状态；更关键的是，录制局每波布场后会跨一次帧边界，
-            // 回放局则在同一帧里连续布场 + Step，两者的 PhysX 位姿会因此分叉，回放必然假不一致。
             Physics.SyncTransforms();
-
-            return protagonist;
         }
 
-        /// <summary>
-        /// 为当前会话重建场景绑定器（调用前必须先 <see cref="DisposeBinder"/>）。
-        /// <b>为什么必须每波重建</b>：绑定器在构造期抓住本会话的只读视图，换会话后旧视图全部失效；
-        /// 且它的 <c>Dispose</c> 会永久置位，不能复用。
-        /// </summary>
-        /// <param name="host">宿主（绑定器从这里取空间查询端口）。</param>
-        /// <returns>绑定器；会话没有同时实现两个只读视图时为 <c>null</c>。</returns>
-        private RealtimeSceneBinder? CreateBinder(AIFrameworkUnityHost host)
-        {
-            IUnitWorldReadView? units = _units;
-            IProjectileWorldReadView? projectiles = _projectiles;
-            if (units == null || projectiles == null)
-            {
-                return null;
-            }
-
-            // root 用控制器自身节点：生成物挂在 Arena 下面，Hierarchy 里一眼能看出这一波是谁的。
-            return new RealtimeSceneBinder(host, units, projectiles, transform);
-        }
-
-        /// <summary>撤掉当前绑定器：逐个注销碰撞体并销毁场景对象；可重复调用。</summary>
         private void DisposeBinder()
         {
-            RealtimeSceneBinder? binder = _binder;
+            _binder?.Dispose();
             _binder = null;
-            if (binder != null)
-            {
-                binder.Dispose();
-            }
         }
 
-        /// <summary>
-        /// 超时兜底：把主角打到 0 血，让内核结算出"失败"。
-        /// <para>
-        /// <b>为什么不直接广播失败</b>：<c>PublishGameFinished</c> 只能报 <c>result.IsVictory</c>，
-        /// 而超时时主角往往还活着（内核会判胜）。改血量是唯一能让"超时=失败"与内核结算一致的做法，
-        /// 且走的是契约里的 <see cref="IIntentWriter"/> 通道（帧内写意图、仲裁器统一结算），没有绕过管线。
-        /// </para>
-        /// </summary>
-        private void ForceDefeat()
+        private void ReleaseWave(AIFrameworkUnityHost host)
         {
-            IGameplaySession? session = _session;
-            if (session == null)
-            {
-                return;
-            }
-
-            IIntentWriter? writer = session as IIntentWriter;
-            if (writer == null || !_protagonist.IsValid)
-            {
-                // 拿不到写通道就只能认内核的结算结果（Finish 里会以 EndAndCollect 为准）。
-                _host?.Log.Error("[Arena] 超时且无法通过意图通道终结对局，胜负以内核结果为准。");
-                return;
-            }
-
-            var intent = new DamageIntent(_protagonist, _protagonist, ProtagonistHp * 2, 0);
-            writer.Submit(in intent);
-            session.Step(0f);
+            DisposeBinder();
+            host.Sessions.Release();
+            _session = null;
+            _sandbox = null;
+            _units = null;
+            _projectiles = null;
+            _intents = null;
+            _protagonist = default;
         }
 
         /// <summary>
         /// 结算本场竞技场：<c>EndAndCollect</c> → 广播 <c>GameFinishedEvent</c> → 战利品入账 → HUD 显示胜负。
-        /// <para>
-        /// <b>顺序不可换</b>：先广播"这局已结束"这个事实，再发奖，保证任务/成就类切片看到的结果
-        /// 与账本状态一致（反之会读到"已胜利但金币还没到账"的中间态）。
-        /// </para>
         /// </summary>
-        /// <param name="isVictory">竞技场判定：三波清空为 <c>true</c>，其余为 <c>false</c>。</param>
-        private void Finish(bool isVictory)
+        private void Finish()
         {
             AIFrameworkUnityHost? host = _host;
             if (host == null || _finished)
@@ -1037,7 +524,6 @@ namespace AIFramework.Adapters.Unity.Battle
 
             // 先置标记再结算：结算抛异常时不允许每帧重试。
             _finished = true;
-            _isVictory = isVictory;
             _wave = 0;
             _session = null;
             _sandbox = null;
@@ -1052,17 +538,12 @@ namespace AIFramework.Adapters.Unity.Battle
             }
             catch (InvalidOperationException exception)
             {
+                ReleaseWave(host);
                 host.Log.Error("[Arena] 结算失败：" + exception.Message);
                 return;
             }
 
-            if (result.IsVictory != _isVictory)
-            {
-                // 唯一可能的分歧来源：超时兜底没能把主角打死。此时以结算报告为准，并显式留痕。
-                host.Log.Warn("[Arena] 内核判定(" + result.IsVictory + ")与竞技场判定(" + _isVictory
-                    + ")不一致，以 EndAndCollect 为准。");
-                _isVictory = result.IsVictory;
-            }
+            _isVictory = result.IsVictory;
 
             host.PublishGameFinished(GameplayKernelType.Realtime, levelId, result.IsVictory);
 
@@ -1110,6 +591,7 @@ namespace AIFramework.Adapters.Unity.Battle
             _projectiles = null;
             _intents = null;
             _enemyAi = null;
+            _decideEnemy = null;
             _finished = true;
 
             // 音效桥先摘引用再释放音源：桥的 Tick 只在 Update 里跑，摘引用保证卸载过程中不会再有
@@ -1171,19 +653,7 @@ namespace AIFramework.Adapters.Unity.Battle
                 return;
             }
 
-            _finished = false;
-            _isVictory = false;
-            _wave = FirstWave;
-            _framesTotal = 0;
-            _reflectedTotal = 0;
-            _protagonist = default;
-
-            // 每局一份脚本 + 一份录制器：重开不能复用上一局的录制，否则指纹会接在旧录像尾部。
-            _script = CreateScript(randomSeed);
-            _recorder = new ArenaRecorder(_script);
-
-            StartWave(FirstWave);
-            RenderHud();
+            StartArena();
 
             host.Log.Info("[Arena] 重开：回到第 " + FirstWave + "/" + _totalWaves + " 波。");
         }
@@ -1191,6 +661,8 @@ namespace AIFramework.Adapters.Unity.Battle
         /// <summary>竞技场开局：复位计数并布第一波。</summary>
         private void StartArena()
         {
+            _stepClock = new ArenaStepClock(fixedStepSeconds);
+            _enemyAiLogCounter = 0;
             _finished = false;
             _isVictory = false;
             _wave = FirstWave;
@@ -1232,19 +704,6 @@ namespace AIFramework.Adapters.Unity.Battle
             bool wasFinished = _finished;
             _replaying = true;
 
-            // 回放要独占会话宿主：先撤掉正在推进的这一局（会话引用由 finally 兜底释放）。
-            // 局中调用时这一局会被丢弃，但它本来就只用于"看回放"，不能同帧并行两个战局。
-            DisposeBinder();
-            if (host.Sessions.HasActiveSession)
-            {
-                host.Sessions.Release();
-            }
-
-            _session = null;
-            _sandbox = null;
-            _units = null;
-            _projectiles = null;
-            _intents = null;
             _wave = 0;
             _finished = true;
 
@@ -1252,7 +711,7 @@ namespace AIFramework.Adapters.Unity.Battle
             bool completed = false;
             try
             {
-                completed = RunReplay(host, recorder.Script, verifier, recorder.FrameCount);
+                completed = !recorder.DroppedFrames && RunReplay(host, recorder.Script, verifier, recorder.FrameCount);
             }
             catch (InvalidOperationException exception)
             {
@@ -1260,17 +719,7 @@ namespace AIFramework.Adapters.Unity.Battle
             }
             finally
             {
-                DisposeBinder();
-                if (host.Sessions.HasActiveSession)
-                {
-                    host.Sessions.Release();
-                }
-
-                _session = null;
-                _sandbox = null;
-                _units = null;
-                _projectiles = null;
-                _intents = null;
+                ReleaseWave(host);
                 _replaying = false;
             }
 
@@ -1297,20 +746,6 @@ namespace AIFramework.Adapters.Unity.Battle
             return _lastReplayMatched;
         }
 
-        /// <summary>
-        /// 回放主循环：按录制帧数逐帧推进，先推一帧、再比指纹、再同步场景、最后按与
-        /// <see cref="Tick"/> 完全相同的优先级决定是否换波。
-        /// <para>
-        /// <b>为什么要照抄 Tick 的换波判定</b>：录制只存指纹与"连续帧序列"，不存波次边界；
-        /// 回放必须靠同一套状态判定在<b>同一帧</b>换波，否则下一帧就会在新旧两个战场上比对。
-        /// 判定条件与顺序一旦与 <see cref="Tick"/> 不一致，回放会立刻在换波帧出现假不一致。
-        /// </para>
-        /// </summary>
-        /// <param name="host">宿主（会话与空间查询的唯一入口）。</param>
-        /// <param name="script">录制的布场脚本。</param>
-        /// <param name="verifier">逐帧比对器。</param>
-        /// <param name="recordedFrames">录制帧数（回放最多推进这么多帧）。</param>
-        /// <returns>是否完整比对完录制帧数。</returns>
         private bool RunReplay(
             AIFrameworkUnityHost host,
             ArenaReplayScript script,
@@ -1322,157 +757,39 @@ namespace AIFramework.Adapters.Unity.Battle
                 return false;
             }
 
-            int replayLimit = recordedFrames < MaxReplayFrames ? recordedFrames : MaxReplayFrames;
+            int replayLimit = Math.Min(recordedFrames, MaxReplayFrames);
             int wave = FirstWave;
-            if (!BeginReplayWave(host, script, wave))
+            if (!TryBeginWave(host, script, wave, framesUsed: 0, replaying: true))
             {
                 return false;
             }
 
-            float stepSeconds = EffectiveStepSeconds();
-            int framesTotal = 0;
-
-            for (int frame = 0; frame < replayLimit; frame++)
+            for (int frame = 1; frame <= replayLimit; frame++)
             {
-                IGameplaySession? session = _session;
-                IUnitWorldReadView? units = _units;
-                IProjectileWorldReadView? projectiles = _projectiles;
-                if (session == null || units == null || projectiles == null)
+                ArenaWaveOutcome outcome = AdvanceFrame(_session!, wave, script.WaveCount, frame, verifier);
+                switch (outcome)
                 {
-                    return false;
-                }
+                    case ArenaWaveOutcome.Continue:
+                        break;
+                    case ArenaWaveOutcome.NextWave:
+                        // 前缀可能正好停在波次边界。
+                        if (frame == replayLimit)
+                        {
+                            return verifier.IsComplete;
+                        }
 
-                session.Step(stepSeconds);
-                framesTotal++;
+                        if (!TryBeginWave(host, script, ++wave, frame, replaying: true))
+                        {
+                            return false;
+                        }
 
-                verifier.PushFrame(StateFingerprint.Of(units, projectiles));
-
-                RealtimeSceneBinder? binder = _binder;
-                if (binder != null)
-                {
-                    binder.Sync();
-                }
-
-                // 回放局必须与录制局执行同一份 AI 决策：位移意图在第 5 相位落位，
-                // 所以只能在 Step 之后、下一次 Step 之前提交；日志在回放中关闭（不影响状态）。
-                TickEnemyAi(wave, log: false);
-
-                ReadField(out int protagonistHp, out int aliveEnemies);
-
-                // 与 Tick 同序：主角阵亡 → 敌人清空 → 内核先收场 → 总帧数触顶。
-                if (protagonistHp == 0)
-                {
-                    return frame + 1 == recordedFrames && verifier.IsComplete;
-                }
-
-                bool waveCleared = protagonistHp > 0 && aliveEnemies == 0;
-                if (!waveCleared && !session.IsFinished)
-                {
-                    if (framesTotal >= MaxTotalFrames)
-                    {
-                        // 原局在这一帧之后 ForceDefeat + Finish，录制到此为止。
-                        return frame + 1 == recordedFrames && verifier.IsComplete;
-                    }
-
-                    continue;
-                }
-
-                if (wave >= script.WaveCount)
-                {
-                    // 最后一波已清空（或内核收场）：原局此时结算，录制帧数必须正好到此为止。
-                    return frame + 1 == recordedFrames && verifier.IsComplete;
-                }
-
-                // 录制前缀正好停在换波这一帧：不需要再开下一波（开了也会立刻被释放）。
-                if (frame + 1 >= recordedFrames)
-                {
-                    return verifier.IsComplete;
-                }
-
-                DisposeBinder();
-                host.Sessions.Release();
-                _session = null;
-                _sandbox = null;
-                _units = null;
-                _projectiles = null;
-                _intents = null;
-
-                wave++;
-                if (!BeginReplayWave(host, script, wave))
-                {
-                    return false;
+                        break;
+                    default:
+                        return frame == recordedFrames && verifier.IsComplete;
                 }
             }
 
             return verifier.IsComplete;
-        }
-
-        /// <summary>
-        /// 为回放开一波：<c>Begin</c> → 取端口 → 建绑定器 → 按脚本布场。
-        /// <b>回放也必须建绑定器</b>：护盾反射阶段查的是装配层的空间查询（Physics 碰撞体），
-        /// 只做数据布场会让回放局在第 0 帧就与录制局分叉。
-        /// </summary>
-        /// <param name="host">宿主。</param>
-        /// <param name="script">布场脚本。</param>
-        /// <param name="wave">要开的波次（1..script.WaveCount）。</param>
-        /// <returns>是否成功开波并布场。</returns>
-        private bool BeginReplayWave(AIFrameworkUnityHost host, ArenaReplayScript script, int wave)
-        {
-            int index = wave - FirstWave;
-            if (index < 0 || index >= script.WaveCount)
-            {
-                return false;
-            }
-
-            WaveSpec spec = script.Waves[index];
-            IGameplaySession session;
-            try
-            {
-                var init = new GameplayInitData(levelId, script.RandomSeed + wave, spec.EnemyCount + 1);
-                session = host.Sessions.Begin(GameplayKernelType.Realtime, in init);
-            }
-            catch (InvalidOperationException exception)
-            {
-                host.Log.Error("[Arena] 回放第 " + wave + " 波开局失败：" + exception.Message);
-                return false;
-            }
-
-            IRealtimeSandbox? sandbox = session as IRealtimeSandbox;
-            IUnitWorldReadView? units = session as IUnitWorldReadView;
-            IProjectileWorldReadView? projectiles = session as IProjectileWorldReadView;
-            if (sandbox == null || units == null || projectiles == null)
-            {
-                host.Log.Error("[Arena] 回放所需端口缺失（IRealtimeSandbox / 只读视图），无法逐帧比对。");
-                host.Sessions.Release();
-                return false;
-            }
-
-            _session = session;
-            _sandbox = sandbox;
-            _units = units;
-            _projectiles = projectiles;
-            _intents = session as IIntentWriter;
-            _binder = new RealtimeSceneBinder(host, units, projectiles, transform);
-            _protagonist = DeployWave(sandbox, wave, _binder, in spec);
-
-            return _protagonist.IsValid;
-        }
-
-        /// <summary>
-        /// 记录当前帧的状态指纹。<b>只读视图缺失时跳过</b>：没有视图就没有可比较的状态，
-        /// 与其记一个假指纹，不如让录制器保持 0 帧（回放入口会直接返回 <c>false</c>）。
-        /// </summary>
-        private void RecordFrame()
-        {
-            IUnitWorldReadView? units = _units;
-            IProjectileWorldReadView? projectiles = _projectiles;
-            ArenaRecorder? recorder = _recorder;
-            if (units == null || projectiles == null || recorder == null)
-            {
-                return;
-            }
-
-            recorder.RecordFrame(StateFingerprint.Of(units, projectiles));
         }
 
         /// <summary>本局录到的帧数（录制器未就绪时为 0）。</summary>
@@ -1545,8 +862,8 @@ namespace AIFramework.Adapters.Unity.Battle
                     // 帧预算不随波数放大（MaxTotalFrames 是内核/兜底的常量，改它等于改战斗规则），
                     // 波数越多每波可用帧越少：这条 Warn 是给真机调参的人看的。
                     host.Log.Warn("[Arena] 波数从内置 " + BuiltInWaves + " 变为 " + rows.Length
-                        + "，但单场帧上限仍是 " + MaxTotalFrames + " 帧（约 "
-                        + (int)(MaxTotalFrames * EffectiveStepSeconds()) + " 秒）：每波可用帧被摊薄，节奏需真机验证。");
+                        + "，但单场帧上限仍是 " + ArenaRules.MaxTotalFrames + " 帧（约 "
+                        + (int)(ArenaRules.MaxTotalFrames * _stepClock.StepSeconds) + " 秒）：每波可用帧被摊薄，节奏需真机验证。");
                 }
             }
             catch (Exception exception) when (exception is InvalidDataException
@@ -1579,89 +896,18 @@ namespace AIFramework.Adapters.Unity.Battle
             return new ArenaReplayScript(seed, waveCount, waves);
         }
 
-        /// <summary>
-        /// 取第 <paramref name="wave"/> 波的布场参数：<b>脚本优先</b>（回放局必须逐位复现录制局的布场），
-        /// 脚本没覆盖到时退回表/内置常量。
-        /// </summary>
-        private WaveSpec WaveSpecFor(int wave)
-        {
-            ArenaReplayScript? script = _script;
-            int index = wave - FirstWave;
-            if (script != null && index >= 0 && index < script.WaveCount)
-            {
-                return script.Waves[index];
-            }
-
-            return SpecFromData(wave);
-        }
-
-        /// <summary>按"表优先、内置兜底"把第 <paramref name="wave"/> 波换成布场参数。</summary>
         private WaveSpec SpecFromData(int wave)
         {
             int index = wave - FirstWave;
             ArenaWaveRow[]? tableWaves = _tableWaves;
             if (tableWaves != null && index >= 0 && index < tableWaves.Length)
             {
-                return ToWaveSpec(in tableWaves[index]);
+                ArenaWaveRow row = tableWaves[index];
+                // 当前波次的可配置战斗参数是敌人数量和判定半径。
+                return new WaveSpec(row.EnemyCount, ArenaRules.EnemyRadiusFromTable(row.EnemyHp, row.EnemySpeedPermille));
             }
 
-            return new WaveSpec(EnemyCountForWave(wave), EnemyRadius);
-        }
-
-        /// <summary>
-        /// 把一行波次表换算成 <see cref="WaveSpec"/>：<b>只有"数量"能精确表达，血量/速度只能近似到判定半径</b>。
-        /// <para>
-        /// <b>为什么不把 hp/speed 直接喂给布场</b>：<see cref="WaveSpec"/> 只有 <c>EnemyCount</c> 与 <c>Radius</c>，
-        /// 而敌人血量（<see cref="EnemyHp"/>）与追击速度（<see cref="EnemyChaseSpeed"/>）是编译期常量。
-        /// 改这两个常量等于改战斗规则（血量 &gt; 14 时一发反射弹打不死，本波只能靠超时收场），
-        /// 超出"工具侧只加加载逻辑"的权限，所以这里只做<b>可表达维度上的近似</b>：
-        /// </para>
-        /// <list type="bullet">
-        /// <item><description>血量：相对内置基准血量按比例放大判定圈（越肉越容易被反射弹命中，近似"多挨几下"），夹在 0.75~1.6 倍；</description></item>
-        /// <item><description>速度：越快判定圈越小（越容易擦过，近似"更难打中"），夹在 0.7~1.25 倍。</description></item>
-        /// </list>
-        /// <para>
-        /// 半径只影响"擦过还是命中"的余量：反射弹沿原射线飞回，必然穿过敌人中心，所以夹在这个区间内
-        /// 既不会让本波清不掉，也不会改变"同帧全灭"的节奏。表的 <c>spawnIntervalMs</c> / <c>rewardGold</c> /
-        /// <c>bossFlag</c> 在竞技场<b>没有对应表达</b>（本体一次布场全放、战利品由内核结算），
-        /// 只作为诊断与 <c>tools/wavecheck</c> 的校验输入存在。
-        /// </para>
-        /// </summary>
-        /// <param name="row">表里的一行。</param>
-        /// <returns>本波的布场参数。</returns>
-        private static WaveSpec ToWaveSpec(in ArenaWaveRow row)
-        {
-            float hpScale = row.EnemyHp / (float)EnemyHp;
-            if (hpScale < 0.75f)
-            {
-                hpScale = 0.75f;
-            }
-            else if (hpScale > 1.6f)
-            {
-                hpScale = 1.6f;
-            }
-
-            float speedScale = 1000f / (1000f + row.EnemySpeedPermille);
-            if (speedScale < 0.7f)
-            {
-                speedScale = 0.7f;
-            }
-            else if (speedScale > 1.25f)
-            {
-                speedScale = 1.25f;
-            }
-
-            float radius = EnemyRadius * hpScale * speedScale;
-            if (radius < 0.2f)
-            {
-                radius = 0.2f;
-            }
-            else if (radius > 0.6f)
-            {
-                radius = 0.6f;
-            }
-
-            return new WaveSpec(row.EnemyCount, radius);
+            return new WaveSpec(wave == FirstWave ? 2 : 3, ArenaRules.DefaultEnemyRadius);
         }
 
         /// <summary>渲染一次 HUD（会话可能已被置空，故先取本地副本）。</summary>
@@ -1674,41 +920,6 @@ namespace AIFramework.Adapters.Unity.Battle
             }
         }
 
-        /// <summary>内置兜底的第 <paramref name="wave"/> 波敌人数量：首波 2 个，之后 3 个（表缺失时才会走到这里）。</summary>
-        /// <param name="wave">波次（1..<see cref="BuiltInWaves"/>）。</param>
-        /// <returns>该波的敌人数量。</returns>
-        private static int EnemyCountForWave(int wave)
-        {
-            return wave >= 2 ? 3 : 2;
-        }
-
-        /// <summary>
-        /// 第 <paramref name="index"/> 个敌人的站位：以主角为圆心的等距圆上等角分布，从正上方起摆。
-        /// 等距是刻意的——见 <see cref="EnemyRingDistance"/>。
-        /// </summary>
-        /// <param name="index">敌人序号。</param>
-        /// <param name="count">本波敌人总数。</param>
-        /// <returns>敌人的世界坐标（战斗平面）。</returns>
-        private static Vec2 EnemyPosition(int index, int count)
-        {
-            if (count <= 0)
-            {
-                return new Vec2(0f, EnemyRingDistance);
-            }
-
-            double angle = (Math.PI * 2.0 * index / count) + (Math.PI * 0.5);
-            return new Vec2(
-                (float)(Math.Cos(angle) * EnemyRingDistance),
-                (float)(Math.Sin(angle) * EnemyRingDistance));
-        }
-
-        /// <summary>出步间隔：字段被改成非法值时退回 1/60 秒。</summary>
-        /// <returns>本帧要推进的逻辑步长（秒）。</returns>
-        private float EffectiveStepSeconds()
-        {
-            float interval = fixedStepSeconds;
-            return interval > 0f ? interval : FallbackStepSeconds;
-        }
     }
 
     /// <summary>

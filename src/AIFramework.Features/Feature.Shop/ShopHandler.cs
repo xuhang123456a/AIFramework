@@ -7,18 +7,13 @@ using AIFramework.Contracts.Ports;
 namespace AIFramework.Features.Shop
 {
     /// <summary>
-    /// 商店业务规则：商品存在性、单价校验、余额校验与"先扣后给"的指令顺序全部收口在这里。
+    /// 商店校验商品及购买数量，背包按一次交换提交库存变更。
     /// 消息收发一律经注入的 <see cref="ICqeBus"/>，禁止直接改背包或货币数量。
     /// </summary>
     public sealed class ShopHandler : ICommandHandler<BuyShopItemCommand>,
-                                      IQueryHandler<ShopCatalogQueryRequest, ShopCatalogSnapshot>
+                                      IQueryHandler<ShopCatalogQueryRequest, ShopCatalogSnapshot>,
+                                      IEventHandler<ItemsExchangedEvent>
     {
-        /// <summary>扣货币原因标签（因果日志用）。</summary>
-        private const int ConsumeReasonTagId = 6101;
-
-        /// <summary>发货原因标签（因果日志用）。</summary>
-        private const int GrantReasonTagId = 6102;
-
         /// <summary>Phase 1 只支持单价购买，数量不为此值一律静默拒绝。</summary>
         private const int SupportedBuyCount = 1;
 
@@ -53,12 +48,10 @@ namespace AIFramework.Features.Shop
 
             bus.RegisterCommandHandler<BuyShopItemCommand>(this);
             bus.RegisterQueryHandler<ShopCatalogQueryRequest, ShopCatalogSnapshot>(this);
+            bus.Subscribe<ItemsExchangedEvent>(this);
         }
 
-        /// <summary>
-        /// 购买：数量非 1 或商品不存在 → 静默拒绝（连背包都不查）；余额不足 → 静默拒绝；
-        /// 余额足够 → 严格按"先扣钱、后给货、最后广播"三步走。
-        /// </summary>
+        /// <summary>校验商店参数后，发出扣款和发货的交换意图。</summary>
         public void Handle(in BuyShopItemCommand command)
         {
             if (command.Count != SupportedBuyCount)
@@ -74,23 +67,19 @@ namespace AIFramework.Features.Shop
                 return;
             }
 
-            InventorySnapshot inventory = _bus.Query<InventoryQueryRequest, InventorySnapshot>(
-                new InventoryQueryRequest(def.PriceItemId));
-            if (inventory.Count < def.PriceCount)
-            {
-                // 货币不足：静默拒绝，状态不变。
-                return;
-            }
+            _bus.Send(new ExchangeItemsCommand(
+                def.PriceItemId, def.PriceCount, def.ItemId, SupportedBuyCount, MetaReasonTags.ShopExchange));
+        }
 
-            // 顺序契约：先扣钱，再给货，两者都成功后才广播事实。
-            // 顺序颠倒会让"给了货没扣钱"的脏状态出现在因果日志里，无法回放定位。
-            _bus.Send(new ConsumeItemCommand(def.PriceItemId, def.PriceCount, ConsumeReasonTagId));
-            _bus.Send(new GrantItemCommand(def.ItemId, SupportedBuyCount, GrantReasonTagId));
-            _bus.Publish(new ShopItemPurchasedEvent(
-                def.ItemId,
-                SupportedBuyCount,
-                def.PriceItemId,
-                def.PriceCount));
+        /// <summary>背包提交交换后，广播商店成交事实。</summary>
+        public void Handle(in ItemsExchangedEvent evt)
+        {
+            ExchangeItemsCommand exchange = evt.Exchange;
+            if (exchange.ReasonTagId == MetaReasonTags.ShopExchange)
+            {
+                _bus.Publish(new ShopItemPurchasedEvent(
+                    exchange.GrantItemId, exchange.GrantCount, exchange.CostItemId, exchange.CostCount));
+            }
         }
 
         /// <summary>目录查询：返回构造期冻结的快照，顺序等于子表行序。</summary>

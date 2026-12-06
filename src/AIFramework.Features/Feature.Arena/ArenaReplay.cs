@@ -1,16 +1,13 @@
 #nullable enable
 using System;
 
-namespace AIFramework.Adapters.Unity.Battle
+namespace AIFramework.Features.Arena
 {
     /// <summary>
     /// 一局竞技场的可重放脚本：随机种子 + 每波敌人参数（本局不含玩家输入）。
     /// <para>
-    /// <b>为什么这里录的是"布场脚本"而不是"意图"</b>：竞技场本身几乎不提交意图——每波只有
-    /// <c>Begin</c> + 一次布场（主角/敌人/飞行物的位置、半径、血量、速度），之后完全由固定帧
-    /// <c>Step</c> 自动推进；唯一一条运行时意图是超时兜底里的那次自伤。也就是说，
-    /// 只要种子、每波敌人数量/半径、布场位置算法与步长一致，"重开一局"就等于"重放这一局"。
-    /// 因此脚本只需要记住这些布场参数，逐帧一致性由 <see cref="StateFingerprint"/> 比对兜底。
+    /// 固定逻辑步、布场脚本和确定性的敌人决策共同生成位移意图。
+    /// 回放用逐帧状态指纹和最后一帧的波次结果核对本局或已录前缀。
     /// </para>
     /// <para>
     /// <b>防御性复制</b>：构造期把传入数组复制一份，之后调用方改自己的数组不会影响脚本。
@@ -117,6 +114,8 @@ namespace AIFramework.Adapters.Unity.Battle
         /// <summary>是否发生过容量耗尽（发生即置位，不自动复位）。</summary>
         private bool _droppedFrames;
 
+        public ArenaWaveOutcome LastOutcome { get; private set; }
+
         /// <summary>
         /// 创建录制器。
         /// </summary>
@@ -168,7 +167,8 @@ namespace AIFramework.Adapters.Unity.Battle
         /// 回放尾部被截断是可诊断的降级，不能让整局录制抛异常。
         /// </summary>
         /// <param name="fingerprint">该逻辑帧结束后的状态指纹。</param>
-        public void RecordFrame(long fingerprint)
+        /// <param name="outcome">该帧的波次结果，保留最后一帧供回放核验。</param>
+        public void RecordFrame(long fingerprint, ArenaWaveOutcome outcome)
         {
             if (_frameCount >= _fingerprints.Length)
             {
@@ -178,6 +178,7 @@ namespace AIFramework.Adapters.Unity.Battle
 
             _fingerprints[_frameCount] = fingerprint;
             _frameCount++;
+            LastOutcome = outcome;
         }
 
         /// <summary>按录制顺序取第 <paramref name="frame"/> 帧指纹。</summary>
@@ -271,14 +272,16 @@ namespace AIFramework.Adapters.Unity.Battle
         /// 推入一帧实际指纹并与录制逐帧比对。
         /// </summary>
         /// <param name="actualFingerprint">回放局该帧结束后的状态指纹。</param>
+        /// <param name="outcome">回放局该帧的波次结果。</param>
         /// <returns>本帧是否与录制一致（多出来的帧恒为 <c>false</c>）。</returns>
-        public bool PushFrame(long actualFingerprint)
+        public bool PushFrame(long actualFingerprint, ArenaWaveOutcome outcome)
         {
             int recordedFrames = _recorded.FrameCount;
             if (_comparedFrames < recordedFrames)
             {
                 long expected = _recorded.GetFingerprint(_comparedFrames);
-                bool matched = expected == actualFingerprint;
+                bool matched = expected == actualFingerprint
+                    && (_comparedFrames + 1 < recordedFrames || outcome == _recorded.LastOutcome);
                 if (!matched)
                 {
                     _isMatch = false;

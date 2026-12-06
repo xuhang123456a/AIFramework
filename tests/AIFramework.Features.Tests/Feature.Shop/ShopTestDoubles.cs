@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using AIFramework.Contracts.Cqe;
 using AIFramework.Contracts.Meta;
 using AIFramework.Contracts.Ports;
+using AIFramework.Features.Inventory;
 using AIFramework.Features.Shop;
 using AIFramework.Features.Tests.Fakes;
 
@@ -125,90 +126,6 @@ namespace AIFramework.Features.Tests.Shop
         }
     }
 
-    /// <summary>
-    /// 背包只读查询桩：只回放测试注入的数量，从不扣减
-    /// （扣减是背包切片的事，商店切片只负责发 <c>ConsumeItemCommand</c>），并记录每次查询的道具 ID。
-    /// </summary>
-    public sealed class ShopInventoryStub : IQueryHandler<InventoryQueryRequest, InventorySnapshot>
-    {
-        private readonly Dictionary<int, int> _counts;
-        private readonly List<int> _queriedItemIds;
-
-        public ShopInventoryStub()
-        {
-            _counts = new Dictionary<int, int>();
-            _queriedItemIds = new List<int>();
-        }
-
-        /// <summary>被查询的总次数。</summary>
-        public int QueryCount
-        {
-            get { return _queriedItemIds.Count; }
-        }
-
-        /// <summary>按调用顺序记录的被查询道具 ID。</summary>
-        public IReadOnlyList<int> QueriedItemIds
-        {
-            get { return _queriedItemIds; }
-        }
-
-        /// <summary>注入某道具的数量。</summary>
-        public void SetCount(int itemId, int count)
-        {
-            _counts[itemId] = count;
-        }
-
-        /// <summary>读取当前注入的数量（未注入按 0 处理）。</summary>
-        public int GetCount(int itemId)
-        {
-            int count;
-            return _counts.TryGetValue(itemId, out count) ? count : 0;
-        }
-
-        /// <inheritdoc />
-        public InventorySnapshot Handle(in InventoryQueryRequest query)
-        {
-            _queriedItemIds.Add(query.ItemId);
-            return new InventorySnapshot(query.ItemId, GetCount(query.ItemId));
-        }
-    }
-
-    /// <summary>
-    /// 极简钱包：把 <see cref="ConsumeItemCommand"/> / <see cref="GrantItemCommand"/> 真的结算进
-    /// <see cref="ShopInventoryStub"/>，这样"买完金币真的变少"才可断言（共享 <c>NoOpCommandHandler</c> 只吞指令不落账）。
-    /// <para>
-    /// 它只做账，不做规则：能否购买、扣多少、发什么货全部由 <see cref="ShopHandler"/> 决定。
-    /// </para>
-    /// </summary>
-    public sealed class ShopWalletStub : ICommandHandler<ConsumeItemCommand>, ICommandHandler<GrantItemCommand>
-    {
-        private readonly ShopInventoryStub _inventory;
-
-        public ShopWalletStub(ShopInventoryStub inventory)
-        {
-            if (inventory == null)
-            {
-                throw new ArgumentNullException(nameof(inventory));
-            }
-
-            _inventory = inventory;
-        }
-
-        void ICommandHandler<ConsumeItemCommand>.Handle(in ConsumeItemCommand command)
-        {
-            _inventory.SetCount(command.ItemId, _inventory.GetCount(command.ItemId) - command.Count);
-        }
-
-        void ICommandHandler<GrantItemCommand>.Handle(in GrantItemCommand command)
-        {
-            _inventory.SetCount(command.ItemId, _inventory.GetCount(command.ItemId) + command.Count);
-        }
-    }
-
-    /// <summary>
-    /// 商店切片的一次性装配：真实 <see cref="ShopHandler"/> + 真实 <c>CqeBus</c>
-    /// （经共享 <see cref="RecordingBus"/> 记录）+ 本切片自带的桩端口。
-    /// </summary>
     public sealed class ShopTestHarness
     {
         /// <summary>标准夹具里生命药水的价格。</summary>
@@ -220,7 +137,7 @@ namespace AIFramework.Features.Tests.Shop
         /// <summary>标准夹具里复活币的价格。</summary>
         public const int ReviveTokenPrice = 500;
 
-        private ShopTestHarness(RecordingBus bus, ShopInventoryStub inventory, ShopHandler handler)
+        private ShopTestHarness(RecordingBus bus, InventoryHandler inventory, ShopHandler handler)
         {
             Bus = bus;
             Inventory = inventory;
@@ -230,8 +147,8 @@ namespace AIFramework.Features.Tests.Shop
         /// <summary>记录型总线（内部是真实 <c>CqeBus</c>）。</summary>
         public RecordingBus Bus { get; }
 
-        /// <summary>背包查询桩。</summary>
-        public ShopInventoryStub Inventory { get; }
+        /// <summary>用于集成测试的真实背包账本。</summary>
+        public InventoryHandler Inventory { get; }
 
         /// <summary>被测处理器。</summary>
         public ShopHandler Handler { get; }
@@ -256,38 +173,9 @@ namespace AIFramework.Features.Tests.Shop
         /// <summary>用指定加载器装配一套夹具（表缺失/畸形场景走这里）。</summary>
         public static ShopTestHarness Create(IBinaryTableLoader loader)
         {
-            return Create(loader, settleWithWallet: false);
-        }
-
-        /// <summary>
-        /// 用指定加载器装配一套"余额会真的变化"的夹具：扣款/发货经 <see cref="ShopWalletStub"/> 落到
-        /// <see cref="Inventory"/> 上，供 Presenter 用例断言购买后的金币。
-        /// </summary>
-        public static ShopTestHarness CreateWithWallet(IBinaryTableLoader loader)
-        {
-            return Create(loader, settleWithWallet: true);
-        }
-
-        private static ShopTestHarness Create(IBinaryTableLoader loader, bool settleWithWallet)
-        {
-            RecordingBus bus = new RecordingBus();
-            ShopInventoryStub inventory = new ShopInventoryStub();
-
-            // 扣款/发货由背包切片结算：默认只提供槽位，避免真实总线因未注册抛异常；
-            // 需要余额变动时改由钱包桩落账。
-            if (settleWithWallet)
-            {
-                ShopWalletStub wallet = new ShopWalletStub(inventory);
-                bus.RegisterCommandHandler<ConsumeItemCommand>(wallet);
-                bus.RegisterCommandHandler<GrantItemCommand>(wallet);
-            }
-            else
-            {
-                bus.RegisterCommandHandler<ConsumeItemCommand>(new NoOpCommandHandler<ConsumeItemCommand>());
-                bus.RegisterCommandHandler<GrantItemCommand>(new NoOpCommandHandler<GrantItemCommand>());
-            }
-
-            bus.RegisterQueryHandler<InventoryQueryRequest, InventorySnapshot>(inventory);
+            var bus = new RecordingBus();
+            var inventory = new InventoryHandler();
+            inventory.Register(bus);
 
             ShopHandler handler = new ShopHandler(bus, loader);
             handler.Register(bus);

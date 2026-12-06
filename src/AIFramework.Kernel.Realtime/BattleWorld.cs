@@ -130,6 +130,8 @@ namespace AIFramework.Kernel.Realtime
 
         private bool _resultCollected;
 
+        private Func<IUnitWorldReadView, int, bool?>? _evaluateCompletion;
+
         public BattleWorld(
             in GameplayInitData init,
             ISpatialQuery spatial,
@@ -301,11 +303,28 @@ namespace AIFramework.Kernel.Realtime
             StageCleanupAndSnapshot();
         }
 
-        /// <summary>任意单位 HP &lt;= 0，或 <see cref="FrameId"/> 触达 600 帧上限。</summary>
+        /// <summary>设置本会话的结束规则。返回 null 表示继续，布尔值表示终局胜负。</summary>
+        /// <remarks>由装配端在首次推进前设置一次。规则仅接收只读视图和帧号。</remarks>
+        public void SetCompletionRule(Func<IUnitWorldReadView, int, bool?> evaluateCompletion)
+        {
+            if (_frameId != 0 || _evaluateCompletion != null || _resultCollected)
+            {
+                throw new InvalidOperationException("只能在会话首次推进前设置一次结束规则。");
+            }
+
+            _evaluateCompletion = evaluateCompletion ?? throw new ArgumentNullException(nameof(evaluateCompletion));
+        }
+
+        /// <summary>使用注入的结束规则，缺省时在任一单位阵亡或达到默认帧上限时结束。</summary>
         public bool IsFinished
         {
             get
             {
+                if (_evaluateCompletion != null)
+                {
+                    return _evaluateCompletion(this, _frameId).HasValue;
+                }
+
                 if (_frameId >= MaxFrames)
                 {
                     return true;
@@ -339,7 +358,8 @@ namespace AIFramework.Kernel.Realtime
                 throw new InvalidOperationException("GameplayResult 已取回，会话所有权已交还，禁止二次结算。");
             }
 
-            if (!IsFinished)
+            bool? victory = _evaluateCompletion?.Invoke(this, _frameId);
+            if (_evaluateCompletion == null ? !IsFinished : !victory.HasValue)
             {
                 throw new InvalidOperationException("对局尚未结束，禁止取回 GameplayResult。");
             }
@@ -356,9 +376,9 @@ namespace AIFramework.Kernel.Realtime
             }
 
             // Phase 1 约定：0 号单位（首个 SpawnUnit 的单位）为主角，主角存活即胜利；无单位则无主角、判负。
-            bool isVictory = _protagonistSlot >= 0
+            bool isVictory = victory ?? (_protagonistSlot >= 0
                 && _units[_protagonistSlot].Active
-                && _units[_protagonistSlot].Hp > 0;
+                && _units[_protagonistSlot].Hp > 0);
 
             IReadOnlyList<LootItem> loots = isVictory
                 ? new LootItem[] { new LootItem(2001, 1) }

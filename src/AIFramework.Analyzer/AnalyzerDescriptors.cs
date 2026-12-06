@@ -20,6 +20,14 @@ namespace AIFramework.Analyzer
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);
 
+        internal static readonly DiagnosticDescriptor UnassignedSlice = new DiagnosticDescriptor(
+            id: DiagnosticIds.CrossSlice,
+            title: "Features 类型需要切片归属",
+            messageFormat: "类型 '{0}' 必须声明在 AIFramework.Features.<切片> 命名空间中",
+            category: Category,
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
+
         /// <summary>AIF002：纯逻辑程序集引用引擎命名空间。</summary>
         internal static readonly DiagnosticDescriptor EngineReference = new DiagnosticDescriptor(
             id: DiagnosticIds.EngineReference,

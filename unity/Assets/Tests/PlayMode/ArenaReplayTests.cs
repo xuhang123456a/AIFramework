@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.Reflection;
 using AIFramework.Adapters.Unity.Battle;
 using NUnit.Framework;
 using UnityEngine;
@@ -25,7 +26,10 @@ namespace AIFramework.Tests.PlayMode
     {
         private const string SceneName = "ArenaScene";
 
-        /// <summary>热身帧数：足够第一波开打并录到一批指纹（不保证这一局已经结算）。</summary>
+        /// <summary>每个渲染帧携带多个竞技场逻辑步。</summary>
+        private const int CaptureFramerate = 15;
+
+        /// <summary>录制足够推进到后续波次的渲染帧。</summary>
         private const int WarmupFrames = 120;
 
         /// <summary>回放后的观察帧数：局中回放会自动重开一局，多等几帧确认没有运行期错误。</summary>
@@ -46,11 +50,15 @@ namespace AIFramework.Tests.PlayMode
 
             bool previousIgnore = LogAssert.ignoreFailingMessages;
             LogAssert.ignoreFailingMessages = true;
+            int previousCaptureFramerate = Time.captureFramerate;
+            Time.captureFramerate = CaptureFramerate;
             Application.logMessageReceived += OnLogReceived;
 
             Scene scene = default;
             bool replayed = false;
             bool matched = false;
+            bool crossedWave = false;
+            bool won = false;
             int comparedFrames = 0;
 
             try
@@ -72,8 +80,10 @@ namespace AIFramework.Tests.PlayMode
                 for (int i = 0; i < WarmupFrames; i++)
                 {
                     yield return null;
+                    crossedWave |= controller.CurrentWave > 1;
                 }
 
+                won = controller.IsVictory;
                 replayed = controller.ReplayLastRun();
                 matched = controller.LastReplayMatched;
                 comparedFrames = controller.LastReplayFrames;
@@ -87,6 +97,7 @@ namespace AIFramework.Tests.PlayMode
             {
                 Application.logMessageReceived -= OnLogReceived;
                 LogAssert.ignoreFailingMessages = previousIgnore;
+                Time.captureFramerate = previousCaptureFramerate;
             }
 
             if (scene.IsValid() && scene.isLoaded)
@@ -96,8 +107,85 @@ namespace AIFramework.Tests.PlayMode
 
             Assert.IsTrue(replayed, "ReplayLastRun() 返回 false：没有录到帧或回放端口缺失。");
             Assert.IsTrue(matched, "回放指纹与录制不一致（LastReplayMatched=false）。");
-            Assert.Greater(comparedFrames, 0, "回放没有比对任何帧（LastReplayFrames=0）。");
+            Assert.IsTrue(won, "默认脚本应清完最后一波并胜利。");
+            Assert.IsTrue(crossedWave, "回放录制期间没有经过换波。");
+            Assert.Greater(comparedFrames, WarmupFrames, "应当在渲染帧之间推进多次逻辑步。");
             Assert.IsEmpty(errors, SceneName + " 回放期间出现错误日志：\n" + string.Join("\n", errors));
+        }
+
+        [UnityTest]
+        public IEnumerator ArenaScene_ReplaysTimeoutAsDefeat()
+        {
+            return VerifyReplayAtBoundary(timeout: true);
+        }
+
+        [UnityTest]
+        public IEnumerator ArenaScene_ReplaysPrefixAndRestarts()
+        {
+            return VerifyReplayAtBoundary(timeout: false);
+        }
+
+        private static IEnumerator VerifyReplayAtBoundary(bool timeout)
+        {
+            int previousCaptureFramerate = Time.captureFramerate;
+            Time.captureFramerate = CaptureFramerate;
+            Scene scene = default;
+            AsyncOperation unload = null;
+            try
+            {
+                yield return SceneManager.LoadSceneAsync(SceneName, LoadSceneMode.Additive);
+                scene = SceneManager.GetSceneByName(SceneName);
+                ArenaController controller = FindController(scene);
+                Assert.IsNotNull(controller);
+
+                if (timeout)
+                {
+                    // 使用场景现有的步长配置重开。帧数达到预算前，飞行物不会命中。
+                    const BindingFlags privateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+                    typeof(ArenaController).GetField("fixedStepSeconds", privateInstance).SetValue(controller, 0.000001f);
+                    typeof(ArenaController).GetMethod("StartArena", privateInstance).Invoke(controller, null);
+
+                    for (int i = 0; i < 180 && controller.CurrentWave > 0; i++)
+                    {
+                        yield return null;
+                    }
+
+                    Assert.AreEqual(0, controller.CurrentWave, "超时必须结束会话。");
+                    Assert.IsFalse(controller.IsVictory);
+                }
+                else
+                {
+                    yield return null;
+                    yield return null;
+                    Assert.Greater(controller.CurrentWave, 0);
+                }
+
+                Assert.IsTrue(controller.ReplayLastRun());
+                Assert.IsTrue(controller.LastReplayMatched);
+                if (timeout)
+                {
+                    Assert.AreEqual(1200, controller.LastReplayFrames);
+                    Assert.IsFalse(controller.IsVictory);
+                }
+                else
+                {
+                    Assert.Greater(controller.LastReplayFrames, 0);
+                    Assert.AreEqual(1, controller.CurrentWave);
+                }
+            }
+            finally
+            {
+                Time.captureFramerate = previousCaptureFramerate;
+                if (scene.IsValid() && scene.isLoaded)
+                {
+                    unload = SceneManager.UnloadSceneAsync(scene);
+                }
+            }
+
+            if (unload != null)
+            {
+                yield return unload;
+            }
         }
 
         private static ArenaController FindController(Scene scene)

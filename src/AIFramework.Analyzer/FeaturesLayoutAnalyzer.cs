@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -14,8 +15,13 @@ namespace AIFramework.Analyzer
     [DiagnosticAnalyzer(LanguageNames.CSharp)]
     public sealed class FeaturesLayoutAnalyzer : DiagnosticAnalyzer
     {
+        // 完整交互命名空间 -> 显式获准访问的切片名。当前没有已登记的特例。
+        private static readonly Dictionary<string, string[]> InteractionReferences =
+            new Dictionary<string, string[]>(StringComparer.Ordinal);
+
         private static readonly ImmutableArray<DiagnosticDescriptor> SupportedDiagnosticsArray = ImmutableArray.Create(
             AnalyzerDescriptors.CrossSlice,
+            AnalyzerDescriptors.UnassignedSlice,
             AnalyzerDescriptors.ForbiddenLayerReference);
 
         /// <inheritdoc />
@@ -38,11 +44,31 @@ namespace AIFramework.Analyzer
 
             // 标识符 / 泛型名 / using 指令走同一个解析入口：using 指令在解析内部独占处理，
             // 其内部的标识符会被跳过，因此同一处引用只会产生一条诊断。
+            context.RegisterSymbolAction(AnalyzeSliceDeclaration, SymbolKind.NamedType);
             context.RegisterSyntaxNodeAction(
                 AnalyzeReferenceNode,
                 SyntaxKind.IdentifierName,
                 SyntaxKind.GenericName,
                 SyntaxKind.UsingDirective);
+        }
+
+        private static void AnalyzeSliceDeclaration(SymbolAnalysisContext context)
+        {
+            INamespaceSymbol ns = context.Symbol.ContainingNamespace;
+            string name = ns.ToDisplayString();
+            // netstandard 编译所需的 C# 9 垫片由 Directory.Build.targets 链接到纯逻辑程序集。
+            if (name == "System.Runtime.CompilerServices" && context.Symbol.Name == "IsExternalInit"
+                && context.Symbol.DeclaredAccessibility == Accessibility.Internal)
+            {
+                return;
+            }
+
+            if (!SliceNamespaces.IsNamespaceWithin(name, SliceNamespaces.FeaturesRootNamespace)
+                || name == SliceNamespaces.FeaturesRootNamespace)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(
+                    AnalyzerDescriptors.UnassignedSlice, context.Symbol.Locations[0], context.Symbol.Name));
+            }
         }
 
         private static void AnalyzeReferenceNode(SyntaxNodeAnalysisContext context)
@@ -65,26 +91,11 @@ namespace AIFramework.Analyzer
                 return;
             }
 
-            if (string.Equals(targetSlice, SliceNamespaces.InteractionsSliceName, StringComparison.Ordinal))
-            {
-                // Interactions 是对外收口的双边互动切片，任何切片都可以引用。
-                return;
-            }
-
             string? currentNamespace = SliceNamespaces.GetCurrentNamespaceName(context.SemanticModel, context.Node, context.CancellationToken);
-            if (currentNamespace == null)
-            {
-                return;
-            }
-
-            string? currentSlice = SliceNamespaces.GetSliceName(currentNamespace);
-            if (currentSlice == null)
-            {
-                return;
-            }
-
-            if (string.Equals(currentSlice, targetSlice, StringComparison.Ordinal)
-                || string.Equals(currentSlice, SliceNamespaces.InteractionsSliceName, StringComparison.Ordinal))
+            string? currentSlice = currentNamespace == null ? null : SliceNamespaces.GetSliceName(currentNamespace);
+            if (currentSlice == targetSlice
+                || (currentNamespace != null && InteractionReferences.TryGetValue(currentNamespace, out string[] slices)
+                    && Array.IndexOf(slices, targetSlice) >= 0))
             {
                 return;
             }
@@ -94,7 +105,7 @@ namespace AIFramework.Analyzer
                 reference.Location,
                 reference.NamespaceName,
                 targetSlice,
-                currentSlice));
+                currentSlice ?? "(未归入切片)"));
         }
 
         private static void ReportForbiddenLayer(SyntaxNodeAnalysisContext context, NamespaceReference reference)

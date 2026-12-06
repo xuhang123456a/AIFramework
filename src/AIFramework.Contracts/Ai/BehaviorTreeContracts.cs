@@ -22,6 +22,18 @@ namespace AIFramework.Contracts.Ai
         Action = 3,
     }
 
+    /// <summary>行为树解释器支持的稳定条件码。</summary>
+    public enum BehaviorCondition : byte
+    {
+        HpBelowRetreat = 0,
+        EnemyInRange = 1,
+        CooldownReady = 2,
+        Outnumbered = 3,
+        LateWave = 4,
+        AlwaysSucceed = 5,
+        AlwaysFail = 6,
+    }
+
     /// <summary>
     /// 单个行为树节点的配置（纯数据，构造期校验，运行期只读）。
     /// <para>

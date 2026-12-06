@@ -36,6 +36,36 @@ namespace AIFramework.Contracts.Meta
         public int ReasonTagId { get; }
     }
 
+    /// <summary>一次交换同时扣除来源道具和增加目标道具，余额或容量不足时整笔拒绝。</summary>
+    public readonly struct ExchangeItemsCommand : Cqe.ICommand
+    {
+        public ExchangeItemsCommand(int costItemId, int costCount, int grantItemId, int grantCount, int reasonTagId)
+        {
+            CostItemId = costItemId;
+            CostCount = costCount;
+            GrantItemId = grantItemId;
+            GrantCount = grantCount;
+            ReasonTagId = reasonTagId;
+        }
+
+        public int CostItemId { get; }
+        public int CostCount { get; }
+        public int GrantItemId { get; }
+        public int GrantCount { get; }
+        public int ReasonTagId { get; }
+    }
+
+    /// <summary>背包已完成扣除与发放后的事实。</summary>
+    public readonly struct ItemsExchangedEvent : Cqe.IEvent
+    {
+        public ItemsExchangedEvent(in ExchangeItemsCommand exchange)
+        {
+            Exchange = exchange;
+        }
+
+        public ExchangeItemsCommand Exchange { get; }
+    }
+
     /// <summary>道具已发放事件。</summary>
     public readonly struct ItemGrantedEvent : Cqe.IEvent
     {
