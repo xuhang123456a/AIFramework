@@ -117,6 +117,7 @@ namespace AIFramework.Adapters.Unity.Scene
                 return;
             }
 
+            HotUpdatePlayer.Start();
             if (Director.Load(target))
             {
                 return;

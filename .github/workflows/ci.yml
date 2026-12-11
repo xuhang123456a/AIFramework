@@ -30,8 +30,8 @@ jobs:
       - name: 生成物一致性（.g.cs 禁止手改，全仓扫描）
         run: dotnet run --project tools/viewgen/ViewGen.csproj --no-build -- --all
 
-      - name: 配置表 JSON 与已导出 .bin 一致（改 JSON 忘导出即失败）
-        run: dotnet run --project tools/tablegen/TableGen.csproj --no-build -- --check
+      - name: Luban 表导出与已提交的 .bin 一致
+        run: pwsh -NoProfile -File tools/export-tables.ps1 -Check
 
       - name: 埋点契约校验（事件号/引用/构造参数）
         run: dotnet run --project tools/analyticscheck/AnalyticsCheck.csproj --no-build -- --repo . --check

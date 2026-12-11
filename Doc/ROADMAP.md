@@ -62,14 +62,14 @@
 
 | # | 能力 | 说明 | 状态 |
 |---|---|---|---|
-| T3-1 | 配置表导出器（Luban 替代） | JSON schema + 导出 + 12 表逐字节等价 + `--check` 门禁 | [x] `tools/tablegen` + `tables/*.json` + 29 例；CI 双目标交叉校验 |
+| T3-1 | Luban 配置表导出 | JSON 表定义、Luban 二进制导出、双端一致性校验 | [x] `tools/export-tables.ps1 -Check` 已接入 CI，按字节比对 Unity 与 Console 产物 |
 | T3-2 | `UIBindNode` 导出器 | Prefab/场景 → bindings.json，闭合 viewgen 前置 | [x] 组件 + 导出器 + 文档（真机菜单待人眼验） |
 | T3-3 | 存档服务 + 版本迁移 | IStoragePort 之上的一层，含 CRC/版本 | [x] v2 包络 + CRC32 + schemaVersion + 迁移链（见 T3-17） |
 | T3-4 | 场景框架 SceneDirector | 加载/卸载/内核会话生命周期 | [x] UnitySceneDirector + SceneNavigator + BootController；PlayMode 覆盖 |
 | T3-5 | 通用 UI 框架 | 弹窗栈/安全区/层级/Toast/Loading | [x] 弹窗栈 + SafeAreaFitter + CanvasSortOrder + Toast/Loading（见 T3-15） |
 | T3-6 | 确定性回放 | 输入录制 + 同种子重放断言 | [x] Core 17 例 + ArenaScene 逐帧指纹回放（PlayMode） |
 | T3-7 | 网络与服务器校验骨架 | 帧/状态同步端口 + 校验契约 | [x] NetworkContracts + MatchValidationLedger 13 例（HTTP 未接线） |
-| T3-8 | HybridCLR 全链路 | 热更程序集切分 + AOT 元数据 + 真机 | [~] 包 v9.1.0 + 安装器自检 + 热更程序集 + `hotUpdateAssemblies` + link.xml/Il2CppDef 生成已通；**阻塞：本机 Editor 未装 IL2CPP 模块且无 Unity Hub**，`AIFW_IL2CPP=1` 出包报 `IL2CPP is not installed`（解除步骤见 Doc/07） |
+| T3-8 | HybridCLR 全链路 | 热更程序集切分 + AOT 元数据 + 真机 | [~] 已接入 Windows x64 母包构建和本地补丁，热更程序集为 `AIFramework.HotUpdate`。其他平台及线上分发待接入，见 Doc/07 |
 | T3-9 | 本地化 | 文案表 + 语言切换 + 回退 | [x] 切片 33 例 + 2 套夹具表 + LobbyScene 切语言（真机） |
 | T3-10 | 音频/特效端口 | IAudioPort / IVfxService + 适配实现 | [x] 音频 32 例 + 特效 19 例 + 双端实现 + 宿主接线 |
 | T3-11 | 性能与内存基线 | Profiler 采样 + 0 GC 回归门禁 | [x] FrameProfiler/PerformanceHud + PlayMode 采样 + 回合内核 0 分配门禁 + Realtime Unity 内 600 帧 ≤1KB 门禁 |
@@ -84,7 +84,7 @@
 
 ## T4 · 平台与商业化（T1~T3 清空后自行扩展的下一梯队）
 
-> 触发条件：T3 只剩"环境阻塞"项（当前 T3-8 缺 IL2CPP 模块）。这些条目全部可在**纯逻辑 + 离线**条件下推进，不依赖 Unity 出包。
+> 这些条目可用纯逻辑和离线工具独立验证，T3-8 的发布验收单独推进。
 
 | # | 能力 | 说明 | 状态 |
 |---|---|---|---|

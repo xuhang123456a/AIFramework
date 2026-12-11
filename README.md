@@ -32,6 +32,13 @@ dotnet run --project src/Adapters/AIFramework.Adapters.Console/AIFramework.Adapt
 
 # 5) 出 Windows 冒烟包（产物在副本工程 Build/Windows 下，不进版本库）
 pwsh unity/tools/build-player.ps1
+
+# 6) 构建 HybridCLR 母包，或为同一母包导出本地补丁
+pwsh unity/tools/build-player.ps1 -Il2Cpp
+pwsh unity/tools/build-player.ps1 -PatchOnly
+
+# 7) 修改 tables/ 后重新导出 Unity 与 Console 使用的配置表
+pwsh tools/export-tables.ps1
 ```
 
 > 闸门的层号与耗时以 `tools/verify-all.ps1` 自身打印为准；它跑哪些层、为什么这么设计，见 [§3.4](#34-tools--验证与生成工具)。
@@ -57,7 +64,7 @@ AIFramework/
 │   ├── AIFramework.Kernel.Realtime/  实时固定帧管线（6 阶段、零 GC、护盾反射、出界回收）
 │   └── AIFramework.Kernel.Turn/      回合卡带：卡牌 / 三消 / 战棋 / 推箱子 / 俄罗斯方块 / 自走棋 /
 │                                     跑酷 / 音游 / 平台跳跃 / 肉鸽卡牌 / 黑白棋 / 大富翁 / 视觉小说
-├── tables/                           配置表源 JSON，经 tablegen 导出为 .bin
+├── tables/                           配置表源 JSON，经 Luban 导出为 .bin
 ├── tests/                            纯逻辑测试 + ArchTests 架构守卫 + Unity EditMode/PlayMode 测试
 ├── tools/                            验证与生成工具（详见 3.4）
 ├── unity/                            Unity 工程（完整可打开；场景与脚本都在这里）
@@ -117,7 +124,7 @@ AIFramework/
 | `verify-all.ps1` | **本地提交前体检**，一条命令跑完全部离线闸门（详见下方） |
 | `new-slice.ps1` | 脚手架：生成标准切片目录、命名空间模板、`CONTRACT.md` 占位与测试壳 |
 | `viewgen` | `*.bindings.json` → `I<Panel>View.g.cs` + `<Panel>ViewBinder.g.cs`，`--all` 全仓校验 |
-| `tablegen` | `tables/*.json` → `.bin`，`--check` 拦漂移 |
+| `export-tables.ps1` | Luban 从 `tables/*.json` 导出 `.bin`，`-Check` 检查漂移 |
 | `tablecheck` / `loccheck` / `opcheck` / `wavecheck` / `locconvert` / `skillcheck` / `analyticscheck` | 各类数据体检：数值不变量、本地化完整性、排期冲突、波次节奏、技能表、埋点契约 |
 
 **`verify-all.ps1` 干什么**：按"越靠后越贵"的顺序跑完全部**不需要 Unity**的闸门，任一层失败立即中止并打印失败层名。
@@ -128,13 +135,11 @@ pwsh tools/verify-all.ps1 -Unity     # 追加真 Unity 层：场景生成 + Edit
 ```
 
 - **通过判据只有一条**：退出码 `0` 且末尾打印「全部闸门通过」。CI 也靠退出码判定。
-- **它跑什么**：`dotnet build` → `dotnet test` → `viewgen --all` → `tablegen --check` → 各体检工具 → `check-adapter-compile.ps1`（Unity 适配层形状桩编译，不需要装 Unity）→ 可选的真 Unity 层。
+- **它跑什么**：`dotnet build` → `dotnet test` → `viewgen --all` → `export-tables.ps1 -Check` → 各体检工具 → `check-adapter-compile.ps1` → 可选的真 Unity 层。
 - **它和 CI 的关系**：`ci.yml` 跑的是**同一组离线闸门**，但步骤分别写在 YAML 和脚本里，加新体检工具时两处都要改。
 - **它跑不了的**：渲染观感、UI 布局、手感、动画时序——这些只能人眼验收。
 
-> **配置表漂移检测统一用 `tablegen --check`**：只读比对、不写盘，漂移返回退出码 1，
-> 默认已覆盖 `unity/Assets/StreamingAssets/AIFrameworkDemo` 与 `src/Adapters/AIFramework.Adapters.Console/DemoTables` 两个目录。
-> `--verify-against <dir>` 是同一套只读比对的额外目录版本（迁移期用），同样不写盘。
+`pwsh tools/export-tables.ps1 -Check` 使用 Luban `aifw-bin` 目标重新生成配置表，再逐字节核对 Unity 的 `StreamingAssets/AIFrameworkDemo` 和 Console 的 `DemoTables`。首次运行下载并校验固定版本的发行包。已有本地 Luban 时可传 `-LubanDll`。
 
 ## 四、核心设计决策（为什么这么定）
 
@@ -146,7 +151,7 @@ pwsh tools/verify-all.ps1 -Unity     # 追加真 Unity 层：场景生成 + Edit
 | 一切跨系统通信走 CQE | 命令 / 查询 / 事件；切片之间零引用，适配层只做装配 |
 | 视图契约由生成器产出 | `*.bindings.json` → `I<Panel>View.g.cs` + `<Panel>ViewBinder.g.cs`，禁止手写 |
 | 场景全部脚本生成 | 场景 YAML 不进人工编辑，`generate-scenes.ps1` 离屏生成 + `SceneVerifier` 反射校验注入 |
-| 配置表也走生成器 | `tables/*.json` → `tools/tablegen` → `.bin`（导出结果与手写夹具逐字节一致，`--check` 拦漂移） |
+| 配置表走 Luban | `tables/*.json` → Luban `aifw-bin` → `.bin`（沿用 `IBinaryTableLoader` 的二进制布局） |
 
 ## 五、文档索引
 
@@ -165,8 +170,7 @@ pwsh tools/verify-all.ps1 -Unity     # 追加真 Unity 层：场景生成 + Edit
 - **Unity 观感未人眼验收**：字符网格用 `LegacyRuntime.ttf`（比例字体），列宽不严格对齐；中文/符号字形是否缺字需真机确认。
 - **Unity 音频未真机听**：`IAudioService` 与 `AudioSource` 池只过了形状校验。
 - **异步 PVP 的对手池由本地公式生成**（注释标明"真实环境由服务端下发"）；`IMatchValidator` 的 HTTP 未接线，Unity 侧远端一律返回 `Unavailable`。
-- **HybridCLR 卡在出包环节**：包与安装态、热更程序集、`hotUpdateAssemblies`、`link.xml` 生成都已跑通，
-  但本机 Editor 缺 IL2CPP 支持模块，`AIFW_IL2CPP=1` 出包报 `IL2CPP is not installed`；解除步骤见 Doc/07。
+- **HybridCLR 的交付入口在 Windows x64**。当前热更程序集为 `AIFramework.HotUpdate`，本地补丁在 Player 启动时加载。其他平台和线上补丁分发仍待接入。见 [Doc/07](Doc/07_HybridCLR接入方案.md)。
 - **云存档未接真实 HTTP**：`ICloudSaveService` 与合并策略已完成并有覆盖测试，但 Unity 侧是离线模拟（`persistentDataPath/cloudsaves` 文件镜像），远端接口未接线。
 - **帧耗时基线是"整帧间隔"**，不是"本组件耗时"；`GC.GetAllocatedBytesForCurrentThread` 在 IL2CPP 上待真机确认。
 - **跑酷/平台跳跃的自动演示**：跑酷默认 autoPlay 永不撞死（内核只在碰撞时结束），要看结算需关掉 autoPlay 撞一次。

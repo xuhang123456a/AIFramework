@@ -1,12 +1,13 @@
-# tools/tablegen · 配置表导出器（Luban 替代）
+# 配置表导出
 
-把 `tables/*.json`（表定义 + 数据）导出成各切片解析器正在吃的二进制，并提供 `--check` 漂移门禁。
-定位与 `tools/viewgen` 同构：**JSON 是唯一源，`.bin` 是生成物，禁止手改 `.bin`**。
+`pwsh tools/export-tables.ps1` 从 `tables/*.json` 生成 Luban 表定义，并由 `aifw-bin` 目标写出各切片读取的 `.bin`。JSON 是唯一编辑入口。
 
+```powershell
+pwsh tools/export-tables.ps1
+pwsh tools/export-tables.ps1 -Check
 ```
-tables/<Table>.json  ──tablegen──>  unity/Assets/StreamingAssets/AIFrameworkDemo/<Table>.bin
-                                 └> src/Adapters/AIFramework.Adapters.Console/DemoTables/<Table>.bin
-```
+
+`-Check` 在临时目录运行 Luban 并逐字节核对两套已提交的 `.bin`。`-LubanDll` 可指定本地 Luban 4.12.0 的 `Luban.dll`。自定义输出目标在 `tools/luban/FrameworkBinaryTarget.cs`，保持原有的定宽小端布局，因此各切片继续用自己的 C# 读取器。
 
 ## 一、为什么要有它
 
@@ -92,7 +93,7 @@ tables/<Table>.json  ──tablegen──>  unity/Assets/StreamingAssets/AIFrame
 
 结构体字段只允许标量与并列数组，不允许再嵌套结构体（避免导出器递归出无穷形状）。
 
-## 四、用法
+## 四、兼容导出器与历史夹具用法
 
 ```powershell
 # 导出到两个默认目标目录（Console DemoTables + Unity StreamingAssets）
@@ -142,6 +143,6 @@ Get-FileHash artifacts/fixtures-ref/*.bin, artifacts/tables-ref/*.bin   # 12 张
 ## 六、加一张新表
 
 1. 在 `tables/` 新建 `<Table>.json`（`table` 必须等于文件名）；
-2. `dotnet run --project tools/tablegen` 导出；
+2. `pwsh tools/export-tables.ps1` 导出；
 3. 切片侧按 `*.bin` 布局写解析器（`AddSource` 到 `Directory.Build.props` 之外的宿主工程，别让 Unity 导入 `tools/`）；
 4. CI 的 `--check` 门禁会自动覆盖新表——**忘了导出就红**。

@@ -44,6 +44,12 @@ namespace UnityEditor
             return new UnityEditor.Build.Reporting.BuildReport();
         }
     }
+
+    public static class EditorUserBuildSettings
+    {
+        public static BuildTarget activeBuildTarget;
+        public static bool development;
+    }
 }
 
 namespace UnityEditor.Build.Reporting
@@ -70,5 +76,13 @@ namespace UnityEditor.Build.Reporting
     public sealed class BuildReport
     {
         public BuildSummary summary = new BuildSummary();
+    }
+}
+
+namespace UnityEditor.Build
+{
+    public readonly struct NamedBuildTarget
+    {
+        public static NamedBuildTarget Standalone => default;
     }
 }

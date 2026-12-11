@@ -8,7 +8,7 @@
       1. 语言层        dotnet build AIFramework.Pure.sln   （0 警告 0 错误）
       2. 纯逻辑测试    dotnet test  AIFramework.Pure.sln   （全部用例）
       3. 生成物一致性  dotnet run --project tools/viewgen -- --all
-      4. 配置表一致性  dotnet run --project tools/tablegen -- --check
+      4. 配置表一致性  pwsh tools/export-tables.ps1 -Check
       5. 数值体检      dotnet run --project tools/tablecheck -- --tables tables
       6. 本地化完整性  dotnet run --project tools/loccheck -- --tables tables
       7. 运营排期      dotnet run --project tools/opcheck -- --tables tables
@@ -72,8 +72,8 @@ Invoke-Gate -Name '3/13 生成物一致性：viewgen --all' -Action {
     dotnet run --project tools/viewgen/ViewGen.csproj -- --all
 }
 
-Invoke-Gate -Name '4/13 配置表一致性：tablegen --check' -Action {
-    dotnet run --project tools/tablegen/TableGen.csproj -- --check
+Invoke-Gate -Name '4/13 配置表一致性：Luban 导出比对' -Action {
+    pwsh -NoProfile -File tools/export-tables.ps1 -Check
 }
 
 Invoke-Gate -Name '5/13 数值体检：tablecheck' -Action {

@@ -95,6 +95,7 @@ namespace AIFramework.TableGen
             string baseDirectory = Path.GetFullPath(workingDirectory ?? Directory.GetCurrentDirectory());
 
             string? tablesDirectory = null;
+            string? luban = null;
             var targets = new List<string>();
             var verifyDirectories = new List<string>();
             bool check = false;
@@ -130,6 +131,15 @@ namespace AIFramework.TableGen
                         }
 
                         targets.Add(args[++i]);
+                        break;
+
+                    case "--luban":
+                        if (i + 1 >= args.Length)
+                        {
+                            return Fail(error, "--luban 需要 LubanRunner.dll 的路径。");
+                        }
+
+                        luban = args[++i];
                         break;
 
                     case "--verify-against":
@@ -178,7 +188,9 @@ namespace AIFramework.TableGen
             IReadOnlyList<SchemaExport> exports;
             try
             {
-                exports = TableExporter.ExportDirectory(resolvedTables);
+                exports = luban == null
+                    ? TableExporter.ExportDirectory(resolvedTables)
+                    : LubanExport.Export(resolvedTables, ResolvePath(baseDirectory, luban));
             }
             catch (DirectoryNotFoundException ex)
             {
@@ -217,7 +229,7 @@ namespace AIFramework.TableGen
 
                 if (worst != ExitSuccess)
                 {
-                    error.WriteLine("请执行：dotnet run --project tools/tablegen -- 重新导出后提交 .bin。");
+                    error.WriteLine("请执行：pwsh tools/export-tables.ps1 重新导出后提交 .bin。");
                     return worst;
                 }
 
@@ -323,6 +335,7 @@ namespace AIFramework.TableGen
             output.WriteLine("                             unity/Assets/StreamingAssets/AIFrameworkDemo");
             output.WriteLine("                             src/Adapters/AIFramework.Adapters.Console/DemoTables");
             output.WriteLine("  --check                  只校验：把 JSON 重新编码并与目标目录逐字节比对（漂移返回 1，不写盘）");
+            output.WriteLine("  --luban <LubanRunner.dll> 通过 Luban 的 aifw-bin 目标导出框架二进制格式");
             output.WriteLine("  --verify-against <dir>   只读比对指定目录的既有产物，可重复；漂移返回 1，绝不写盘");
             output.WriteLine("                           （给了本选项即进入只读模式，不会再导出覆盖目标目录）");
             output.WriteLine("  -h, --help               打印本帮助");

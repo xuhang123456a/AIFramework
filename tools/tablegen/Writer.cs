@@ -438,6 +438,17 @@ namespace AIFramework.TableGen
         /// <exception cref="TableGenException">任一表定义不合法。</exception>
         public static IReadOnlyList<SchemaExport> ExportDirectory(string tablesDirectory)
         {
+            var exports = new List<SchemaExport>();
+            foreach ((string file, TableData data) in ReadDirectory(tablesDirectory))
+            {
+                exports.Add(new SchemaExport(data.Schema.TableName, file, TableEncoder.Encode(data), data.Rows.Count));
+            }
+
+            return exports;
+        }
+
+        internal static IReadOnlyList<(string File, TableData Data)> ReadDirectory(string tablesDirectory)
+        {
             if (string.IsNullOrWhiteSpace(tablesDirectory))
             {
                 throw new ArgumentException("表定义目录不能为空。", nameof(tablesDirectory));
@@ -456,7 +467,7 @@ namespace AIFramework.TableGen
                 throw new TableGenException("目录 '" + directory + "' 里没有任何 *.json 表定义。");
             }
 
-            var exports = new List<SchemaExport>(files.Length);
+            var tables = new List<(string, TableData)>(files.Length);
             var seenTables = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < files.Length; i++)
             {
@@ -489,10 +500,10 @@ namespace AIFramework.TableGen
                     throw new TableGenException("表名重复：" + data.Schema.TableName + "。");
                 }
 
-                exports.Add(new SchemaExport(data.Schema.TableName, file, TableEncoder.Encode(data), data.Rows.Count));
+                tables.Add((file, data));
             }
 
-            return exports;
+            return tables;
         }
     }
 

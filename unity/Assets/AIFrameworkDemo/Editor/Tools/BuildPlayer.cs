@@ -1,7 +1,9 @@
 #nullable enable
 using System;
 using System.IO;
+using AIFramework.Adapters.Unity.Scene;
 using UnityEditor;
+using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
 
@@ -23,6 +25,17 @@ namespace AIFramework.Demo.Editor
         [MenuItem("AIFramework/构建 Windows 冒烟包", priority = 30)]
         public static void BuildWindows()
         {
+            BuildWindows(string.Equals(Environment.GetEnvironmentVariable("AIFW_IL2CPP"), "1", StringComparison.Ordinal));
+        }
+
+        [MenuItem("AIFramework/HybridCLR/构建 Windows IL2CPP 包", priority = 54)]
+        public static void BuildWindowsIl2Cpp()
+        {
+            BuildWindows(useIl2cpp: true);
+        }
+
+        private static void BuildWindows(bool useIl2cpp)
+        {
             string[] scenes = CollectEnabledScenes();
             if (scenes.Length == 0)
             {
@@ -31,14 +44,46 @@ namespace AIFramework.Demo.Editor
 
             string projectRoot = Directory.GetParent(Application.dataPath)!.FullName;
 
-            // 脚本后端可切换：默认 Mono（出包快，做冒烟包用）；设环境变量 AIFW_IL2CPP=1 走 IL2CPP
-            // （HybridCLR 的 AOT 元数据与热更 dll 只有 IL2CPP 包才有意义）。
-            bool useIl2cpp = string.Equals(
-                System.Environment.GetEnvironmentVariable("AIFW_IL2CPP"), "1", StringComparison.Ordinal);
-            PlayerSettings.SetScriptingBackend(
-                BuildTargetGroup.Standalone,
-                useIl2cpp ? ScriptingImplementation.IL2CPP : ScriptingImplementation.Mono2x);
+            if (useIl2cpp)
+            {
+                HybridClrBootstrap.ConfigureHotUpdateAssembly();
+            }
+
+            bool previousHybrid = HybridClrBootstrap.SetBuildEnabled(useIl2cpp);
+            bool previousDevelopment = EditorUserBuildSettings.development;
+            ScriptingImplementation previousBackend = PlayerSettings.GetScriptingBackend(NamedBuildTarget.Standalone);
+#if UNITY_EDITOR_WIN
+            bool previousCreateSolution = UnityEditor.WindowsStandalone.UserBuildSettings.createSolution;
+#endif
+            try
+            {
+                EditorUserBuildSettings.development = false;
+                PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone,
+                    useIl2cpp ? ScriptingImplementation.IL2CPP : ScriptingImplementation.Mono2x);
+#if UNITY_EDITOR_WIN
+                UnityEditor.WindowsStandalone.UserBuildSettings.createSolution = false;
+#endif
+                BuildWindowsPlayer(projectRoot, scenes, useIl2cpp);
+            }
+            finally
+            {
+#if UNITY_EDITOR_WIN
+                UnityEditor.WindowsStandalone.UserBuildSettings.createSolution = previousCreateSolution;
+#endif
+                EditorUserBuildSettings.development = previousDevelopment;
+                PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone, previousBackend);
+                HybridClrBootstrap.SetBuildEnabled(previousHybrid);
+            }
+        }
+
+        private static void BuildWindowsPlayer(string projectRoot, string[] scenes, bool useIl2cpp)
+        {
             Debug.Log("[Build] scriptingBackend=" + (useIl2cpp ? "IL2CPP" : "Mono"));
+
+            if (useIl2cpp)
+            {
+                HybridClrBootstrap.GenerateWindowsPlayerFiles();
+            }
 
             string outputDir = useIl2cpp ? OutputDirectory + "-IL2CPP" : OutputDirectory;
             string outputPath = Path.Combine(projectRoot, outputDir, "AIFramework.exe");
@@ -59,6 +104,12 @@ namespace AIFramework.Demo.Editor
 
             if (summary.result == BuildResult.Succeeded)
             {
+                if (useIl2cpp)
+                {
+                    string streamingAssets = Path.Combine(Path.GetDirectoryName(outputPath)!, "AIFramework_Data", "StreamingAssets");
+                    HybridClrBootstrap.WriteWindowsBundle(Path.Combine(streamingAssets, HotUpdatePackage.DirectoryName));
+                }
+
                 Debug.Log("[Build] 出包成功：" + summary.totalSize + " 字节，耗时 " + summary.totalTime
                     + "，场景数 " + scenes.Length);
                 return;

@@ -1,7 +1,11 @@
+#nullable enable
 using System;
 using System.IO;
 using System.Reflection;
+using System.Text.RegularExpressions;
+using AIFramework.Adapters.Unity.Scene;
 using UnityEditor;
+using UnityEditor.Build;
 using UnityEngine;
 
 namespace AIFramework.Demo.Editor
@@ -46,115 +50,132 @@ namespace AIFramework.Demo.Editor
             Debug.Log("[HybridCLR] 自检退出码=" + exitCode);
         }
 
-        [MenuItem("AIFramework/HybridCLR/配置热更程序集并生成元数据", priority = 52)]
+        [MenuItem("AIFramework/HybridCLR/配置热更程序集", priority = 52)]
         public static void ConfigureHotUpdateFromMenu()
         {
-            int exitCode = ConfigureHotUpdateAssembly();
-            EditorUtility.DisplayDialog(
-                "HybridCLR",
-                exitCode == 0 ? "热更程序集配置与元数据生成完成，详见 Console。" : "配置失败（退出码 " + exitCode + "），详见 Console。",
-                "好");
+            ConfigureHotUpdateAssembly();
+            Debug.Log("[HybridCLR] 已保存热更程序集配置。生成元数据请使用 Windows IL2CPP 出包入口。");
         }
 
-        /// <summary>
-        /// 把 <c>AIFramework.HotUpdate</c> 写进 HybridCLRSettings.hotUpdateAssemblies，并生成 AOT 元数据
-        /// （link.xml / AOTGenericReferences / il2cpp def / 方法桥）。
-        /// <para>
-        /// 用 SerializedObject 而不是反射字段：HybridCLR 的 Settings 字段名稳定在序列化层，
-        /// 但 C# 可见性会随版本变（v9 的公开属性只有 name/hideFlags），走序列化最不容易被版本升级打穿。
-        /// </para>
-        /// </summary>
+        /// <summary>更新 HybridCLR 实际读取的 ProjectSettings 单例。</summary>
         public static int ConfigureHotUpdateAssembly()
         {
-            const string settingsDir = "Assets/HybridCLRGenerate";
-            const string settingsPath = settingsDir + "/HybridCLRSettings.asset";
-            const string hotUpdateAssembly = "AIFramework.HotUpdate";
-
-            Type? settingsType = FindType("HybridCLR.Settings.HybridCLRSettings");
-            if (settingsType == null)
+            object settings = GetSettings();
+            Type type = settings.GetType();
+            FieldInfo assembliesField = type.GetField("hotUpdateAssemblies")!;
+            var names = (string[]?)assembliesField.GetValue(settings) ?? Array.Empty<string>();
+            if (Array.IndexOf(names, HotUpdatePackage.AssemblyName) < 0)
             {
-                Debug.LogError("[HybridCLR] 找不到 HybridCLR.Settings.HybridCLRSettings，包未解析？");
-                return 2;
+                Array.Resize(ref names, names.Length + 1);
+                names[names.Length - 1] = HotUpdatePackage.AssemblyName;
+                assembliesField.SetValue(settings, names);
+                type.GetMethod("Save", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, null);
+            }
+            return 0;
+        }
+
+        internal static bool SetBuildEnabled(bool enabled)
+        {
+            object settings = GetSettings();
+            Type type = settings.GetType();
+            FieldInfo field = type.GetField("enable")!;
+            bool previous = (bool)field.GetValue(settings)!;
+            if (previous != enabled)
+            {
+                field.SetValue(settings, enabled);
+                type.GetMethod("Save", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, null);
+            }
+            return previous;
+        }
+
+        internal static void GenerateWindowsPlayerFiles()
+        {
+            if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.StandaloneWindows64)
+            {
+                throw new InvalidOperationException("HybridCLR 构建要求当前构建目标为 Windows x64（batchmode 使用 -buildTarget Win64）。");
             }
 
-            if (!AssetDatabase.IsValidFolder(settingsDir))
+            if (!IsInstalled() && InstallAndVerify() != 0)
             {
-                AssetDatabase.CreateFolder("Assets", "HybridCLRGenerate");
+                throw new InvalidOperationException("HybridCLR 本地 IL2CPP 安装失败。");
             }
 
-            ScriptableObject? settings = AssetDatabase.LoadAssetAtPath<ScriptableObject>(settingsPath);
-            if (settings == null)
-            {
-                settings = ScriptableObject.CreateInstance(settingsType);
-                AssetDatabase.CreateAsset(settings, settingsPath);
-                Debug.Log("[HybridCLR] 已创建 " + settingsPath);
-            }
+            InvokeCommand("HybridCLR.Commands.PrebuildCommand", "GenerateAll", Type.EmptyTypes, Array.Empty<object>());
+        }
 
-            var serialized = new SerializedObject(settings);
-            SerializedProperty? listProperty = serialized.FindProperty("hotUpdateAssemblies");
-            if (listProperty == null)
-            {
-                Debug.LogError("[HybridCLR] 设置里没有 hotUpdateAssemblies 字段，版本不匹配（当前包可能不是 v9.x）。");
-                return 3;
-            }
-
-            bool found = false;
-            for (int i = 0; i < listProperty.arraySize; i++)
-            {
-                if (listProperty.GetArrayElementAtIndex(i).stringValue == hotUpdateAssembly)
-                {
-                    found = true;
-                    break;
-                }
-            }
-
-            if (!found)
-            {
-                int index = listProperty.arraySize;
-                listProperty.InsertArrayElementAtIndex(index);
-                listProperty.GetArrayElementAtIndex(index).stringValue = hotUpdateAssembly;
-                serialized.ApplyModifiedPropertiesWithoutUndo();
-                EditorUtility.SetDirty(settings);
-                AssetDatabase.SaveAssets();
-                Debug.Log("[HybridCLR] hotUpdateAssemblies += " + hotUpdateAssembly);
-            }
-            else
-            {
-                Debug.Log("[HybridCLR] hotUpdateAssemblies 已包含 " + hotUpdateAssembly + "（幂等）");
-            }
-
-            Type? prebuild = FindType("HybridCLR.Commands.PrebuildCommand");
-            MethodInfo? generateAll = prebuild?.GetMethod("GenerateAll", BindingFlags.Public | BindingFlags.Static);
-            if (generateAll == null)
-            {
-                Debug.LogError("[HybridCLR] 找不到 PrebuildCommand.GenerateAll()，跳过元数据生成。");
-                return 4;
-            }
-
+        [MenuItem("AIFramework/HybridCLR/导出 Windows 本地补丁", priority = 53)]
+        public static void ExportWindowsPatch()
+        {
+            ScriptingImplementation previous = PlayerSettings.GetScriptingBackend(NamedBuildTarget.Standalone);
             try
             {
-                generateAll.Invoke(null, null);
-                Debug.Log("[HybridCLR] PrebuildCommand.GenerateAll() 完成");
+                PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone, ScriptingImplementation.IL2CPP);
+                InvokeCommand("HybridCLR.Commands.CompileDllCommand", "CompileDll",
+                    new[] { typeof(BuildTarget), typeof(bool) }, new object[] { BuildTarget.StandaloneWindows64, false });
             }
-            catch (Exception ex)
+            finally
             {
-                Debug.LogError("[HybridCLR] GenerateAll 失败：" + (ex.InnerException ?? ex));
-                return 5;
+                PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone, previous);
             }
+            string destination = Path.Combine(Application.dataPath, "../Build/HotUpdatePatch");
+            WriteHotUpdateAssembly(destination);
+            Debug.Log("[HybridCLR] 本地补丁已导出 " + Path.GetFullPath(destination));
+        }
 
-            bool linkXml = File.Exists(Path.Combine(Application.dataPath, "link.xml"));
-            bool aotRefs = File.Exists(Path.Combine(Application.dataPath, "AOTGenericReferences.cs"));
-            string generated = Path.Combine(Application.dataPath, "HybridCLRGenerate");
-            Debug.Log("[HybridCLR] link.xml=" + linkXml + " AOTGenericReferences.cs=" + aotRefs
-                + " settings=OK generatedDir=" + Directory.Exists(generated));
-
-            if (!linkXml || !aotRefs)
+        internal static void WriteWindowsBundle(string destination)
+        {
+            WriteHotUpdateAssembly(destination);
+            object settings = GetSettings();
+            string references = (string)settings.GetType().GetField("outputAOTGenericReferenceFile")!.GetValue(settings)!;
+            string source = File.ReadAllText(Path.Combine(Application.dataPath, references));
+            Match list = Regex.Match(source, @"PatchedAOTAssemblyList\s*=\s*new List<string>\s*\{([^}]*)\};");
+            if (!list.Success)
             {
-                Debug.LogError("[HybridCLR] 元数据产物不完整（link.xml / AOTGenericReferences.cs 缺一），请查看 Unity 日志。");
-                return 6;
+                throw new InvalidDataException("无法读取 HybridCLR 生成的 AOT 程序集清单。");
             }
 
-            return 0;
+            string metadata = Path.Combine(destination, "AOT");
+            Directory.CreateDirectory(metadata);
+            string sourceDirectory = GetTargetDirectory("GetAssembliesPostIl2CppStripDir");
+            using var manifest = new StreamWriter(Path.Combine(destination, HotUpdatePackage.MetadataList));
+            foreach (Match match in Regex.Matches(list.Groups[1].Value, @"""([A-Za-z0-9_.-]+\.dll)"""))
+            {
+                string name = match.Groups[1].Value;
+                File.Copy(Path.Combine(sourceDirectory, name), Path.Combine(metadata, name + ".bytes"), overwrite: true);
+                manifest.WriteLine(name);
+            }
+        }
+
+        private static void WriteHotUpdateAssembly(string destination)
+        {
+            string source = Path.Combine(GetTargetDirectory("GetHotUpdateDllsOutputDirByTarget"), HotUpdatePackage.AssemblyName + ".dll");
+            HotUpdatePackage.Write(destination, File.ReadAllBytes(source));
+        }
+
+        private static string GetTargetDirectory(string method)
+        {
+            return (string)InvokeCommand("HybridCLR.SettingsUtil", method, new[] { typeof(BuildTarget) },
+                new object[] { BuildTarget.StandaloneWindows64 })!;
+        }
+
+        private static object GetSettings()
+        {
+            Type settings = FindType("HybridCLR.Settings.HybridCLRSettings")
+                ?? throw new InvalidOperationException("找不到 HybridCLRSettings，请检查 Unity Package Manager。");
+            return settings.GetProperty("instance", BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy)!.GetValue(null)!;
+        }
+
+        private static object? InvokeCommand(string type, string method, Type[] signature, object[] arguments)
+        {
+            var command = FindType(type)?.GetMethod(method, signature)
+                ?? throw new MissingMethodException(type, method);
+            return command.Invoke(null, arguments);
+        }
+
+        private static bool IsInstalled()
+        {
+            Type installer = FindType(InstallerTypeName) ?? throw new InvalidOperationException("HybridCLR 安装器未加载。");
+            return (bool)installer.GetMethod("HasInstalledHybridCLR")!.Invoke(Activator.CreateInstance(installer), null)!;
         }
 
         /// <summary>供 batchmode 调用：打印诊断 → 安装（幂等）→ 再自检。返回 0 表示通过。</summary>

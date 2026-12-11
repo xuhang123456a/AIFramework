@@ -1,11 +1,26 @@
 # HybridCLR 热更接入方案（T3-8）
 
-> 结论先行：本仓的架构**天生适配** HybridCLR——纯逻辑四层（Contracts / Core / Kernel.Turn / Kernel.Realtime / Features）已经满足
-> "零引擎引用 + LangVersion 9 + 无 AOT 黑名单 API"，可以直接作为热更 DLL；适配层与 Unity 脚本留在主包里。
-> 本文给出可执行步骤、程序集划分、验证清单与已知风险。
->
-> **当前进度**：包安装、安装器自检、热更程序集切分、`hotUpdateAssemblies` 配置、`link.xml` 生成都已跑通；
-> 唯一卡点是本机 Editor 缺 IL2CPP 支持模块，出不了 IL2CPP 包（详见第六节）。
+## 当前构建和本地补丁
+
+当前热更程序集是 `AIFramework.HotUpdate`。`ProjectSettings/HybridCLRSettings.asset` 声明热更程序集。Windows IL2CPP 构建生成 `link.xml`、方法桥和 AOT 元数据，再将热更程序集及所需元数据放入 Player 的 `StreamingAssets/HotUpdate`。`BootScene` 在进入大厅前加载程序集并调用 `HotUpdateInfo.SelfCheck()`。
+
+```powershell
+pwsh unity/tools/build-player.ps1 -Il2Cpp
+pwsh unity/tools/build-player.ps1 -PatchOnly
+```
+
+构建机需要 Unity 对应版本的 Windows IL2CPP 支持、MSVC 和 Windows SDK。母包在副本工程的 `Build/Windows-IL2CPP`，补丁在 `Build/HotUpdatePatch`。修改 `HotUpdateInfo.Version` 后导出补丁，可以用同一母包验证版本替换。
+
+```powershell
+& '<母包目录>/AIFramework.exe' -aifw-hot-update-dir '<补丁目录>'
+& '<母包目录>/AIFramework.exe' -aifw-no-hot-update
+```
+
+`-aifw-hot-update-dir` 接收可信本地目录。补丁文件缺失或校验失败时加载随包版本。省略该参数也会加载随包版本。`-aifw-no-hot-update` 直接使用母包启动。更改母包 AOT 程序集或契约后需要重打母包。
+
+## 历史设计与接入记录
+
+下文保留原有的程序集迁移计划和环境记录。候选热更程序集划分与记录中的阻塞状态均以当时的版本为准。
 
 ---
 

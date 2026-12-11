@@ -70,8 +70,12 @@ namespace UnityEditor
     /// <summary>项目设置（形状桩）。</summary>
     public static class PlayerSettings
     {
-        /// <summary>设置脚本后端（桩）。</summary>
-        public static void SetScriptingBackend(BuildTargetGroup targetGroup, ScriptingImplementation implementation)
+        public static ScriptingImplementation GetScriptingBackend(UnityEditor.Build.NamedBuildTarget target)
+        {
+            return ScriptingImplementation.Mono2x;
+        }
+
+        public static void SetScriptingBackend(UnityEditor.Build.NamedBuildTarget target, ScriptingImplementation implementation)
         {
         }
     }
