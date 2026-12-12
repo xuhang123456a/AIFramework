@@ -7,12 +7,12 @@ pwsh tools/export-tables.ps1
 pwsh tools/export-tables.ps1 -Check
 ```
 
-`-Check` 在临时目录运行 Luban 并逐字节核对两套已提交的 `.bin`。`-LubanDll` 可指定本地 Luban 4.12.0 的 `Luban.dll`。自定义输出目标在 `tools/luban/FrameworkBinaryTarget.cs`，保持原有的定宽小端布局，因此各切片继续用自己的 C# 读取器。
+`-Check` 在临时目录运行 Luban 并逐字节核对 `unity/Assets/StreamingAssets/AIFrameworkDemo` 下已提交的 `.bin`。`-LubanDll` 可指定本地 Luban 4.12.0 的 `Luban.dll`。自定义输出目标在 `tools/luban/FrameworkBinaryTarget.cs`，保持原有的定宽小端布局，并配合 `--gen-code` 生成强类型 `Tb*Reader.g.cs` 读取器。
 
 ## 一、为什么要有它
 
 - **消灭手写二进制**：`tools/fixtures` 里一行行 `writer.Write(...)` 改成可读 JSON，改数值不再碰 C#。
-- **两宿主同源**：Console 无头宿主与 Unity 读同一份 `.bin`，杜绝"冒烟过、Unity 里另一套数值"。
+- **单一数据源**：Console 无头宿主与 Unity 共享同一份 `unity/Assets/StreamingAssets/AIFrameworkDemo/*.bin`（Console 构建时通过 `.csproj` 链接拷贝），杜绝“冒烟过、Unity 里另一套数值”。
 - **漂移可拦截**：`--check` 逐字节比对，改了 JSON 忘导出会被 CI 与 `dotnet test` 同时拦下。
 - **迁移期可证伪**：`--verify-against <dir>` 与既有 fixtures 产物**只读**比对（不写盘），本次迁移 12 张表逐字节一致。
 
@@ -96,7 +96,7 @@ pwsh tools/export-tables.ps1 -Check
 ## 四、兼容导出器与历史夹具用法
 
 ```powershell
-# 导出到两个默认目标目录（Console DemoTables + Unity StreamingAssets）
+# 导出到唯一默认目标目录（unity/Assets/StreamingAssets/AIFrameworkDemo）
 dotnet run --project tools/tablegen
 
 # 导出到指定目录（可重复 --out）
@@ -115,7 +115,7 @@ dotnet run --project tools/tablegen -- --tables D:\tmp\tables --out D:\tmp\out -
 | 选项 | 说明 |
 |---|---|
 | `--tables <dir>` | JSON 源目录，默认 `<仓库根>/tables` |
-| `--out <dir>` | 输出目录，可重复；省略时写两个默认目标 |
+| `--out <dir>` | 输出目录，可重复；省略时写默认目标 `unity/Assets/StreamingAssets/AIFrameworkDemo` |
 | `--check` | 只校验不写盘：重新编码 → 与目标目录逐字节比对 |
 | `--verify-against <dir>` | 只读比对既有产物目录，可重复；漂移返回 1，**绝不写盘** |
 | `-h` / `--help` | 用法 |

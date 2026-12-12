@@ -6,7 +6,7 @@
 
 ## 一、 项目定位与核心目标
 
-`AIFramework` 是一套**引擎无关（Pure C#）、面向 AI Agent 协作设计的商业级游戏开发框架**（主力交付环境为 Unity + HybridCLR，同时保留向其他 C# 引擎零业务改写迁移的能力）。
+`AIFramework` 是一套 **Unity-First（Unity + HybridCLR 为唯一运行目标引擎）+ Pure C# 核心逻辑、面向 AI Agent 协作设计的商业级游戏开发框架**。纯 C#（`netstandard2.1`、`noEngineReferences: true`）分层得以保留，核心目的并非适配其他游戏引擎，而是支撑毫秒级无头自动化验收、Roslyn 编译期架构隔离与 AI Agent 脱离 Unity Editor 的快速闭环；`AIFramework.Adapters.Console` 定位为离线无头验收与 CI 冒烟宿主。
 
 核心设计目标只有三项：
 1. **锁死单次修改的爆炸半径**：将系统拆分为相互不可见的自治切片，确保重构任意单一 UI、活动或战斗技能时，其余模块零感知。
@@ -30,8 +30,8 @@
          ▲                            ▲                            ▲                        ▲
          └────────────────────────────┴────────────────────────────┴────────────────────────┘
                                                     │
-                     [AIFramework.Adapters.<Engine>]（内含唯一装配入口 <Engine>Bootstrap）
-                        （引擎端口实现 / Console 无头宿主 / 装配注入职责，不单独成程序集）
+                     [AIFramework.Adapters.Unity]（唯一运行适配层，内含 AIFrameworkUnityHost）
+                        + [AIFramework.Adapters.Console]（离线无头验收 / CI 冒烟壳）
 
 [编译守卫] AIFramework.Analyzer（netstandard2.0 Roslyn DiagnosticAnalyzer）
            ──> 编译期强制挂接 Contracts / Core / Kernels / Features
@@ -48,10 +48,10 @@
 ## 三、 引擎解耦与工程规范铁律
 
 1. **编译期零引擎引用（`AIF002`）**：`Contracts`、`Core`、`Kernels` 与 `Features` 目标框架锁定 `netstandard2.1`（在 Unity 中 `.asmdef` 必须开启 `noEngineReferences: true`）。**严禁出现 `UnityEngine`、`UnityEditor`、`Godot`、`Debug.Log`、`Time.deltaTime`、`PlayerPrefs`。**
-2. **确定性基础类型与时间随机源（`AIF003`）**：逻辑层统一使用 `AIFramework.Contracts` 提供的自有值类型（`Vec2`、`Vec3`、`Quat`）；时间与随机源统一走 `ITimeProvider` 与 `IRandomSource` 接口，**严禁在任何纯逻辑程序集（`Contracts`、`Core`、`Kernels`、`Features`）内直接调用 `DateTime.Now`、`DateTime.UtcNow` 或无参 `new System.Random()`**。
+2. **确定性基础类型与时间随机源（`AIF003`）**：纯逻辑层统一使用 `AIFramework.Contracts` 提供的自有值类型（`Vec2`、`Vec3`、`Quat`），Unity 侧通过 `UnityMathExtensions`（`ToUnity`/`ToFramework`/`ToUnityXZ`/`ToFrameworkXZ`）零开销转换；时间与随机源统一走 `ITimeProvider` 与 `IRandomSource` 接口，**严禁在任何纯逻辑程序集（`Contracts`、`Core`、`Kernels`、`Features`）内直接调用 `DateTime.Now`、`DateTime.UtcNow` 或无参 `new System.Random()`**。
 3. **C# 语言版本与严格编译基线**：纯逻辑库统一在 `Directory.Build.props` 中配置 `<LangVersion>9.0</LangVersion>`（确保源码可直接跨入 Unity 2022/6 与 HybridCLR 编译）、`<Nullable>enable</Nullable>` 与 `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>`；宿主与测试统一采用当前 SDK 原生目标框架（`net10.0`）。`TreatWarningsAsErrors` 的豁免范围固定为 `NU1901;NU1902;NU1903;NU1904;CS8032`，不得以关闭 `TreatWarningsAsErrors` 的方式绕过；同时 `netstandard2.1` 未内置 `IsExternalInit`，使用 `record` / `init` 前必须确认 `build/IsExternalInit.cs` 垫片已由 `Directory.Build.targets` 链接进工程。
-4. **禁用引擎黑魔法控制流**：业务逻辑中**严禁使用协程（`IEnumerator` / `StartCoroutine`）**与 `MonoBehaviour` 生命周期回调；配置表使用 Luban 导出纯 C# 二进制结构并通过 `IBinaryTableLoader` 端口加载（活动专属表作为切片独立子表，禁止堆入全局大 `Tables` 单例）。
-5. **UI 逻辑大脑与工具生成皮肤分离**：每个 UI 切片的 `Presenter` 留在 `AIFramework.Features` 接受无头单测；Unity 侧通过 `UIBindNode` 标记生成 `I<Panel>View.g.cs` 与 `Adapters.Unity` 侧的 `<Panel>ViewBinder.g.cs`。**AI 严禁直接读取或修改 `.prefab` YAML，且严禁在 `ViewBinder` 中编写任何业务条件分支。**
+4. **禁用引擎黑魔法控制流**：业务逻辑中**严禁使用协程（`IEnumerator` / `StartCoroutine`）**与 `MonoBehaviour` 生命周期回调；配置表使用 `tools/export-tables.ps1`（Luban `aifw-bin`）统一导出至唯一数据源 `unity/Assets/StreamingAssets/AIFrameworkDemo/`（`Console` 通过 csproj 链接共享），配合 `tablegen --gen-code` / `--check-code` 生成强类型 `Tb*Reader.g.cs`（底层统一经 `BinaryTableReader` 解码），并通过 `IBinaryTableLoader` / `IAsyncBinaryTableLoader` 按切片独立加载，禁止堆入全局大 `Tables` 单例。异步资源加载在纯逻辑端口走 `IAsyncAssetLoader`，Unity 原生资源与预制体实例走 `IUnityAssetProvider`。
+5. **开放式扩展与 UI 分离**：新增玩法通过 `IGameplayCartridgeRegistry`（`GameplayCartridgeId`）与 `IFrameworkModule`（`FrameworkModuleHost`）向宿主开放注册，不再修改核心枚举或宿主主类。每个 UI 切片的 `Presenter` 留在 `AIFramework.Features` 接受无头单测；Unity 侧通过 `UIBindNode` 标记生成 `I<Panel>View.g.cs` 与 `Adapters.Unity` 侧的 `<Panel>ViewBinder.g.cs`。**AI 严禁直接读取或修改 `.prefab` YAML，且严禁在 `ViewBinder` 中编写任何业务条件分支。**
 
 ---
 

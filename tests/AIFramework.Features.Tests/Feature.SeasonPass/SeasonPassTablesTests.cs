@@ -298,7 +298,7 @@ namespace AIFramework.Features.Tests.SeasonPass
         {
             string repoRoot = FindRepoRoot();
             string path = Path.Combine(
-                repoRoot, "src", "Adapters", "AIFramework.Adapters.Console", "DemoTables", "TbSeasonPass.bin");
+                repoRoot, "unity", "Assets", "StreamingAssets", "AIFrameworkDemo", "TbSeasonPass.bin");
             byte[] payload = File.ReadAllBytes(path);
 
             var tables = new SeasonPassTables(SeasonPassTableStub.WithPayload(payload));

@@ -293,7 +293,7 @@ namespace AIFramework.Features.Tests.Experiment
         {
             string repoRoot = FindRepoRoot();
             string path = Path.Combine(
-                repoRoot, "src", "Adapters", "AIFramework.Adapters.Console", "DemoTables", "TbExperiment.bin");
+                repoRoot, "unity", "Assets", "StreamingAssets", "AIFrameworkDemo", "TbExperiment.bin");
             byte[] payload = File.ReadAllBytes(path);
 
             var tables = new ExperimentTables(ExperimentTableStub.WithPayload(payload));

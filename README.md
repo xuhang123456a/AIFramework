@@ -1,7 +1,7 @@
 # AIFramework
 
-> **一句话**：引擎无关（纯 C#）的游戏框架 —— 一套 CQE 契约 + 两套玩法内核（回合 / 实时）+ 一组互不引用的业务切片 + 一套脚本生成的 Unity 演示场景；
-> 所有玩法共用同一个总线/背包/红点/存档/因果日志，新增玩法不改其它模块。
+> **一句话**：**Unity-First（Unity + HybridCLR）+ 纯 C# 核心逻辑**的游戏框架 —— 一套 CQE 契约 + 两套开放式扩展玩法内核（回合 / 实时，通过 `IGameplayCartridgeRegistry` 注册）+ 一组互不引用的业务切片 + `IFrameworkModule` 可插拔装配 + 脚本生成的 Unity 演示场景；
+> `AIFramework.Adapters.Console` 定位为离线无头 CI / 冒烟验收宿主，与 Unity 共享同一份 `StreamingAssets` 二进制表与纯 C# 核心。
 >
 > **状态不写死数字**（规模每轮都在长，写死了没人会回来改）：以命令实测为准——
 > `pwsh tools/verify-all.ps1` 跑离线闸门，加 `-Unity` 追加真 Unity 的场景生成 + EditMode + PlayMode。
@@ -37,7 +37,7 @@ pwsh unity/tools/build-player.ps1
 pwsh unity/tools/build-player.ps1 -Il2Cpp
 pwsh unity/tools/build-player.ps1 -PatchOnly
 
-# 7) 修改 tables/ 后重新导出 Unity 与 Console 使用的配置表
+# 7) 修改 tables/ 后导出至 unity/Assets/StreamingAssets/AIFrameworkDemo 并重新生成 Tb*Reader.g.cs
 pwsh tools/export-tables.ps1
 ```
 
@@ -55,8 +55,8 @@ AIFramework/
 ├── Doc/                              架构总纲 / 切片规范 / 玩法卡带索引 / HybridCLR 方案 / 路线图 / 验证证据
 ├── src/                              纯逻辑源码 + 两个适配层（详见 3.3）
 │   ├── Adapters/
-│   │   ├── AIFramework.Adapters.Console/   无头适配：冒烟、卡带巡礼、E2E 场景、GM 控制台
-│   │   └── AIFramework.Adapters.Unity/     引擎端口实现 + 场景绑定 + 视图 Binder（Unity 内嵌包）
+│   │   ├── AIFramework.Adapters.Console/   离线无头验收 / CI 冒烟壳（链接共享 Unity StreamingAssets .bin）
+│   │   └── AIFramework.Adapters.Unity/     Unity 主力运行适配层（端口、Async 资源/数学转换、场景绑定、Binder）
 │   ├── AIFramework.Analyzer/         编译守卫 AIF001~AIF004
 │   ├── AIFramework.Contracts/        契约：CQE、Tag、数学、Session、端口、回放、服务端口
 │   ├── AIFramework.Core/             CQE 总线、因果环形日志、会话宿主、红点、存档、回放、校验台账
@@ -110,7 +110,7 @@ AIFramework/
 ```text
 [Contracts]  ←  Core / Kernel.Turn / Kernel.Realtime / Features
                      ↑
-              [Adapters.Console | Adapters.Unity]（装配注入，不单独成程序集）
+              [Adapters.Unity]（主力运行装配层） + [Adapters.Console]（离线无头验收壳）
 ```
 
 `src/` 下 5 个纯逻辑程序集锁 `netstandard2.1` + `LangVersion 9`，零引擎引用，可直接编译进 Unity 与 HybridCLR 热更 DLL；`Adapters.Unity` 以 `file:` 包形式被 `unity/Packages/manifest.json` 引用。
@@ -124,7 +124,7 @@ AIFramework/
 | `verify-all.ps1` | **本地提交前体检**，一条命令跑完全部离线闸门（详见下方） |
 | `new-slice.ps1` | 脚手架：生成标准切片目录、命名空间模板、`CONTRACT.md` 占位与测试壳 |
 | `viewgen` | `*.bindings.json` → `I<Panel>View.g.cs` + `<Panel>ViewBinder.g.cs`，`--all` 全仓校验 |
-| `export-tables.ps1` | Luban 从 `tables/*.json` 导出 `.bin`，`-Check` 检查漂移 |
+| `export-tables.ps1` | Luban 从 `tables/*.json` 导出 `.bin` 至 `StreamingAssets/AIFrameworkDemo` 并生成/校验 `Tb*Reader.g.cs` |
 | `tablecheck` / `loccheck` / `opcheck` / `wavecheck` / `locconvert` / `skillcheck` / `analyticscheck` | 各类数据体检：数值不变量、本地化完整性、排期冲突、波次节奏、技能表、埋点契约 |
 
 **`verify-all.ps1` 干什么**：按"越靠后越贵"的顺序跑完全部**不需要 Unity**的闸门，任一层失败立即中止并打印失败层名。
@@ -139,19 +139,19 @@ pwsh tools/verify-all.ps1 -Unity     # 追加真 Unity 层：场景生成 + Edit
 - **它和 CI 的关系**：`ci.yml` 跑的是**同一组离线闸门**，但步骤分别写在 YAML 和脚本里，加新体检工具时两处都要改。
 - **它跑不了的**：渲染观感、UI 布局、手感、动画时序——这些只能人眼验收。
 
-`pwsh tools/export-tables.ps1 -Check` 使用 Luban `aifw-bin` 目标重新生成配置表，再逐字节核对 Unity 的 `StreamingAssets/AIFrameworkDemo` 和 Console 的 `DemoTables`。首次运行下载并校验固定版本的发行包。已有本地 Luban 时可传 `-LubanDll`。
+`pwsh tools/export-tables.ps1 -Check` 使用 Luban `aifw-bin` 目标重新生成配置表，再逐字节核对唯一数据源 `unity/Assets/StreamingAssets/AIFrameworkDemo/*.bin`（Console 通过 `.csproj` 链接共享同份字节），同时执行 `tablegen --check-code` 校验强类型 `Tb*Reader.g.cs` 一致性。首次运行下载并校验固定版本的发行包。已有本地 Luban 时可传 `-LubanDll`。
 
 ## 四、核心设计决策（为什么这么定）
 
 | 决策 | 理由 |
 |---|---|
 | 少数物理程序集 + 平行依赖 `Contracts` | 兼容 Unity + HybridCLR 的极简程序集粒度，同时用 analyzer 挡住越界 |
-| 玩法只加"卡带内容"，不加内核类型 | 回合内核已承载多套互不相同的规则（清单见 `Doc/06`）；新增玩法只写内容 + 场景，`GameplayKernelType` 只增不改 |
-| 零 GC 实时管线 | `Span<T>` 端口 + 预分配槽位 + 定长缓冲；连续 `Step()` 的托管堆增量由测试断言为 0 |
-| 一切跨系统通信走 CQE | 命令 / 查询 / 事件；切片之间零引用，适配层只做装配 |
-| 视图契约由生成器产出 | `*.bindings.json` → `I<Panel>View.g.cs` + `<Panel>ViewBinder.g.cs`，禁止手写 |
+| **Unity-First + Pure C# 核心保留** | 放弃多引擎同步交付负担，保留 `netstandard2.1` 零引擎引用核心层以换取毫秒级 `dotnet test` 与 AI 零编辑器迭代 |
+| 开放式卡带与模块注册 | 新增玩法通过 `IGameplayCartridgeRegistry`（`GameplayCartridgeId`）注册，外围切片支持 `IFrameworkModule`，无需修改核心枚举或宿主 |
+| 异步端口 + Unity 引擎辅助 | 字节级异步走 `IAsyncAssetLoader` / `IAsyncBinaryTableLoader`，Unity 对象加载/实例化走 `IUnityAssetProvider`，向量转换走 `UnityMathExtensions` |
+| 零 GC 实时管线 & CQE 退订 | `Span<T>` 端口 + 预分配槽位 + 零分配 `ICqeBus.Unsubscribe` / `CqeEventSubscription<TEvent>`；连续 `Step()` 零堆增量 |
+| 视图与配置表双生成链 | `*.bindings.json` → View 代码生成；`tables/*.json` → Luban `.bin` + `tablegen --gen-code` 生成 `Tb*Reader.g.cs`（共用 `BinaryTableReader`） |
 | 场景全部脚本生成 | 场景 YAML 不进人工编辑，`generate-scenes.ps1` 离屏生成 + `SceneVerifier` 反射校验注入 |
-| 配置表走 Luban | `tables/*.json` → Luban `aifw-bin` → `.bin`（沿用 `IBinaryTableLoader` 的二进制布局） |
 
 ## 五、文档索引
 

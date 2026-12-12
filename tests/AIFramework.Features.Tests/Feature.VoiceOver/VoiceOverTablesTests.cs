@@ -321,7 +321,7 @@ namespace AIFramework.Features.Tests.VoiceOver
         {
             string repoRoot = FindRepoRoot();
             string path = Path.Combine(
-                repoRoot, "src", "Adapters", "AIFramework.Adapters.Console", "DemoTables", "TbVoiceLine.bin");
+                repoRoot, "unity", "Assets", "StreamingAssets", "AIFrameworkDemo", "TbVoiceLine.bin");
             byte[] payload = File.ReadAllBytes(path);
 
             var tables = new VoiceOverTables(VoiceLineTableStub.WithPayload(payload));

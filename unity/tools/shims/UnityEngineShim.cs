@@ -15,6 +15,9 @@ namespace UnityEngine
 
         public override int GetHashCode() { return base.GetHashCode(); }
 
+        /// <summary>与 UnityEngine.Object.Instantiate(Object) 同形。</summary>
+        public static T Instantiate<T>(T original) where T : Object { return original; }
+
         /// <summary>与 UnityEngine.Object.Instantiate(Object, Transform) 同形；派生类的非限定调用靠它解析。</summary>
         public static T Instantiate<T>(T original, Transform parent) where T : Object { return original; }
 
@@ -290,13 +293,32 @@ namespace UnityEngine
         public Material material = new Material();
     }
 
+    /// <summary>Resources 异步加载请求（形状桩）。</summary>
+    public sealed class ResourceRequest : AsyncOperation
+    {
+        public Object? asset { get; set; }
+    }
+
     /// <summary>资源加载（桩：只支持内置资源，返回空对象）。</summary>
     public static class Resources
     {
         /// <summary>取内置资源。</summary>
-        public static T Load<T>(string path) where T : Object, new()
+        public static T Load<T>(string path) where T : Object
         {
-            return new T();
+            return typeof(T).GetConstructor(Type.EmptyTypes) != null
+                ? (T)Activator.CreateInstance(typeof(T))!
+                : null!;
+        }
+
+        /// <summary>异步加载资源（形状桩）。</summary>
+        public static ResourceRequest LoadAsync<T>(string path) where T : Object
+        {
+            return new ResourceRequest();
+        }
+
+        /// <summary>卸载非场景资源（形状桩）。</summary>
+        public static void UnloadAsset(Object assetToUnload)
+        {
         }
 
         /// <summary>取内置资源（泛型）。</summary>

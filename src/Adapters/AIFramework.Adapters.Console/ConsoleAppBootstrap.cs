@@ -1243,8 +1243,8 @@ namespace AIFramework.Adapters.Console
         }
 
         /// <summary>
-        /// 定位配置表夹具目录：优先输出目录下的 <c>DemoTables</c>（csproj 会拷贝），
-        /// 其次回退到源码目录（直接用 dotnet run 从仓根启动时）。
+        /// 定位配置表夹具目录：优先输出目录下的 <c>DemoTables</c>（由 csproj 从 Unity StreamingAssets 链接拷贝），
+        /// 其次向上查找仓库 <c>unity/Assets/StreamingAssets/AIFrameworkDemo</c>。
         /// </summary>
         private static string ResolveDemoTablesDirectory()
         {
@@ -1254,24 +1254,19 @@ namespace AIFramework.Adapters.Console
                 return outputLocal;
             }
 
-            // 从 bin/Debug/net10.0 回溯到工程目录：…/bin/<cfg>/<tfm> → 上三级
             var directory = new DirectoryInfo(AppContext.BaseDirectory);
-            for (int i = 0; i < 4 && directory != null; i++)
+            for (int i = 0; i < 6 && directory != null; i++)
             {
-                directory = directory.Parent;
-                if (directory == null)
-                {
-                    break;
-                }
-
-                string candidate = Path.Combine(directory.FullName, "DemoTables");
+                string candidate = Path.Combine(
+                    directory.FullName, "unity", "Assets", "StreamingAssets", "AIFrameworkDemo");
                 if (Directory.Exists(candidate))
                 {
                     return candidate;
                 }
+
+                directory = directory.Parent;
             }
 
-            // 最后兜底：仓根的 unity StreamingAssets（与 Unity 侧读同一份夹具）
             return Path.Combine("unity", "Assets", "StreamingAssets", "AIFrameworkDemo");
         }
 

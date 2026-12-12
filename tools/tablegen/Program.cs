@@ -65,8 +65,7 @@ namespace AIFramework.TableGen
 
         private static readonly string[] DefaultTargetRelativePaths =
         {
-            Path.Combine("unity", "Assets", "StreamingAssets", "AIFrameworkDemo"),
-            Path.Combine("src", "Adapters", "AIFramework.Adapters.Console", "DemoTables")
+            Path.Combine("unity", "Assets", "StreamingAssets", "AIFrameworkDemo")
         };
 
         /// <summary>执行一次 CLI。</summary>
@@ -449,9 +448,8 @@ namespace AIFramework.TableGen
             output.WriteLine();
             output.WriteLine("选项：");
             output.WriteLine("  --tables <dir>           JSON 表定义目录（默认：<仓库根>/tables）");
-            output.WriteLine("  --out <dir>              输出目录，可重复；省略时写两个默认目标：");
+            output.WriteLine("  --out <dir>              输出目录，可重复；省略时写 Unity 默认目标：");
             output.WriteLine("                             unity/Assets/StreamingAssets/AIFrameworkDemo");
-            output.WriteLine("                             src/Adapters/AIFramework.Adapters.Console/DemoTables");
             output.WriteLine("  --check                  只校验：把 JSON 重新编码并与目标目录逐字节比对（漂移返回 1，不写盘）");
             output.WriteLine("  --gen-code               为全部表生成强类型 Tb*Reader.g.cs（含缺失 .meta）");
             output.WriteLine("  --check-code             校验全部 Tb*Reader.g.cs 与表定义一致性（漂移返回 1）");

@@ -29,7 +29,6 @@ namespace AIFramework.Fixtures
             if (targets.Count == 0)
             {
                 targets.Add(Path.Combine("unity", "Assets", "StreamingAssets", "AIFrameworkDemo"));
-                targets.Add(Path.Combine("src", "Adapters", "AIFramework.Adapters.Console", "DemoTables"));
             }
 
             foreach (string target in targets)

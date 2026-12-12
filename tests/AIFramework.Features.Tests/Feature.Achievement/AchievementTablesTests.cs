@@ -19,13 +19,6 @@ namespace AIFramework.Features.Tests.Achievement
         public void RepoBinary_MatchesExporterLayoutAndParsesAllRows()
         {
             string repoRoot = RepoRoot();
-            string consolePath = Path.Combine(
-                repoRoot,
-                "src",
-                "Adapters",
-                "AIFramework.Adapters.Console",
-                "DemoTables",
-                "TbAchievement.bin");
             string unityPath = Path.Combine(
                 repoRoot,
                 "unity",
@@ -34,14 +27,12 @@ namespace AIFramework.Features.Tests.Achievement
                 "AIFrameworkDemo",
                 "TbAchievement.bin");
 
-            byte[] consoleBytes = File.ReadAllBytes(consolePath);
             byte[] unityBytes = File.ReadAllBytes(unityPath);
 
-            // 两个宿主同源：导出的 .bin 必须逐字节相同，且长度被本用例钉死（改 JSON 必须重新导出）。
-            Assert.Equal(RealTableByteCount, consoleBytes.Length);
-            Assert.Equal(consoleBytes, unityBytes);
+            // 单一数据源：StreamingAssets 字节长度被本用例钉死（改 JSON 必须重新导出）。
+            Assert.Equal(RealTableByteCount, unityBytes.Length);
 
-            var tables = new AchievementTables(AchievementTableStub.WithPayload(consoleBytes));
+            var tables = new AchievementTables(AchievementTableStub.WithPayload(unityBytes));
 
             Assert.Equal(12, tables.Count);
 

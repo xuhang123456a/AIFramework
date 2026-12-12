@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using AIFramework.Adapters.Unity.Assets;
 using AIFramework.Contracts.Cqe;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Localization;
@@ -143,6 +144,8 @@ namespace AIFramework.Adapters.Unity
 
         /// <summary>背包切片（真实业务账本，已替换 Phase 1 的适配层占位实现）。</summary>
         private readonly InventoryHandler _inventory;
+
+        private IUnityAssetProvider _unityAssets = new UnityResourcesAssetProvider();
 
         /// <summary>红点树（主板底座）：各切片只发增量/设定值指令，不互相引用。</summary>
         private readonly RedDotTree _redDots;
@@ -369,6 +372,18 @@ namespace AIFramework.Adapters.Unity
         public GameplaySessionHost Sessions
         {
             get { return _sessions; }
+        }
+
+        /// <summary>Unity 原生对象与预制体异步资源提供器（默认基于 <c>Resources</c>，可按需替换为 Addressables/YooAsset）。</summary>
+        public IUnityAssetProvider UnityAssets
+        {
+            get { return _unityAssets; }
+        }
+
+        /// <summary>替换 Unity 原生资源提供器（例如接入 Addressables 或 YooAsset 适配器）。</summary>
+        public void SetUnityAssetProvider(IUnityAssetProvider provider)
+        {
+            _unityAssets = provider ?? throw new ArgumentNullException(nameof(provider));
         }
 
         /// <summary>

@@ -373,7 +373,7 @@ namespace AIFramework.Features.Tests.LimitedOffer
         {
             string repoRoot = FindRepoRoot();
             string path = Path.Combine(
-                repoRoot, "src", "Adapters", "AIFramework.Adapters.Console", "DemoTables", "TbLimitedOffer.bin");
+                repoRoot, "unity", "Assets", "StreamingAssets", "AIFrameworkDemo", "TbLimitedOffer.bin");
             byte[] payload = File.ReadAllBytes(path);
 
             var tables = new LimitedOfferTables(LimitedOfferTableStub.WithPayload(payload));

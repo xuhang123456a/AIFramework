@@ -270,7 +270,7 @@ namespace AIFramework.Features.Tests.ActivitySchedule
         {
             string repoRoot = FindRepoRoot();
             string path = Path.Combine(
-                repoRoot, "src", "Adapters", "AIFramework.Adapters.Console", "DemoTables", "TbActivitySchedule.bin");
+                repoRoot, "unity", "Assets", "StreamingAssets", "AIFrameworkDemo", "TbActivitySchedule.bin");
             byte[] payload = File.ReadAllBytes(path);
 
             var tables = new ActivityScheduleTables(ActivityScheduleTableStub.WithPayload(payload));

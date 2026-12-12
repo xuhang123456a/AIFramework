@@ -653,8 +653,7 @@ namespace AIFramework.TableGen.Tests
 
             string[] targets =
             {
-                Path.Combine(repoRoot, "unity", "Assets", "StreamingAssets", "AIFrameworkDemo"),
-                Path.Combine(repoRoot, "src", "Adapters", "AIFramework.Adapters.Console", "DemoTables")
+                Path.Combine(repoRoot, "unity", "Assets", "StreamingAssets", "AIFrameworkDemo")
             };
 
             var problems = new List<string>();
