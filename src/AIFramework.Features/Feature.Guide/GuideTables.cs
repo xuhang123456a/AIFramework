@@ -2,7 +2,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Text;
 using AIFramework.Contracts.Ports;
 
 namespace AIFramework.Features.Guide
@@ -104,15 +103,6 @@ namespace AIFramework.Features.Guide
         /// <summary>子表名（与 <c>tables/TbGuideStep.json</c> 的 <c>table</c> 字段一致）。</summary>
         private const string TableNameValue = "TbGuideStep";
 
-        /// <summary>头部：<c>[int32 rowCount]</c>。</summary>
-        private const int HeaderBytes = 4;
-
-        /// <summary>单个 int32 字段宽度（小端）。</summary>
-        private const int Int32Bytes = 4;
-
-        /// <summary>一行的最小可读字节数：6 个 int32（title / hint 每个至少 4 字节长度前缀）。</summary>
-        private const int MinRowBytes = Int32Bytes * 6;
-
         /// <summary>
         /// 最大步数：<see cref="GuideSaveState"/> 用 <c>int</c> 位图存进度，最高位是符号位，
         /// 所以可取 31 位；超过就必须改存档格式，因此在加载期直接拒绝。
@@ -163,18 +153,8 @@ namespace AIFramework.Features.Guide
 
         private static GuideDef[] Parse(byte[] payload)
         {
-            if (payload.Length < HeaderBytes)
-            {
-                throw new InvalidDataException("引导子表头部长度不足 " + HeaderBytes + " 字节。");
-            }
-
-            PayloadReader reader = new PayloadReader(payload);
-            int rowCount = reader.ReadInt32("rowCount");
-            if (rowCount < 0)
-            {
-                throw new InvalidDataException("引导子表 rowCount 为负：" + rowCount + "。");
-            }
-
+            TbGuideStepRow[] rawRows = TbGuideStepReader.Parse(payload);
+            int rowCount = rawRows.Length;
             if (rowCount > MaxSteps)
             {
                 // 存档位图是 int（最高位为符号位，可用 31 位）：超过 31 步就没法无损落盘，
@@ -183,23 +163,17 @@ namespace AIFramework.Features.Guide
                     "引导子表声明 " + rowCount + " 步，超过上限 " + MaxSteps + "（存档位图放不下）。");
             }
 
-            // 先做"声明行数 vs 剩余字节"前置校验，避免畸形头部触发超大分配。
-            if ((long)rowCount * MinRowBytes > reader.Remaining)
-            {
-                throw new InvalidDataException(
-                    "引导子表声明 " + rowCount + " 行，但只剩 " + reader.Remaining + " 字节，字节流被截断。");
-            }
-
             GuideDef[] rows = new GuideDef[rowCount];
             HashSet<int> seenStepIds = new HashSet<int>();
             for (int i = 0; i < rowCount; i++)
             {
-                int stepId = reader.ReadInt32("stepId");
-                string title = reader.ReadUtf8("title");
-                string hint = reader.ReadUtf8("hint");
-                int trigger = reader.ReadInt32("trigger");
-                int targetId = reader.ReadInt32("targetId");
-                int skippable = reader.ReadInt32("skippable");
+                TbGuideStepRow raw = rawRows[i];
+                int stepId = raw.StepId;
+                string title = raw.Title;
+                string hint = raw.Hint;
+                int trigger = raw.Trigger;
+                int targetId = raw.TargetId;
+                int skippable = raw.Skippable;
 
                 if (title.Length == 0)
                 {
@@ -232,12 +206,6 @@ namespace AIFramework.Features.Guide
                 rows[i] = new GuideDef(stepId, title, hint, trigger, targetId, skippable == 1);
             }
 
-            if (reader.Remaining != 0)
-            {
-                throw new InvalidDataException(
-                    "引导子表尾部残留 " + reader.Remaining + " 字节，声明行数与字节流长度不符。");
-            }
-
             // 行序统一按步号升序；随后强制"从 1 连续"，让 stepId ↔ 下标 成为恒等映射。
             Array.Sort(rows, CompareByStepId);
             for (int i = 0; i < rows.Length; i++)
@@ -255,67 +223,6 @@ namespace AIFramework.Features.Guide
         private static int CompareByStepId(GuideDef left, GuideDef right)
         {
             return left.StepId.CompareTo(right.StepId);
-        }
-
-        /// <summary>
-        /// 小端字节流游标：每次读取都做越界检查，越界统一转 <see cref="InvalidDataException"/>。
-        /// 只在构造期使用（允许分配），因此不做零分配优化。
-        /// </summary>
-        private sealed class PayloadReader
-        {
-            private readonly byte[] _payload;
-            private int _offset;
-
-            internal PayloadReader(byte[] payload)
-            {
-                _payload = payload;
-                _offset = 0;
-            }
-
-            /// <summary>尚未读取的字节数。</summary>
-            internal int Remaining
-            {
-                get { return _payload.Length - _offset; }
-            }
-
-            /// <summary>读一个小端 int32；不足 4 字节即判定截断。</summary>
-            /// <param name="fieldName">字段名，仅用于异常消息。</param>
-            internal int ReadInt32(string fieldName)
-            {
-                if (Remaining < Int32Bytes)
-                {
-                    throw new InvalidDataException(
-                        "引导子表读取 " + fieldName + " 时字节流已截断：偏移 " + _offset + "，剩余 " + Remaining + " 字节。");
-                }
-
-                int value = _payload[_offset]
-                    | (_payload[_offset + 1] << 8)
-                    | (_payload[_offset + 2] << 16)
-                    | (_payload[_offset + 3] << 24);
-                _offset += Int32Bytes;
-                return value;
-            }
-
-            /// <summary>读"长度前缀 + UTF-8 字节"的 string；负长度或超出剩余字节即判定非法。</summary>
-            /// <param name="fieldName">字段名，仅用于异常消息。</param>
-            internal string ReadUtf8(string fieldName)
-            {
-                int length = ReadInt32(fieldName + "Len");
-                if (length < 0)
-                {
-                    throw new InvalidDataException("引导子表 " + fieldName + " 长度为负：" + length + "。");
-                }
-
-                if (length > Remaining)
-                {
-                    throw new InvalidDataException(
-                        "引导子表读取 " + fieldName + " 时字节流已截断：声明 " + length + " 字节，剩余 " + Remaining + " 字节。");
-                }
-
-                string text = Encoding.UTF8.GetString(_payload, _offset, length);
-                _offset += length;
-                return text;
-            }
         }
     }
 }

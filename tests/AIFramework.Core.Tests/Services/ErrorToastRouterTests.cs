@@ -229,6 +229,17 @@ namespace AIFramework.Core.Tests.Services
                 }
             }
 
+            public bool Unsubscribe<TEvent>(IEventHandler<TEvent> handler)
+                where TEvent : struct, IEvent
+            {
+                if (handler is IEventHandler<ToastRequestedEvent> toastHandler)
+                {
+                    return _toastHandlers.Remove(toastHandler);
+                }
+
+                return false;
+            }
+
             public TResult Query<TQuery, TResult>(in TQuery query)
                 where TQuery : struct, IQuery<TResult>
             {

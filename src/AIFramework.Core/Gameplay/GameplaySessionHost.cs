@@ -15,6 +15,7 @@ namespace AIFramework.Core.Gameplay
     {
         private readonly IGameplayKernelFactory _factory;
         private IGameplaySession? _session;
+        private GameplayCartridgeId? _currentCartridgeId;
 
         /// <summary>用装配层提供的工厂创建宿主；此时还没有活跃会话。</summary>
         /// <param name="factory">内核工厂，由适配壳注入。</param>
@@ -28,6 +29,7 @@ namespace AIFramework.Core.Gameplay
 
             _factory = factory;
             _session = null;
+            _currentCartridgeId = null;
         }
 
         /// <summary>当前是否存在未结算的活跃会话。</summary>
@@ -50,6 +52,12 @@ namespace AIFramework.Core.Gameplay
             get { return _session; }
         }
 
+        /// <summary>当前活跃会话的卡带标识；无活跃会话时为 <c>null</c>。</summary>
+        public GameplayCartridgeId? CurrentCartridgeId
+        {
+            get { return _currentCartridgeId; }
+        }
+
         /// <summary>开启一局：向工厂申请会话并接管所有权。</summary>
         /// <param name="type">要装配的玩法卡带类型。</param>
         /// <param name="init">战前数据快照（<c>in</c> 只读引用，不复制）。</param>
@@ -65,6 +73,44 @@ namespace AIFramework.Core.Gameplay
 
             IGameplaySession session = _factory.Create(type, in init);
             _session = session;
+            _currentCartridgeId = GameplayCartridgeId.FromKernelType(type);
+            return session;
+        }
+
+        /// <summary>按开放式卡带标识开启一局，支持可选卡带负载透传。</summary>
+        public IGameplaySession Begin(GameplayCartridgeId cartridgeId, in GameplayInitData init, object? payload = null)
+        {
+            var request = new GameplaySessionRequest(cartridgeId, in init, payload);
+            return Begin(in request);
+        }
+
+        /// <summary>按开放式开局请求开启一局；若底层工厂实现了 <see cref="IGameplayCartridgeRegistry"/> 则直接路由，否则尝试兼容回退。</summary>
+        public IGameplaySession Begin(in GameplaySessionRequest request)
+        {
+            if (_session != null)
+            {
+                throw new InvalidOperationException(
+                    "A gameplay session is already active; call EndAndCollect or Release before Begin.");
+            }
+
+            IGameplaySession session;
+            if (_factory is IGameplayCartridgeRegistry registry)
+            {
+                session = registry.Create(in request);
+            }
+            else if (request.Payload == null && request.CartridgeId.TryToKernelType(out GameplayKernelType legacyType))
+            {
+                session = _factory.Create(legacyType, request.Init);
+            }
+            else
+            {
+                throw new NotSupportedException(
+                    "Current kernel factory does not implement IGameplayCartridgeRegistry for cartridge '"
+                    + request.CartridgeId.Value + "'.");
+            }
+
+            _session = session;
+            _currentCartridgeId = request.CartridgeId;
             return session;
         }
 
@@ -84,6 +130,7 @@ namespace AIFramework.Core.Gameplay
 
             GameplayResult result = session.CollectResult();
             _session = null;
+            _currentCartridgeId = null;
             return result;
         }
 
@@ -91,6 +138,7 @@ namespace AIFramework.Core.Gameplay
         public void Release()
         {
             _session = null;
+            _currentCartridgeId = null;
         }
     }
 }

@@ -14,8 +14,6 @@ namespace AIFramework.Features.IdleTycoon
     public sealed class IdleTables
     {
         private const string TableNameValue = "TbBuilding";
-        private const int HeaderBytes = 4;
-        private const int RowBytes = 16;
 
         private readonly BuildingDef[] _rows;
 
@@ -57,28 +55,16 @@ namespace AIFramework.Features.IdleTycoon
 
         private static BuildingDef[] Parse(byte[] payload)
         {
-            if (payload.Length < HeaderBytes)
-            {
-                throw new InvalidDataException("放置经营子表头部长度不足 4 字节。");
-            }
-
-            int rowCount = ReadInt32LittleEndian(payload, 0);
-            long expectedLength = HeaderBytes + ((long)rowCount * RowBytes);
-            if (payload.Length != expectedLength)
-            {
-                throw new InvalidDataException(
-                    "放置经营子表长度 " + payload.Length + " 与声明行数 " + rowCount + " 不符，期望 " + expectedLength + " 字节。");
-            }
-
-            BuildingDef[] rows = new BuildingDef[rowCount];
+            TbBuildingRow[] rawRows = TbBuildingReader.Parse(payload);
+            BuildingDef[] rows = new BuildingDef[rawRows.Length];
             HashSet<int> seenBuildingIds = new HashSet<int>();
-            for (int i = 0; i < rowCount; i++)
+            for (int i = 0; i < rawRows.Length; i++)
             {
-                int offset = HeaderBytes + (i * RowBytes);
-                int buildingId = ReadInt32LittleEndian(payload, offset);
-                int baseIncome = ReadInt32LittleEndian(payload, offset + 4);
-                int upgradeCost = ReadInt32LittleEndian(payload, offset + 8);
-                int maxLevel = ReadInt32LittleEndian(payload, offset + 12);
+                TbBuildingRow raw = rawRows[i];
+                int buildingId = raw.BuildingId;
+                int baseIncome = raw.BaseIncome;
+                int upgradeCost = raw.UpgradeCost;
+                int maxLevel = raw.MaxLevel;
 
                 if (!seenBuildingIds.Add(buildingId))
                 {
@@ -107,15 +93,6 @@ namespace AIFramework.Features.IdleTycoon
             }
 
             return rows;
-        }
-
-        private static int ReadInt32LittleEndian(byte[] payload, int offset)
-        {
-            int value = payload[offset]
-                | (payload[offset + 1] << 8)
-                | (payload[offset + 2] << 16)
-                | (payload[offset + 3] << 24);
-            return value;
         }
     }
 }

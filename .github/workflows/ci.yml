@@ -30,6 +30,9 @@ jobs:
       - name: 生成物一致性（.g.cs 禁止手改，全仓扫描）
         run: dotnet run --project tools/viewgen/ViewGen.csproj --no-build -- --all
 
+      - name: 配置表读取器一致性（Tb*Reader.g.cs 禁止手改）
+        run: dotnet run --project tools/tablegen/TableGen.csproj --no-build -- --check-code
+
       - name: Luban 表导出与已提交的 .bin 一致
         run: pwsh -NoProfile -File tools/export-tables.ps1 -Check
 

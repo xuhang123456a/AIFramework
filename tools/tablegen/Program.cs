@@ -96,9 +96,12 @@ namespace AIFramework.TableGen
 
             string? tablesDirectory = null;
             string? luban = null;
+            string? codeManifest = null;
             var targets = new List<string>();
             var verifyDirectories = new List<string>();
             bool check = false;
+            bool genCode = false;
+            bool checkCode = false;
             bool help = false;
 
             for (int i = 0; i < args.Length; i++)
@@ -108,6 +111,14 @@ namespace AIFramework.TableGen
                 {
                     case "--check":
                         check = true;
+                        break;
+
+                    case "--gen-code":
+                        genCode = true;
+                        break;
+
+                    case "--check-code":
+                        checkCode = true;
                         break;
 
                     case "-h":
@@ -122,6 +133,15 @@ namespace AIFramework.TableGen
                         }
 
                         tablesDirectory = args[++i];
+                        break;
+
+                    case "--code-manifest":
+                        if (i + 1 >= args.Length)
+                        {
+                            return Fail(error, "--code-manifest 需要一个文件路径参数。");
+                        }
+
+                        codeManifest = args[++i];
                         break;
 
                     case "--out":
@@ -175,6 +195,28 @@ namespace AIFramework.TableGen
             }
 
             string resolvedTables = ResolvePath(baseDirectory, tablesDirectory);
+            string codeRoot = repoRoot ?? baseDirectory;
+            string resolvedManifest = codeManifest != null
+                ? ResolvePath(baseDirectory, codeManifest)
+                : Path.Combine(codeRoot, "tools", "tablegen", "table-codegen.json");
+
+            if (genCode && checkCode)
+            {
+                return Fail(error, "--gen-code 与 --check-code 不能同时指定。");
+            }
+
+            bool codeOnly = (genCode || checkCode)
+                && !check
+                && targets.Count == 0
+                && verifyDirectories.Count == 0
+                && luban == null;
+
+            if (codeOnly)
+            {
+                int codeExit = ExecuteCodeGenOrCheck(
+                    genCode, checkCode, codeRoot, resolvedTables, resolvedManifest, output, error);
+                return codeExit;
+            }
 
             if (targets.Count == 0)
             {
@@ -293,7 +335,83 @@ namespace AIFramework.TableGen
                 return ExitDrift;
             }
 
+            if (genCode || checkCode)
+            {
+                int codeExit = ExecuteCodeGenOrCheck(
+                    genCode, checkCode, codeRoot, resolvedTables, resolvedManifest, output, error);
+                if (codeExit != ExitSuccess)
+                {
+                    return codeExit;
+                }
+            }
+
             return ExitSuccess;
+        }
+
+        private static int ExecuteCodeGenOrCheck(
+            bool genCode,
+            bool checkCode,
+            string repoRoot,
+            string resolvedTables,
+            string resolvedManifest,
+            TextWriter output,
+            TextWriter error)
+        {
+            try
+            {
+                if (genCode)
+                {
+                    IReadOnlyList<TableCodeGenFileResult> generated =
+                        TableCodeGenerator.GenerateAll(repoRoot, resolvedTables, resolvedManifest);
+                    output.WriteLine("已生成/校验 " + generated.Count + " 份强类型表读取器 (*Reader.g.cs)：");
+                    for (int i = 0; i < generated.Count; i++)
+                    {
+                        string suffix = generated[i].CreatedMeta ? " (+ .meta)" : string.Empty;
+                        output.WriteLine("  " + generated[i].TableName + "Reader.g.cs" + suffix);
+                    }
+
+                    return ExitSuccess;
+                }
+
+                if (checkCode)
+                {
+                    IReadOnlyList<string> drifts =
+                        TableCodeGenerator.CheckAll(repoRoot, resolvedTables, resolvedManifest);
+                    if (drifts.Count == 0)
+                    {
+                        output.WriteLine("--check-code 通过：全部强类型表读取器与表定义一致。");
+                        return ExitSuccess;
+                    }
+
+                    error.WriteLine("强类型表读取器已漂移：");
+                    for (int i = 0; i < drifts.Count; i++)
+                    {
+                        error.WriteLine("  - " + drifts[i]);
+                    }
+
+                    error.WriteLine("请执行：dotnet run --project tools/tablegen -- --gen-code 重新生成后提交。");
+                    return ExitDrift;
+                }
+
+                return ExitSuccess;
+            }
+            catch (DirectoryNotFoundException ex)
+            {
+                return Fail(error, ex.Message);
+            }
+            catch (FileNotFoundException ex)
+            {
+                return Fail(error, ex.Message);
+            }
+            catch (TableGenException ex)
+            {
+                error.WriteLine("表代码生成定义不合法：" + ex.Message);
+                return ExitInvalidTable;
+            }
+            catch (IOException ex)
+            {
+                return Fail(error, "读写表代码生成产物失败：" + ex.Message);
+            }
         }
 
         private static string KindLabel(TableDifferenceKind kind)
@@ -335,6 +453,9 @@ namespace AIFramework.TableGen
             output.WriteLine("                             unity/Assets/StreamingAssets/AIFrameworkDemo");
             output.WriteLine("                             src/Adapters/AIFramework.Adapters.Console/DemoTables");
             output.WriteLine("  --check                  只校验：把 JSON 重新编码并与目标目录逐字节比对（漂移返回 1，不写盘）");
+            output.WriteLine("  --gen-code               为全部表生成强类型 Tb*Reader.g.cs（含缺失 .meta）");
+            output.WriteLine("  --check-code             校验全部 Tb*Reader.g.cs 与表定义一致性（漂移返回 1）");
+            output.WriteLine("  --code-manifest <file>   表代码生成清单路径（默认：tools/tablegen/table-codegen.json）");
             output.WriteLine("  --luban <LubanRunner.dll> 通过 Luban 的 aifw-bin 目标导出框架二进制格式");
             output.WriteLine("  --verify-against <dir>   只读比对指定目录的既有产物，可重复；漂移返回 1，绝不写盘");
             output.WriteLine("                           （给了本选项即进入只读模式，不会再导出覆盖目标目录）");

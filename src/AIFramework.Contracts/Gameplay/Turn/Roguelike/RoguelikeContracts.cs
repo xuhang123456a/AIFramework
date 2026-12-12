@@ -166,6 +166,9 @@ namespace AIFramework.Contracts.Gameplay.Turn
 
         /// <summary>当前层号（1..8）；未进入任何节点时为 0。</summary>
         int Depth { get; }
+
+        /// <summary>本局累计获胜战斗数。</summary>
+        int BattlesWon { get; }
     }
 
     /// <summary>

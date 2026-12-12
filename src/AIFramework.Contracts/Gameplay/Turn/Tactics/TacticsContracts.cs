@@ -103,6 +103,12 @@ namespace AIFramework.Contracts.Gameplay.Turn
 
         /// <summary>对局是否结束（任一方全灭，或回合数超过上限判平局）。</summary>
         bool IsFinished { get; }
+
+        /// <summary>当前选中的己方单位 ID；未选中时为 <c>-1</c>。</summary>
+        int SelectedUnitId { get; }
+
+        /// <summary>胜利阵营（0=玩家、1=敌方、-1=未结束或平局）。</summary>
+        int VictoryTeam { get; }
     }
 
     /// <summary>

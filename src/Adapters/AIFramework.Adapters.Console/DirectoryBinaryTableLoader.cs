@@ -2,6 +2,8 @@
 using AIFramework.Contracts.Ports;
 using System;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace AIFramework.Adapters.Console
 {
@@ -13,7 +15,7 @@ namespace AIFramework.Adapters.Console
     /// 真机数值是另一套"的假阳性。夹具由 <c>tools/fixtures</c> 生成，两边共用。
     /// </para>
     /// </summary>
-    public sealed class DirectoryBinaryTableLoader : IBinaryTableLoader
+    public sealed class DirectoryBinaryTableLoader : IBinaryTableLoader, IAsyncBinaryTableLoader
     {
         private readonly string _directory;
 
@@ -43,6 +45,52 @@ namespace AIFramework.Adapters.Console
 
             string path = Path.Combine(_directory, tableName + ".bin");
             return File.Exists(path) ? File.ReadAllBytes(path) : null;
+        }
+
+        /// <summary>异步读表；缺表返回 <c>null</c>（遵循 <see cref="IAsyncBinaryTableLoader"/> 契约）。</summary>
+        public async Task<byte[]?> LoadAsync(string tableName, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(tableName))
+            {
+                return null;
+            }
+
+            string path = Path.Combine(_directory, tableName + ".bin");
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            using var stream = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                bufferSize: 4096,
+                useAsync: true);
+            byte[] buffer = new byte[stream.Length];
+            int offset = 0;
+            while (offset < buffer.Length)
+            {
+                int read = await stream.ReadAsync(buffer, offset, buffer.Length - offset, cancellationToken)
+                    .ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                offset += read;
+            }
+
+            if (offset == buffer.Length)
+            {
+                return buffer;
+            }
+
+            byte[] trimmed = new byte[offset];
+            Buffer.BlockCopy(buffer, 0, trimmed, 0, offset);
+            return trimmed;
         }
     }
 }

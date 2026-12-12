@@ -36,8 +36,6 @@ namespace AIFramework.Features.DailySignIn
         private const int DayCountValue = 7;
 
         private const string TableNameValue = "TbSignInReward";
-        private const int HeaderBytes = 4;
-        private const int RowBytes = 12;
 
         private readonly SignInRewardRow[] _rows;
 
@@ -79,32 +77,20 @@ namespace AIFramework.Features.DailySignIn
 
         private static SignInRewardRow[] Parse(byte[] payload)
         {
-            if (payload.Length < HeaderBytes)
+            TbSignInRewardRow[] rawRows = TbSignInRewardReader.Parse(payload);
+            if (rawRows.Length != DayCountValue)
             {
-                throw new InvalidDataException("签到子表头部长度不足 4 字节。");
-            }
-
-            int rowCount = ReadInt32LittleEndian(payload, 0);
-            long expectedLength = HeaderBytes + ((long)rowCount * RowBytes);
-            if (payload.Length != expectedLength)
-            {
-                throw new InvalidDataException(
-                    "签到子表长度 " + payload.Length + " 与声明行数不符，期望 " + expectedLength + " 字节。");
-            }
-
-            if (rowCount != DayCountValue)
-            {
-                throw new InvalidDataException("签到子表行数必须为 " + DayCountValue + "，实际 " + rowCount + "。");
+                throw new InvalidDataException("签到子表行数必须为 " + DayCountValue + "，实际 " + rawRows.Length + "。");
             }
 
             SignInRewardRow[] rows = new SignInRewardRow[DayCountValue];
             bool[] seenDayIndex = new bool[DayCountValue + 1];
-            for (int i = 0; i < rowCount; i++)
+            for (int i = 0; i < rawRows.Length; i++)
             {
-                int offset = HeaderBytes + (i * RowBytes);
-                int dayIndex = ReadInt32LittleEndian(payload, offset);
-                int itemId = ReadInt32LittleEndian(payload, offset + 4);
-                int itemCount = ReadInt32LittleEndian(payload, offset + 8);
+                TbSignInRewardRow raw = rawRows[i];
+                int dayIndex = raw.Days;
+                int itemId = raw.ItemId;
+                int itemCount = raw.ItemCount;
 
                 if (dayIndex < 1 || dayIndex > DayCountValue)
                 {
@@ -121,15 +107,6 @@ namespace AIFramework.Features.DailySignIn
             }
 
             return rows;
-        }
-
-        private static int ReadInt32LittleEndian(byte[] payload, int offset)
-        {
-            int value = payload[offset]
-                | (payload[offset + 1] << 8)
-                | (payload[offset + 2] << 16)
-                | (payload[offset + 3] << 24);
-            return value;
         }
     }
 }

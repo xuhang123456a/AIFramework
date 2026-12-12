@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Gameplay.Turn;
 using AIFramework.Contracts.Meta;
-using AIFramework.Kernel.Turn.BoardGame;
 using UnityEngine;
 
 namespace AIFramework.Adapters.Unity.Battle
@@ -104,12 +103,8 @@ namespace AIFramework.Adapters.Unity.Battle
         /// 结算后置空，表示会话所有权已交还；重开时与 <see cref="_world"/> 一起替换。
         /// </summary>
         private IGameplaySession? _session;
-
-        /// <summary>
-        /// 同一局的具体类型：四个计数与探测序不在契约里，只有具体类型能读。
-        /// 结算后<b>保留</b>（HUD 要继续显示最终盘面与子数），重开时替换。
-        /// </summary>
-        private BoardGameWorld? _world;
+        private IBoardGameReadView? _readView;
+        private IBoardGameInput? _input;
 
         /// <summary>本局是否已结算（<c>CollectResult</c> 只允许发生一次，用它兜住重入）。</summary>
         private bool _collected;
@@ -122,8 +117,8 @@ namespace AIFramework.Adapters.Unity.Battle
         {
             get
             {
-                BoardGameWorld? world = _world;
-                return world != null ? world.BlackCount : 0;
+                IBoardGameReadView? view = _readView;
+                return view != null ? view.BlackCount : 0;
             }
         }
 
@@ -132,8 +127,8 @@ namespace AIFramework.Adapters.Unity.Battle
         {
             get
             {
-                BoardGameWorld? world = _world;
-                return world != null ? world.WhiteCount : 0;
+                IBoardGameReadView? view = _readView;
+                return view != null ? view.WhiteCount : 0;
             }
         }
 
@@ -142,30 +137,14 @@ namespace AIFramework.Adapters.Unity.Battle
         {
             get
             {
-                BoardGameWorld? world = _world;
-                return world != null && world.IsFinished;
+                IBoardGameReadView? view = _readView;
+                return view != null && view.IsFinished;
             }
         }
 
-        /// <summary>
-        /// 重开一局：换一个全新的 <see cref="BoardGameWorld"/>（等价于"再来一次"）。
-        /// <para>
-        /// <b>为什么必须重建而不是"清空"</b>：内核在 <c>CollectResult</c> 之后把会话所有权交还，
-        /// <c>TryPlace</c>/<c>PlayAiTurn</c>/<c>Restart</c> 全部冻结；只有重新构造才能真正回到初始局面。
-        /// 同种子重建与内核 <c>Restart</c> 等价（随机流都拨回进门种子），差异只有会话级
-        /// <c>PassCount</c> 的累计口径——它不进任何结算与展示，重建不会丢失可见状态。
-        /// </para>
-        /// <para>
-        /// <b>为什么先补一次结算</b>：按钮回调来自 <c>EventSystem</c>（也是 MonoBehaviour），它的
-        /// <c>Update</c> 可能排在本类的 <c>Update</c> 之前。若刚好落在"已终局但还没结算"的那一帧，
-        /// 直接重建会把这一局的 <c>GameFinishedEvent</c> 与战利品静默吞掉。终局就先走
-        /// <see cref="Settle"/>（它有 <c>_collected</c> 兜底，绝不会结算两次），再重建。
-        /// </para>
-        /// <para>局中调用同样安全：旧局还没结算就直接丢弃（纯内存对象，没有原生资源）。</para>
-        /// </summary>
         public void Restart()
         {
-            if (!_collected && _world != null && _world.IsFinished)
+            if (!_collected && _readView != null && _readView.IsFinished)
             {
                 Settle();
             }
@@ -173,25 +152,15 @@ namespace AIFramework.Adapters.Unity.Battle
             CreateWorld();
         }
 
-        /// <summary>
-        /// 在 (x, y) 落黑子。<b>不在这里判合法性</b>：越界、已有子、夹不住对方棋子、白方回合、
-        /// 对局结束——一律由内核 <see cref="IBoardGameInput.TryPlace"/> 返回 false，本类不做第二份校验。
-        /// <para>
-        /// 落子成功后把计时器清零，白方 AI 在下一次 <see cref="Update"/> 节拍（0.5 秒后）应手，
-        /// 让"我下一手 → 对手想一下 → 再下一手"的节奏可读。
-        /// </para>
-        /// </summary>
-        /// <param name="x">列（0..7，向右）。</param>
-        /// <param name="y">行（0..7，向下）。</param>
         public void Place(int x, int y)
         {
-            BoardGameWorld? world = _world;
-            if (world == null || _collected)
+            IBoardGameInput? input = _input;
+            if (input == null || _collected)
             {
                 return;
             }
 
-            if (!world.TryPlace(x, y))
+            if (!input.TryPlace(x, y))
             {
                 return;
             }
@@ -222,8 +191,8 @@ namespace AIFramework.Adapters.Unity.Battle
         /// </summary>
         private void Update()
         {
-            BoardGameWorld? world = _world;
-            if (world == null || _collected || world.IsFinished)
+            IBoardGameReadView? view = _readView;
+            if (view == null || _collected || view.IsFinished)
             {
                 return;
             }
@@ -249,7 +218,8 @@ namespace AIFramework.Adapters.Unity.Battle
             UnsubscribeHud();
 
             _session = null;
-            _world = null;
+            _readView = null;
+            _input = null;
             _collected = true;
 
             AIFrameworkUnityHost? host = _host;
@@ -277,15 +247,31 @@ namespace AIFramework.Adapters.Unity.Battle
             }
 
             _session = null;
-            _world = null;
+            _readView = null;
+            _input = null;
             _collected = false;
             _stepTimer = 0f;
 
-            var init = new GameplayInitData(DefaultLevelId, randomSeed, SinglePlayerUnitCount);
-            var world = new BoardGameWorld(in init);
+            if (host.Sessions.HasActiveSession)
+            {
+                host.Sessions.Release();
+            }
 
-            _session = world;
-            _world = world;
+            var init = new GameplayInitData(DefaultLevelId, randomSeed, SinglePlayerUnitCount);
+            IGameplaySession session = host.Sessions.Begin(new GameplayCartridgeId("BoardGame"), in init);
+            IBoardGameReadView? readView = session as IBoardGameReadView;
+            IBoardGameInput? input = session as IBoardGameInput;
+            if (readView == null || input == null)
+            {
+                host.Log.Error("[BoardGame] 会话未实现 IBoardGameReadView/IBoardGameInput，本局已放弃。");
+                host.Sessions.Release();
+                _collected = true;
+                return;
+            }
+
+            _session = session;
+            _readView = readView;
+            _input = input;
 
             RenderHud();
 
@@ -295,24 +281,18 @@ namespace AIFramework.Adapters.Unity.Battle
                 + " 自动演示=" + autoPlay);
         }
 
-        /// <summary>
-        /// 走一步：白方回合交给内核 AI；黑方回合只在 <see cref="autoPlay"/> 打开时按探测序落子。
-        /// <para>
-        /// <b><c>autoPlay = false</c> 时黑方不自动走</b>：那一侧是玩家的操作面，这里替他落子会让人
-        /// 分不清"我点的"和"它自己下的"。但白方仍然自动应手——否则关掉自动演示后棋盘会停在白方回合死等。
-        /// </para>
-        /// </summary>
         private void StepOnce()
         {
-            BoardGameWorld? world = _world;
-            if (world == null || world.IsFinished)
+            IBoardGameReadView? view = _readView;
+            IBoardGameInput? input = _input;
+            if (view == null || input == null || view.IsFinished)
             {
                 return;
             }
 
-            if (world.CurrentPlayer == (int)BoardCell.White)
+            if (view.CurrentPlayer == (int)BoardCell.White)
             {
-                world.PlayAiTurn(EffectiveDifficulty());
+                input.PlayAiTurn(EffectiveDifficulty());
                 return;
             }
 
@@ -321,7 +301,7 @@ namespace AIFramework.Adapters.Unity.Battle
                 return;
             }
 
-            AutoPlaceBlack(world);
+            AutoPlaceBlack(input);
         }
 
         /// <summary>
@@ -340,13 +320,13 @@ namespace AIFramework.Adapters.Unity.Battle
         /// </summary>
         /// <param name="world">当前对局。</param>
         /// <returns>是否成功落下黑子。</returns>
-        private bool AutoPlaceBlack(BoardGameWorld world)
+        private bool AutoPlaceBlack(IBoardGameInput input)
         {
             int[] order = ProbeOrders[DifficultyIndex()];
             for (int i = 0; i < order.Length; i++)
             {
                 int cell = order[i];
-                if (world.TryPlace(cell % BoardSize, cell / BoardSize))
+                if (input.TryPlace(cell % BoardSize, cell / BoardSize))
                 {
                     return true;
                 }
@@ -463,18 +443,18 @@ namespace AIFramework.Adapters.Unity.Battle
         private void RenderHud()
         {
             BoardGameHud? view = hud;
-            BoardGameWorld? world = _world;
-            if (view != null && world != null)
+            IBoardGameReadView? readView = _readView;
+            if (view != null && readView != null)
             {
-                view.Render(world);
+                view.Render(readView);
             }
         }
 
         /// <summary>终局才结算（未终局直接返回，避免在热路径上多判一次 <c>CollectResult</c> 的前置条件）。</summary>
         private void SettleIfFinished()
         {
-            BoardGameWorld? world = _world;
-            if (world == null || _collected || !world.IsFinished)
+            IBoardGameReadView? readView = _readView;
+            if (readView == null || _collected || !readView.IsFinished)
             {
                 return;
             }
@@ -482,24 +462,12 @@ namespace AIFramework.Adapters.Unity.Battle
             Settle();
         }
 
-        /// <summary>
-        /// 结算：<c>CollectResult</c> → 广播 <c>GameFinishedEvent</c> → 战利品入账 → HUD 显示结果。
-        /// <para>
-        /// <b>顺序不可换</b>：先广播"这局已结束"这个事实，再发奖，保证任务/成就类切片看到的结果
-        /// 与账本状态一致（反之会读到"已结束但物品还没到账"的中间态）。
-        /// </para>
-        /// <para>
-        /// <b>为什么广播用固定的 <see cref="DefaultLevelId"/></b>：它是这次"场次"的身份
-        /// （与 Tetris 的 <c>DefaultLevelId</c> 同义）；黑白棋没有多关卡，场次恒为 1，
-        /// 不把"内核回报的什么数"冒充成玩家选过的关卡。
-        /// </para>
-        /// </summary>
         private void Settle()
         {
             AIFrameworkUnityHost? host = _host;
             IGameplaySession? session = _session;
-            BoardGameWorld? world = _world;
-            if (host == null || session == null || world == null || _collected)
+            IBoardGameReadView? readView = _readView;
+            if (host == null || session == null || readView == null || _collected)
             {
                 return;
             }
@@ -511,7 +479,7 @@ namespace AIFramework.Adapters.Unity.Battle
             GameplayResult result;
             try
             {
-                result = session.CollectResult();
+                result = host.Sessions.EndAndCollect();
             }
             catch (InvalidOperationException exception)
             {
@@ -531,15 +499,15 @@ namespace AIFramework.Adapters.Unity.Battle
             BoardGameHud? view = hud;
             if (view != null)
             {
-                view.ShowResult(world.Winner, world.BlackCount, world.WhiteCount);
+                view.ShowResult(readView.Winner, readView.BlackCount, readView.WhiteCount);
             }
 
             host.Log.Info("[BoardGame] 结算：场次=" + DefaultLevelId
                 + " 胜负=" + result.IsVictory
-                + " 胜方=" + world.Winner
-                + " 黑=" + world.BlackCount
-                + " 白=" + world.WhiteCount
-                + " 手数=" + world.MoveCount
+                + " 胜方=" + readView.Winner
+                + " 黑=" + readView.BlackCount
+                + " 白=" + readView.WhiteCount
+                + " 手数=" + readView.MoveCount
                 + " 战利品条目=" + loots.Count);
         }
 

@@ -2,7 +2,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Text;
 using AIFramework.Contracts.Ports;
 
 namespace AIFramework.Features.VoiceOver
@@ -79,15 +78,6 @@ namespace AIFramework.Features.VoiceOver
     {
         /// <summary>子表名（与 <c>tables/TbVoiceLine.json</c> 的 <c>table</c> 字段一致）。</summary>
         private const string TableNameValue = "TbVoiceLine";
-
-        /// <summary>头部：<c>[int32 rowCount]</c>。</summary>
-        private const int HeaderBytes = 4;
-
-        /// <summary>单个 int32 字段宽度（小端）。</summary>
-        private const int Int32Bytes = 4;
-
-        /// <summary>一行最少可读的字节数：4 个 int32 字段 + 3 个字符串长度前缀（共 7 个 int32）。</summary>
-        private const int MinRowBytes = Int32Bytes * 7;
 
         /// <summary>语种数值下界（含）：0 = 简体中文。</summary>
         private const int MinLanguage = 0;
@@ -217,27 +207,11 @@ namespace AIFramework.Features.VoiceOver
             return true;
         }
 
-        /// <summary>全量解析：先做"声明行数 × 最小行宽 vs 剩余字节"的前置校验，再逐行读字段并校验。</summary>
+        /// <summary>全量解析：先调用生成版 <c>TbVoiceLineReader.Parse</c> 解码，再执行业务合法性校验。</summary>
         private static ParsedTable Parse(byte[] payload)
         {
-            if (payload.Length < HeaderBytes)
-            {
-                throw new InvalidDataException("语音/字幕子表头部长度不足 " + HeaderBytes + " 字节，实际 " + payload.Length + " 字节。");
-            }
-
-            PayloadReader reader = new PayloadReader(payload);
-            int rowCount = reader.ReadInt32("rowCount");
-            if (rowCount < 0)
-            {
-                throw new InvalidDataException("语音/字幕子表 rowCount 为负：" + rowCount + "。");
-            }
-
-            // 畸形头部（声明海量行）必须先挡住，否则会先按 rowCount 分配出一个巨大数组。
-            if ((long)rowCount * MinRowBytes > reader.Remaining)
-            {
-                throw new InvalidDataException(
-                    "语音/字幕子表声明 " + rowCount + " 行，但只剩 " + reader.Remaining + " 字节，字节流被截断。");
-            }
+            TbVoiceLineRow[] rawRows = TbVoiceLineReader.Parse(payload);
+            int rowCount = rawRows.Length;
 
             VoiceLineDef[] rows = new VoiceLineDef[rowCount];
             var lineIds = new List<int>(rowCount);
@@ -246,13 +220,14 @@ namespace AIFramework.Features.VoiceOver
 
             for (int i = 0; i < rowCount; i++)
             {
-                int lineId = reader.ReadInt32("lineId");
-                string speaker = reader.ReadUtf8("speaker");
-                string textKey = reader.ReadUtf8("textKey");
-                string audioKey = reader.ReadUtf8("audioKey");
-                int language = reader.ReadInt32("language");
-                int startMs = reader.ReadInt32("startMs");
-                int endMs = reader.ReadInt32("endMs");
+                TbVoiceLineRow raw = rawRows[i];
+                int lineId = raw.LineId;
+                string speaker = raw.Speaker;
+                string textKey = raw.TextKey;
+                string audioKey = raw.AudioKey;
+                int language = raw.Language;
+                int startMs = raw.StartMs;
+                int endMs = raw.EndMs;
 
                 if (lineId <= 0)
                 {
@@ -309,12 +284,6 @@ namespace AIFramework.Features.VoiceOver
                 rows[i] = new VoiceLineDef(lineId, speaker, textKey, audioKey, language, startMs, endMs);
             }
 
-            if (reader.Remaining != 0)
-            {
-                throw new InvalidDataException(
-                    "语音/字幕子表尾部残留 " + reader.Remaining + " 字节，声明行数与字节流长度不符。");
-            }
-
             return new ParsedTable(rows, lineIds.ToArray(), rowIndex, firstRowIndex);
         }
 
@@ -340,70 +309,6 @@ namespace AIFramework.Features.VoiceOver
             internal Dictionary<long, int> RowIndex { get; }
 
             internal Dictionary<int, int> FirstRowIndex { get; }
-        }
-
-        /// <summary>
-        /// 小端字节流游标：每次读取都做越界检查，越界统一转 <see cref="InvalidDataException"/>。
-        /// 只在构造期使用（允许分配），因此不做零分配优化。
-        /// </summary>
-        private sealed class PayloadReader
-        {
-            private readonly byte[] _payload;
-            private int _offset;
-
-            internal PayloadReader(byte[] payload)
-            {
-                _payload = payload;
-                _offset = 0;
-            }
-
-            /// <summary>尚未读取的字节数。</summary>
-            internal int Remaining
-            {
-                get { return _payload.Length - _offset; }
-            }
-
-            /// <summary>读一个小端 int32；不足 4 字节即判定截断。</summary>
-            /// <param name="fieldName">字段名，仅用于异常消息。</param>
-            internal int ReadInt32(string fieldName)
-            {
-                if (Remaining < Int32Bytes)
-                {
-                    throw new InvalidDataException(
-                        "语音/字幕子表读取 " + fieldName + " 时字节流已截断：偏移 " + _offset
-                        + "，剩余 " + Remaining + " 字节。");
-                }
-
-                int value = _payload[_offset]
-                    | (_payload[_offset + 1] << 8)
-                    | (_payload[_offset + 2] << 16)
-                    | (_payload[_offset + 3] << 24);
-                _offset += Int32Bytes;
-                return value;
-            }
-
-            /// <summary>读"长度前缀 + UTF-8 字节"的 string；负长度或超出剩余字节即判定非法。</summary>
-            /// <param name="fieldName">字段名，仅用于异常消息。</param>
-            internal string ReadUtf8(string fieldName)
-            {
-                int length = ReadInt32(fieldName + "Len");
-                if (length < 0)
-                {
-                    throw new InvalidDataException(
-                        "语音/字幕子表 " + fieldName + " 长度为负：" + length + "。");
-                }
-
-                if (length > Remaining)
-                {
-                    throw new InvalidDataException(
-                        "语音/字幕子表读取 " + fieldName + " 时字节流已截断：声明 " + length
-                        + " 字节，剩余 " + Remaining + " 字节。");
-                }
-
-                string text = Encoding.UTF8.GetString(_payload, _offset, length);
-                _offset += length;
-                return text;
-            }
         }
     }
 }

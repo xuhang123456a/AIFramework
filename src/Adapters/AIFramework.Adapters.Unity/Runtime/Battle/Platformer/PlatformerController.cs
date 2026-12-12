@@ -3,7 +3,6 @@ using System;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Gameplay.Turn;
 using AIFramework.Contracts.Meta;
-using AIFramework.Kernel.Turn.Platformer;
 using UnityEngine;
 
 namespace AIFramework.Adapters.Unity.Battle
@@ -107,13 +106,8 @@ namespace AIFramework.Adapters.Unity.Battle
         /// 结算后置空，表示会话所有权已交还；重开/换关时与 <see cref="_world"/> 一起替换。
         /// </summary>
         private IGameplaySession? _session;
-
-        /// <summary>
-        /// 同一局的具体类型：<see cref="PlatformerWorld.LevelId"/> / <see cref="PlatformerWorld.GoalX"/>
-        /// 不在只读视图里，只有具体类型能读；同时它本身就是 <see cref="IPlatformerReadView"/> 与
-        /// <see cref="IPlatformerInput"/>。结算后<b>保留</b>（HUD 要继续显示终局字符简图与结果），重开时替换。
-        /// </summary>
-        private PlatformerWorld? _world;
+        private IPlatformerReadView? _readView;
+        private IPlatformerInput? _input;
 
         /// <summary>本局是否已结算（<c>CollectResult</c> 只允许发生一次，用它兜住重入）。</summary>
         private bool _collected;
@@ -123,8 +117,8 @@ namespace AIFramework.Adapters.Unity.Battle
         {
             get
             {
-                PlatformerWorld? world = _world;
-                return world != null ? world.Score : 0;
+                IPlatformerReadView? view = _readView;
+                return view != null ? view.Score : 0;
             }
         }
 
@@ -133,8 +127,8 @@ namespace AIFramework.Adapters.Unity.Battle
         {
             get
             {
-                PlatformerWorld? world = _world;
-                return world != null && world.IsVictory;
+                IPlatformerReadView? view = _readView;
+                return view != null && view.IsVictory;
             }
         }
 
@@ -186,10 +180,10 @@ namespace AIFramework.Adapters.Unity.Battle
         /// <param name="direction">-1 全速向左、+1 全速向右、0 松手。</param>
         public void Move(float direction)
         {
-            PlatformerWorld? world = _world;
-            if (world != null)
+            IPlatformerInput? input = _input;
+            if (input != null)
             {
-                world.SetMove(direction);
+                input.SetMove(direction);
             }
         }
 
@@ -198,10 +192,10 @@ namespace AIFramework.Adapters.Unity.Battle
         /// </summary>
         public void Jump()
         {
-            PlatformerWorld? world = _world;
-            if (world != null)
+            IPlatformerInput? input = _input;
+            if (input != null)
             {
-                world.TryJump();
+                input.TryJump();
             }
         }
 
@@ -227,17 +221,18 @@ namespace AIFramework.Adapters.Unity.Battle
         private void Update()
         {
             IGameplaySession? session = _session;
-            PlatformerWorld? world = _world;
-            if (session == null || world == null)
+            IPlatformerReadView? view = _readView;
+            IPlatformerInput? input = _input;
+            if (session == null || view == null || input == null)
             {
                 return;
             }
 
-            world.Tick(EffectiveDeltaSeconds());
+            input.Tick(EffectiveDeltaSeconds());
 
             if (autoPlay)
             {
-                DriveAutoPlay(world, world);
+                DriveAutoPlay(view, input);
             }
 
             RenderHud();
@@ -254,7 +249,8 @@ namespace AIFramework.Adapters.Unity.Battle
             UnsubscribeHud();
 
             _session = null;
-            _world = null;
+            _readView = null;
+            _input = null;
             _collected = true;
 
             AIFrameworkUnityHost? host = _host;
@@ -265,15 +261,6 @@ namespace AIFramework.Adapters.Unity.Battle
             }
         }
 
-        /// <summary>
-        /// 建（或重建）一局：构造内核 → 回写夹取后的关卡号 → 首帧渲染 → 打一条开局日志。
-        /// <para>
-        /// <b>为什么不经过 <c>host.Sessions</c></b>：宿主只按 <see cref="GameplayKernelType"/> 建会话，
-        /// 而平台跳跃没有枚举值（见类型注释）；这里直接构造，会话所有权从一开始就在本类手里，
-        /// 因此也不需要 <c>Release</c> 上一局——旧对象随字段替换被 GC。
-        /// </para>
-        /// </summary>
-        /// <param name="requestedLevelId">请求的关卡 ID（未经夹取）。</param>
         private void CreateWorld(int requestedLevelId)
         {
             AIFrameworkUnityHost? host = _host;
@@ -283,25 +270,41 @@ namespace AIFramework.Adapters.Unity.Battle
             }
 
             _session = null;
-            _world = null;
+            _readView = null;
+            _input = null;
             _collected = false;
 
-            var init = new GameplayInitData(requestedLevelId, randomSeed, SinglePlayerUnitCount);
-            var world = new PlatformerWorld(in init);
+            if (host.Sessions.HasActiveSession)
+            {
+                host.Sessions.Release();
+            }
 
-            _session = world;
-            _world = world;
+            var init = new GameplayInitData(requestedLevelId, randomSeed, SinglePlayerUnitCount);
+            IGameplaySession session = host.Sessions.Begin(new GameplayCartridgeId("Platformer"), in init);
+            IPlatformerReadView? readView = session as IPlatformerReadView;
+            IPlatformerInput? input = session as IPlatformerInput;
+            if (readView == null || input == null)
+            {
+                host.Log.Error("[Platformer] 会话未实现 IPlatformerReadView/IPlatformerInput，本局已放弃。");
+                host.Sessions.Release();
+                _collected = true;
+                return;
+            }
+
+            _session = session;
+            _readView = readView;
+            _input = input;
 
             // 关卡号的夹取口径完全在内核（只有 2/3 命中其它两关，其余一律第 1 关）；
             // 这里只把内核的结论回写进配置字段，避免"HUD 显示第 9 关、实际跑第 1 关"。
-            levelId = world.LevelId;
+            levelId = readView.LevelId;
 
             RenderHud();
 
-            host.Log.Info("[Platformer] 开局：关卡=" + world.LevelId
-                + " 平台=" + world.PlatformCount
-                + " 收集品=" + world.CollectibleCount
-                + " 终点x=" + world.GoalX.ToString("F1")
+            host.Log.Info("[Platformer] 开局：关卡=" + readView.LevelId
+                + " 平台=" + readView.PlatformCount
+                + " 收集品=" + readView.CollectibleCount
+                + " 终点x=" + readView.GoalX.ToString("F1")
                 + " 种子=" + randomSeed
                 + " 自动演示=" + autoPlay);
         }
@@ -420,32 +423,19 @@ namespace AIFramework.Adapters.Unity.Battle
         /// </summary>
         private void FlushPendingResult()
         {
-            PlatformerWorld? world = _world;
-            if (!_collected && world != null && world.IsFinished)
+            IPlatformerReadView? view = _readView;
+            if (!_collected && view != null && view.IsFinished)
             {
                 Finish();
             }
         }
 
-        /// <summary>
-        /// 结算：<c>CollectResult</c> → 广播 <c>GameFinishedEvent</c> → 战利品入账 → HUD 显示结果。
-        /// <para>
-        /// <b>顺序不可换</b>：先广播"这局已结束"这个事实，再发奖，保证任务/成就类切片看到的结果
-        /// 与账本状态一致（反之会读到"已结束但物品还没到账"的中间态）。
-        /// </para>
-        /// <para>
-        /// <b>为什么先把读数抄成本地变量</b>：<c>CollectResult</c> 一调用就把会话所有权交还，
-        /// 之后再读内核字段属于"借用已交还的对象"；抄一份既避免这个语义问题，也让日志与 HUD
-        /// 用的是同一瞬间的快照。内核也把本局得分镜像进了 <see cref="GameplayResult.RemainingUnits"/>
-        /// （平台跳跃没有兵力，复用该字段承载得分），这里用视图里的分数与之同源同值。
-        /// </para>
-        /// </summary>
         private void Finish()
         {
             AIFrameworkUnityHost? host = _host;
             IGameplaySession? session = _session;
-            PlatformerWorld? world = _world;
-            if (host == null || session == null || world == null || _collected)
+            IPlatformerReadView? readView = _readView;
+            if (host == null || session == null || readView == null || _collected)
             {
                 return;
             }
@@ -454,14 +444,14 @@ namespace AIFramework.Adapters.Unity.Battle
             _collected = true;
             _session = null;
 
-            int score = world.Score;
-            int collectedCount = world.CollectedCount;
-            int collectibleCount = world.CollectibleCount;
+            int score = readView.Score;
+            int collectedCount = readView.CollectedCount;
+            int collectibleCount = readView.CollectibleCount;
 
             GameplayResult result;
             try
             {
-                result = session.CollectResult();
+                result = host.Sessions.EndAndCollect();
             }
             catch (InvalidOperationException exception)
             {
@@ -560,10 +550,10 @@ namespace AIFramework.Adapters.Unity.Battle
         private void RenderHud()
         {
             PlatformerHud? view = hud;
-            PlatformerWorld? world = _world;
-            if (view != null && world != null)
+            IPlatformerReadView? readView = _readView;
+            if (view != null && readView != null)
             {
-                view.Render(world);
+                view.Render(readView);
             }
         }
 

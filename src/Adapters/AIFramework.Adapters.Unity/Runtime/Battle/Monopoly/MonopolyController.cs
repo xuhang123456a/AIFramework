@@ -2,8 +2,8 @@
 using System;
 using System.Collections.Generic;
 using AIFramework.Contracts.Gameplay;
+using AIFramework.Contracts.Gameplay.Turn;
 using AIFramework.Contracts.Meta;
-using AIFramework.Kernel.Turn.Monopoly;
 using UnityEngine;
 
 namespace AIFramework.Adapters.Unity.Battle
@@ -95,12 +95,8 @@ namespace AIFramework.Adapters.Unity.Battle
         /// 结算后置空，表示会话所有权已交还；重开时与 <see cref="_world"/> 一起替换。
         /// </summary>
         private IGameplaySession? _session;
-
-        /// <summary>
-        /// 同一局的具体类型：<c>TurnIndex</c> 等读数在契约里也有，但"构造 + TryRoll"必须落在具体类型上。
-        /// 结算后<b>保留</b>（HUD 要继续显示最终盘面与胜者），重开时替换。
-        /// </summary>
-        private MonopolyWorld? _world;
+        private IMonopolyReadView? _readView;
+        private IMonopolyInput? _input;
 
         /// <summary>
         /// 本局是否已结算。<b>为什么必须有它</b>：内核的 <c>CollectResult</c> 只允许调用一次
@@ -117,22 +113,20 @@ namespace AIFramework.Adapters.Unity.Battle
         {
             get
             {
-                MonopolyWorld? world = _world;
-                return world != null ? world.TurnIndex : 0;
+                IMonopolyReadView? view = _readView;
+                return view != null ? view.TurnIndex : 0;
             }
         }
 
         /// <summary>
         /// 名义回合数（1 基，= 内核 <c>TurnIndex / PlayerCount + 1</c>）；无会话时为 0。
-        /// <b>注意</b>：封顶瞬间它是 <c>41</c>（见 <see cref="MonopolyHud"/> 里"封顶瞬间是 41"的口径），
-        /// HUD 显示时会裁到 40，这里的属性如实转发内核读数，不做裁剪。
         /// </summary>
         public int RoundNumber
         {
             get
             {
-                MonopolyWorld? world = _world;
-                return world != null ? world.RoundNumber : 0;
+                IMonopolyReadView? view = _readView;
+                return view != null ? view.RoundNumber : 0;
             }
         }
 
@@ -141,8 +135,8 @@ namespace AIFramework.Adapters.Unity.Battle
         {
             get
             {
-                MonopolyWorld? world = _world;
-                return world != null && world.IsFinished;
+                IMonopolyReadView? view = _readView;
+                return view != null && view.IsFinished;
             }
         }
 
@@ -151,28 +145,14 @@ namespace AIFramework.Adapters.Unity.Battle
         {
             get
             {
-                MonopolyWorld? world = _world;
-                return world != null ? world.WinnerPlayer : -1;
+                IMonopolyReadView? view = _readView;
+                return view != null ? view.WinnerPlayer : -1;
             }
         }
 
-        /// <summary>
-        /// 重开一局：换一个全新的 <see cref="MonopolyWorld"/>（等价于"再来一次"）。
-        /// <para>
-        /// <b>为什么必须重建而不是"清空"</b>：内核在 <c>CollectResult</c> 之后把会话所有权交还，
-        /// <c>TryRoll</c> 全部冻结；只有重新构造才能真正回到初始局面（同种子重建的随机流也会拨回进门种子）。
-        /// </para>
-        /// <para>
-        /// <b>为什么先补一次结算</b>：按钮回调来自 <c>EventSystem</c>（也是 MonoBehaviour），它的
-        /// <c>Update</c> 可能排在本类的 <c>Update</c> 之前。若刚好落在"已终局但还没结算"的那一帧，
-        /// 直接重建会把这一局的 <c>GameFinishedEvent</c> 与战利品静默吞掉。终局就先走
-        /// <see cref="Settle"/>（它有 <c>_collected</c> 兜底，绝不会结算两次），再重建。
-        /// </para>
-        /// <para>局中调用同样安全：旧局还没结算就直接丢弃（纯内存对象，没有原生资源）。</para>
-        /// </summary>
         public void Restart()
         {
-            if (!_collected && _world != null && _world.IsFinished)
+            if (!_collected && _readView != null && _readView.IsFinished)
             {
                 Settle();
             }
@@ -180,30 +160,15 @@ namespace AIFramework.Adapters.Unity.Battle
             CreateWorld();
         }
 
-        /// <summary>
-        /// 掷一次骰（转发内核 <c>IMonopolyInput.TryRoll</c>）。
-        /// <para>
-        /// <b>返回 false 的两种情况</b>：① 本局已结束/已结算（内核同样返回 false 且不抛异常）；
-        /// ② 控制器还没有会话（宿主没装配成功）。其余情况每次调用都必然完成一个完整回合
-        /// ——不存在"同一玩家连掷两次"，掷完立刻换手。
-        /// </para>
-        /// <para>
-        /// <b>为什么这里不判"该谁掷"</b>：破产玩家的回合由内核自动跳过，调用方不需要自己判存活；
-        /// 适配层再判一遍就等于把回合规则写了两份。
-        /// </para>
-        /// </summary>
-        /// <returns>本次掷骰是否被接受。</returns>
         public bool Roll()
         {
-            MonopolyWorld? world = _world;
-            if (world == null || _collected)
+            IMonopolyInput? input = _input;
+            if (input == null || _collected)
             {
                 return false;
             }
 
-            // 具体类型的 TryRoll() 就是 IMonopolyInput.TryRoll() 的实现（同一个方法），
-            // 不必再存一份接口引用，也不会因为接口/实现分叉而漏调。
-            if (!world.TryRoll())
+            if (!input.TryRoll())
             {
                 return false;
             }
@@ -237,13 +202,13 @@ namespace AIFramework.Adapters.Unity.Battle
         /// </summary>
         private void Update()
         {
-            MonopolyWorld? world = _world;
-            if (world == null)
+            IMonopolyReadView? view = _readView;
+            if (view == null)
             {
                 return;
             }
 
-            if (_collected || world.IsFinished)
+            if (_collected || view.IsFinished)
             {
                 // 终局分支：SettleIfFinished 幂等（IsFinished 只结算一次由 _collected 兜住），
                 // RenderHud 让"最后一拍之后的画面"稳定停在屏幕上。
@@ -274,7 +239,8 @@ namespace AIFramework.Adapters.Unity.Battle
             UnsubscribeHud();
 
             _session = null;
-            _world = null;
+            _readView = null;
+            _input = null;
             _collected = true;
 
             AIFrameworkUnityHost? host = _host;
@@ -306,21 +272,37 @@ namespace AIFramework.Adapters.Unity.Battle
             }
 
             _session = null;
-            _world = null;
+            _readView = null;
+            _input = null;
             _collected = false;
             _stepTimer = 0f;
 
-            var init = new GameplayInitData(DefaultLevelId, randomSeed, playerCount);
-            var world = new MonopolyWorld(in init);
+            if (host.Sessions.HasActiveSession)
+            {
+                host.Sessions.Release();
+            }
 
-            _session = world;
-            _world = world;
+            var init = new GameplayInitData(DefaultLevelId, randomSeed, playerCount);
+            IGameplaySession session = host.Sessions.Begin(new GameplayCartridgeId("Monopoly"), in init);
+            IMonopolyReadView? readView = session as IMonopolyReadView;
+            IMonopolyInput? input = session as IMonopolyInput;
+            if (readView == null || input == null)
+            {
+                host.Log.Error("[Monopoly] 会话未实现 IMonopolyReadView/IMonopolyInput，本局已放弃。");
+                host.Sessions.Release();
+                _collected = true;
+                return;
+            }
+
+            _session = session;
+            _readView = readView;
+            _input = input;
 
             RenderHud();
 
             host.Log.Info("[Monopoly] 开局：场次=" + DefaultLevelId
                 + " 种子=" + randomSeed
-                + " 玩家数=" + world.PlayerCount
+                + " 玩家数=" + readView.PlayerCount
                 + " 自动演示=" + autoPlay
                 + " 节拍=" + EffectiveAutoStepSeconds() + "s");
         }
@@ -370,33 +352,23 @@ namespace AIFramework.Adapters.Unity.Battle
         private void RenderHud()
         {
             MonopolyHud? view = hud;
-            MonopolyWorld? world = _world;
-            if (view != null && world != null)
+            IMonopolyReadView? readView = _readView;
+            if (view != null && readView != null)
             {
-                view.Render(world, SelectedTile(world));
+                view.Render(readView, SelectedTile(readView));
             }
         }
 
-        /// <summary>
-        /// 要高亮的格子 = 玩家 0（本地玩家）的站位。
-        /// <para>
-        /// 契约保证 <c>Position</c> 恒在 0..19（破产后停在最后一次落点、不再移动），
-        /// 所以这里不需要额外判界；<c>PlayerCount</c> 最小是 1（≤ 0 会夹成 2），
-        /// <c>GetPlayer(0)</c> 必然存在，不会抛越界异常。
-        /// </para>
-        /// </summary>
-        /// <param name="world">当前对局。</param>
-        /// <returns>要高亮的格索引。</returns>
-        private static int SelectedTile(MonopolyWorld world)
+        private static int SelectedTile(IMonopolyReadView readView)
         {
-            return world.GetPlayer(0).Position;
+            return readView.GetPlayer(0).Position;
         }
 
         /// <summary>终局才结算（未终局直接返回，避免在热路径上多判一次 <c>CollectResult</c> 的前置条件）。</summary>
         private void SettleIfFinished()
         {
-            MonopolyWorld? world = _world;
-            if (world == null || _collected || !world.IsFinished)
+            IMonopolyReadView? readView = _readView;
+            if (readView == null || _collected || !readView.IsFinished)
             {
                 return;
             }
@@ -404,29 +376,12 @@ namespace AIFramework.Adapters.Unity.Battle
             Settle();
         }
 
-        /// <summary>
-        /// 结算：<c>CollectResult</c> → 广播 <c>GameFinishedEvent</c> → 战利品入账 → HUD 显示结果。
-        /// <para>
-        /// <b>顺序不可换</b>：先广播"这局已结束"这个事实，再发奖，保证任务/成就类切片看到的结果
-        /// 与账本状态一致（反之会读到"已结束但物品还没到账"的中间态）。
-        /// </para>
-        /// <para>
-        /// <b>战利品为什么逐条发 <see cref="GrantItemCommand"/></b>：内核出门在
-        /// <see cref="GameplayResult.Loots"/> 里给的是<b>清单</b>（胜/负决定条数），
-        /// 主板只按清单派发、不解释业务含义——这里不把"胜利发 1003×1"的规则抄进适配层。
-        /// </para>
-        /// <para>
-        /// <b>为什么广播用固定的 <see cref="DefaultLevelId"/></b>：它是这次"场次"的身份
-        /// （与 <c>BoardGameController</c> 的 <c>DefaultLevelId</c> 同义）；大富翁没有多关卡，
-        /// 场次恒为 1，不把"内核回报的什么数"冒充成玩家选过的关卡。
-        /// </para>
-        /// </summary>
         private void Settle()
         {
             AIFrameworkUnityHost? host = _host;
             IGameplaySession? session = _session;
-            MonopolyWorld? world = _world;
-            if (host == null || session == null || world == null || _collected)
+            IMonopolyReadView? readView = _readView;
+            if (host == null || session == null || readView == null || _collected)
             {
                 return;
             }
@@ -438,7 +393,7 @@ namespace AIFramework.Adapters.Unity.Battle
             GameplayResult result;
             try
             {
-                result = session.CollectResult();
+                result = host.Sessions.EndAndCollect();
             }
             catch (InvalidOperationException exception)
             {
@@ -458,14 +413,14 @@ namespace AIFramework.Adapters.Unity.Battle
             MonopolyHud? view = hud;
             if (view != null)
             {
-                view.ShowResult(result.IsVictory, world.WinnerPlayer);
+                view.ShowResult(result.IsVictory, readView.WinnerPlayer);
             }
 
             host.Log.Info("[Monopoly] 结算：场次=" + DefaultLevelId
                 + " 胜负=" + result.IsVictory
-                + " 胜者=" + world.WinnerPlayer
-                + " 回合=" + world.TurnIndex
-                + " P1现金=" + world.GetPlayer(0).Cash
+                + " 胜者=" + readView.WinnerPlayer
+                + " 回合=" + readView.TurnIndex
+                + " P1现金=" + readView.GetPlayer(0).Cash
                 + " 战利品条目=" + loots.Count);
         }
 

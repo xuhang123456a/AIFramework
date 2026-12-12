@@ -86,6 +86,12 @@ namespace AIFramework.Contracts.Gameplay.Turn
     /// </summary>
     public interface IRhythmReadView
     {
+        /// <summary>当前谱面 ID。</summary>
+        int LevelId { get; }
+
+        /// <summary>当前谱面总曲长（秒）。</summary>
+        double SongLengthSeconds { get; }
+
         /// <summary>当前歌曲时间（秒）。对局开始为 0，只增不减。</summary>
         double SongTime { get; }
 
@@ -132,10 +138,25 @@ namespace AIFramework.Contracts.Gameplay.Turn
     /// </summary>
     public interface IRhythmInput
     {
+        /// <summary>是否开启确定性自动完美演奏（演示用）。</summary>
+        bool AutoPlay { get; set; }
+
         /// <summary>时间推进（秒）。由适配层按真实帧时间驱动。</summary>
         void Tick(double deltaSeconds);
 
         /// <summary>在某条轨道上击打：从该轨道未判定的音符里挑时间最近的；超出判定窗口返回 Miss 且不消耗输入。</summary>
         RhythmJudgement Hit(int lane);
+    }
+
+    /// <summary>音游开局附加选项，用于通过 <see cref="GameplaySessionRequest.Payload"/> 配置初始模式。</summary>
+    public sealed class RhythmLaunchOptions
+    {
+        public RhythmLaunchOptions(bool autoPlay)
+        {
+            AutoPlay = autoPlay;
+        }
+
+        /// <summary>开局是否启用自动演奏。</summary>
+        public bool AutoPlay { get; }
     }
 }

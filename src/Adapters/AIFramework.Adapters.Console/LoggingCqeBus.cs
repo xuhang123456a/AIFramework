@@ -62,6 +62,12 @@ namespace AIFramework.Adapters.Console
             _inner.Subscribe(handler);
         }
 
+        public bool Unsubscribe<TEvent>(IEventHandler<TEvent> handler)
+            where TEvent : struct, IEvent
+        {
+            return _inner.Unsubscribe(handler);
+        }
+
         private void Record(string tagName, int outcomeCode)
         {
             _log.Record(_registry.Register(tagName), _sourceTagId, outcomeCode);

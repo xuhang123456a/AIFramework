@@ -1,7 +1,6 @@
 #nullable enable
 using System;
 using System.IO;
-using System.Text;
 using AIFramework.Contracts.Ports;
 
 namespace AIFramework.Features.ActivitySchedule
@@ -75,15 +74,6 @@ namespace AIFramework.Features.ActivitySchedule
         /// <summary>子表名（与 <c>tables/TbActivitySchedule.json</c> 的 <c>table</c> 字段一致）。</summary>
         private const string TableNameValue = "TbActivitySchedule";
 
-        /// <summary>头部：<c>[int32 rowCount]</c>。</summary>
-        private const int HeaderBytes = 4;
-
-        /// <summary>单个 int32 字段宽度（小端）。</summary>
-        private const int Int32Bytes = 4;
-
-        /// <summary>一行至少可读的字节数：6 个 int32 + name 的长度前缀（name 至少 1 字节）。</summary>
-        private const int MinRowBytes = Int32Bytes * 7;
-
         /// <summary>每日重置小时下界（UTC）。</summary>
         private const int MinDailyResetHour = 0;
 
@@ -136,35 +126,18 @@ namespace AIFramework.Features.ActivitySchedule
 
         private static ActivityScheduleDef[] Parse(byte[] payload)
         {
-            if (payload.Length < HeaderBytes)
+            TbActivityScheduleRow[] rawRows = TbActivityScheduleReader.Parse(payload);
+            ActivityScheduleDef[] rows = new ActivityScheduleDef[rawRows.Length];
+            for (int i = 0; i < rawRows.Length; i++)
             {
-                throw new InvalidDataException("活动排期子表头部长度不足 " + HeaderBytes + " 字节。");
-            }
-
-            PayloadReader reader = new PayloadReader(payload);
-            int rowCount = reader.ReadInt32("rowCount");
-            if (rowCount < 0)
-            {
-                throw new InvalidDataException("活动排期子表 rowCount 为负：" + rowCount + "。");
-            }
-
-            // 先把"声明行数 × 单行最小字节"和剩余字节比一遍，避免畸形头部触发超大分配。
-            if ((long)rowCount * MinRowBytes > reader.Remaining)
-            {
-                throw new InvalidDataException(
-                    "活动排期子表声明 " + rowCount + " 行，但只剩 " + reader.Remaining + " 字节，字节流被截断。");
-            }
-
-            ActivityScheduleDef[] rows = new ActivityScheduleDef[rowCount];
-            for (int i = 0; i < rowCount; i++)
-            {
-                int activityId = reader.ReadInt32("activityId");
-                string name = reader.ReadUtf8("name");
-                int startUnixSeconds = reader.ReadInt32("startUnixSeconds");
-                int endUnixSeconds = reader.ReadInt32("endUnixSeconds");
-                int dailyResetHourUtc = reader.ReadInt32("dailyResetHourUtc");
-                int rotationGroup = reader.ReadInt32("rotationGroup");
-                int priority = reader.ReadInt32("priority");
+                TbActivityScheduleRow raw = rawRows[i];
+                int activityId = raw.ActivityId;
+                string name = raw.Name;
+                int startUnixSeconds = raw.StartUnixSeconds;
+                int endUnixSeconds = raw.EndUnixSeconds;
+                int dailyResetHourUtc = raw.DailyResetHourUtc;
+                int rotationGroup = raw.RotationGroup;
+                int priority = raw.Priority;
 
                 if (activityId <= 0)
                 {
@@ -218,77 +191,7 @@ namespace AIFramework.Features.ActivitySchedule
                     priority);
             }
 
-            if (reader.Remaining != 0)
-            {
-                throw new InvalidDataException(
-                    "活动排期子表尾部残留 " + reader.Remaining + " 字节，声明行数与字节流长度不符。");
-            }
-
             return rows;
-        }
-
-        /// <summary>
-        /// 小端字节流游标：每次读取都做越界检查，越界统一转 <see cref="InvalidDataException"/>。
-        /// 只在构造期使用（允许分配），因此不做零分配优化。
-        /// </summary>
-        private sealed class PayloadReader
-        {
-            private readonly byte[] _payload;
-            private int _offset;
-
-            internal PayloadReader(byte[] payload)
-            {
-                _payload = payload;
-                _offset = 0;
-            }
-
-            /// <summary>尚未读取的字节数。</summary>
-            internal int Remaining
-            {
-                get { return _payload.Length - _offset; }
-            }
-
-            /// <summary>读一个小端 int32；不足 4 字节即判定截断。</summary>
-            /// <param name="fieldName">字段名，仅用于异常消息。</param>
-            internal int ReadInt32(string fieldName)
-            {
-                if (Remaining < Int32Bytes)
-                {
-                    throw new InvalidDataException(
-                        "活动排期子表读取 " + fieldName + " 时字节流已截断：偏移 " + _offset
-                        + "，剩余 " + Remaining + " 字节。");
-                }
-
-                int value = _payload[_offset]
-                    | (_payload[_offset + 1] << 8)
-                    | (_payload[_offset + 2] << 16)
-                    | (_payload[_offset + 3] << 24);
-                _offset += Int32Bytes;
-                return value;
-            }
-
-            /// <summary>读"长度前缀 + UTF-8 字节"的 string；负长度或超出剩余字节即判定非法。</summary>
-            /// <param name="fieldName">字段名，仅用于异常消息。</param>
-            internal string ReadUtf8(string fieldName)
-            {
-                int length = ReadInt32(fieldName + "Len");
-                if (length < 0)
-                {
-                    throw new InvalidDataException(
-                        "活动排期子表 " + fieldName + " 长度为负：" + length + "。");
-                }
-
-                if (length > Remaining)
-                {
-                    throw new InvalidDataException(
-                        "活动排期子表读取 " + fieldName + " 时字节流已截断：声明 " + length
-                        + " 字节，剩余 " + Remaining + " 字节。");
-                }
-
-                string text = Encoding.UTF8.GetString(_payload, _offset, length);
-                _offset += length;
-                return text;
-            }
         }
     }
 }

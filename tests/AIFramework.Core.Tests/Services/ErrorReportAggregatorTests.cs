@@ -329,6 +329,17 @@ namespace AIFramework.Core.Tests.Services
                 }
             }
 
+            public bool Unsubscribe<TEvent>(IEventHandler<TEvent> handler)
+                where TEvent : struct, IEvent
+            {
+                if (handler is IEventHandler<ErrorReportedEvent> h)
+                {
+                    return _handlers.Remove(h);
+                }
+
+                return false;
+            }
+
             public void Send<TCommand>(in TCommand command)
                 where TCommand : struct, ICommand
             {
@@ -362,6 +373,12 @@ namespace AIFramework.Core.Tests.Services
             public void Subscribe<TEvent>(IEventHandler<TEvent> handler)
                 where TEvent : struct, IEvent
             {
+            }
+
+            public bool Unsubscribe<TEvent>(IEventHandler<TEvent> handler)
+                where TEvent : struct, IEvent
+            {
+                return false;
             }
 
             public void Send<TCommand>(in TCommand command)

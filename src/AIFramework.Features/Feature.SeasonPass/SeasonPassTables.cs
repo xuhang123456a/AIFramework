@@ -62,18 +62,6 @@ namespace AIFramework.Features.SeasonPass
         /// <summary>子表名（与 <c>tables/TbSeasonPass.json</c> 的 <c>table</c> 字段一致）。</summary>
         private const string TableNameValue = "TbSeasonPass";
 
-        /// <summary>头部：<c>[int32 rowCount]</c>。</summary>
-        private const int HeaderBytes = 4;
-
-        /// <summary>单个 int32 字段宽度（小端）。</summary>
-        private const int FieldBytes = 4;
-
-        /// <summary>单行字段数：level / requiredXp / freeItemId / freeCount / paidItemId / paidCount。</summary>
-        private const int FieldsPerRow = 6;
-
-        /// <summary>单行定长字节数（全 int32，24 字节）。</summary>
-        private const int RowBytes = FieldBytes * FieldsPerRow;
-
         private readonly SeasonPassDef[] _rows;
 
         /// <summary>加载并解析 <c>TbSeasonPass</c>；表缺失抛 <see cref="InvalidOperationException"/>，数据非法抛 <see cref="InvalidDataException"/>。</summary>
@@ -118,44 +106,18 @@ namespace AIFramework.Features.SeasonPass
 
         private static SeasonPassDef[] Parse(byte[] payload)
         {
-            if (payload.Length < HeaderBytes)
-            {
-                throw new InvalidDataException("通行证子表头部长度不足 " + HeaderBytes + " 字节。");
-            }
-
-            int rowCount = ReadInt32(payload, 0);
-            if (rowCount < 0)
-            {
-                throw new InvalidDataException("通行证子表 rowCount 为负：" + rowCount + "。");
-            }
-
-            // 定长表：先按"声明行数 × 单行字节"精确校验总长，截断/残留都能在分配前挡住。
-            long expectedLength = HeaderBytes + ((long)rowCount * RowBytes);
-            if (payload.Length < expectedLength)
-            {
-                throw new InvalidDataException(
-                    "通行证子表声明 " + rowCount + " 行，期望 " + expectedLength + " 字节，实际 "
-                    + payload.Length + " 字节，字节流被截断。");
-            }
-
-            if (payload.Length > expectedLength)
-            {
-                throw new InvalidDataException(
-                    "通行证子表尾部残留 " + (payload.Length - expectedLength)
-                    + " 字节，声明行数与字节流长度不符。");
-            }
-
-            SeasonPassDef[] rows = new SeasonPassDef[rowCount];
+            TbSeasonPassRow[] rawRows = TbSeasonPassReader.Parse(payload);
+            SeasonPassDef[] rows = new SeasonPassDef[rawRows.Length];
             int previousRequiredXp = 0;
-            for (int i = 0; i < rowCount; i++)
+            for (int i = 0; i < rawRows.Length; i++)
             {
-                int offset = HeaderBytes + (i * RowBytes);
-                int level = ReadInt32(payload, offset);
-                int requiredXp = ReadInt32(payload, offset + FieldBytes);
-                int freeItemId = ReadInt32(payload, offset + (FieldBytes * 2));
-                int freeCount = ReadInt32(payload, offset + (FieldBytes * 3));
-                int paidItemId = ReadInt32(payload, offset + (FieldBytes * 4));
-                int paidCount = ReadInt32(payload, offset + (FieldBytes * 5));
+                TbSeasonPassRow raw = rawRows[i];
+                int level = raw.Level;
+                int requiredXp = raw.RequiredXp;
+                int freeItemId = raw.FreeItemId;
+                int freeCount = raw.FreeCount;
+                int paidItemId = raw.PaidItemId;
+                int paidCount = raw.PaidCount;
 
                 // level 必须从 1 起连续：等级 = 行号 + 1，领取/升级都按这个映射直接寻址。
                 int expectedLevel = i + 1;
@@ -224,14 +186,6 @@ namespace AIFramework.Features.SeasonPass
             }
 
             return rows;
-        }
-
-        private static int ReadInt32(byte[] payload, int offset)
-        {
-            return payload[offset]
-                | (payload[offset + 1] << 8)
-                | (payload[offset + 2] << 16)
-                | (payload[offset + 3] << 24);
         }
     }
 }

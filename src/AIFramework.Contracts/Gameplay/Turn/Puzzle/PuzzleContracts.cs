@@ -67,4 +67,23 @@ namespace AIFramework.Contracts.Gameplay.Turn
         /// <summary>回到初始局面。</summary>
         void Reset();
     }
+
+    /// <summary>
+    /// 解谜自定义关卡开局负载：通过 <see cref="GameplaySessionRequest.Payload"/> 传入外置布局，
+    /// 无需适配层直接引用具体内核类型。
+    /// </summary>
+    public sealed class PuzzleCustomLevelPayload
+    {
+        public PuzzleCustomLevelPayload(string[] rows, string sourceName = "external-level")
+        {
+            Rows = rows ?? throw new System.ArgumentNullException(nameof(rows));
+            SourceName = sourceName ?? "external-level";
+        }
+
+        /// <summary>自顶向下的关卡行文本。</summary>
+        public string[] Rows { get; }
+
+        /// <summary>关卡来源名（诊断用）。</summary>
+        public string SourceName { get; }
+    }
 }

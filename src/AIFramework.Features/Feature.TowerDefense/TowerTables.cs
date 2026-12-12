@@ -19,9 +19,6 @@ namespace AIFramework.Features.TowerDefense
         /// <summary>子表名（与 Luban 导出的表名一致，也是测试与夹具的唯一约定点）。</summary>
         public const string TableNameValue = "TbTower";
 
-        private const int HeaderBytes = 4;
-        private const int RowBytes = 16;
-
         private readonly TowerDef[] _rows;
 
         public TowerTables(IBinaryTableLoader loader)
@@ -97,28 +94,16 @@ namespace AIFramework.Features.TowerDefense
 
         private static TowerDef[] Parse(byte[] payload)
         {
-            if (payload.Length < HeaderBytes)
-            {
-                throw new InvalidDataException("塔防子表头部长度不足 4 字节。");
-            }
-
-            int rowCount = ReadInt32LittleEndian(payload, 0);
-            long expectedLength = HeaderBytes + ((long)rowCount * RowBytes);
-            if (rowCount < 0 || payload.Length != expectedLength)
-            {
-                throw new InvalidDataException(
-                    "塔防子表长度 " + payload.Length + " 与声明行数 " + rowCount + " 不符，期望 " + expectedLength + " 字节。");
-            }
-
-            TowerDef[] rows = new TowerDef[rowCount];
+            TbTowerRow[] rawRows = TbTowerReader.Parse(payload);
+            TowerDef[] rows = new TowerDef[rawRows.Length];
             HashSet<int> seenTowerIds = new HashSet<int>();
-            for (int i = 0; i < rowCount; i++)
+            for (int i = 0; i < rawRows.Length; i++)
             {
-                int offset = HeaderBytes + (i * RowBytes);
-                int towerId = ReadInt32LittleEndian(payload, offset);
-                int cost = ReadInt32LittleEndian(payload, offset + 4);
-                int damage = ReadInt32LittleEndian(payload, offset + 8);
-                int range = ReadInt32LittleEndian(payload, offset + 12);
+                TbTowerRow raw = rawRows[i];
+                int towerId = raw.TowerId;
+                int cost = raw.Cost;
+                int damage = raw.Damage;
+                int range = raw.Range;
 
                 if (!seenTowerIds.Add(towerId))
                 {
@@ -145,15 +130,6 @@ namespace AIFramework.Features.TowerDefense
             }
 
             return rows;
-        }
-
-        private static int ReadInt32LittleEndian(byte[] payload, int offset)
-        {
-            int value = payload[offset]
-                | (payload[offset + 1] << 8)
-                | (payload[offset + 2] << 16)
-                | (payload[offset + 3] << 24);
-            return value;
         }
     }
 }

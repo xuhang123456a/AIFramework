@@ -45,9 +45,6 @@ namespace AIFramework.Features.Quest
         /// <summary>子表名（与夹具一致）。</summary>
         private const string TableNameValue = "TbQuest";
 
-        private const int HeaderBytes = 4;
-        private const int RowBytes = 16;
-
         private readonly QuestDef[] _rows;
 
         /// <summary>加载并解析 <c>TbQuest</c>；表缺失抛 <see cref="InvalidOperationException"/>，数据非法抛 <see cref="InvalidDataException"/>。</summary>
@@ -92,33 +89,16 @@ namespace AIFramework.Features.Quest
 
         private static QuestDef[] Parse(byte[] payload)
         {
-            if (payload.Length < HeaderBytes)
-            {
-                throw new InvalidDataException("任务子表头部长度不足 4 字节。");
-            }
-
-            int rowCount = ReadInt32LittleEndian(payload, 0);
-            if (rowCount < 0)
-            {
-                throw new InvalidDataException("任务子表行数为负：" + rowCount + "。");
-            }
-
-            long expectedLength = HeaderBytes + ((long)rowCount * RowBytes);
-            if (payload.Length != expectedLength)
-            {
-                throw new InvalidDataException(
-                    "任务子表长度 " + payload.Length + " 与声明行数 " + rowCount + " 不符，期望 " + expectedLength + " 字节。");
-            }
-
-            QuestDef[] rows = new QuestDef[rowCount];
+            TbQuestRow[] rawRows = TbQuestReader.Parse(payload);
+            QuestDef[] rows = new QuestDef[rawRows.Length];
             HashSet<int> seenQuestIds = new HashSet<int>();
-            for (int i = 0; i < rowCount; i++)
+            for (int i = 0; i < rawRows.Length; i++)
             {
-                int offset = HeaderBytes + (i * RowBytes);
-                int questId = ReadInt32LittleEndian(payload, offset);
-                int targetCount = ReadInt32LittleEndian(payload, offset + 4);
-                int rewardItemId = ReadInt32LittleEndian(payload, offset + 8);
-                int rewardCount = ReadInt32LittleEndian(payload, offset + 12);
+                TbQuestRow raw = rawRows[i];
+                int questId = raw.QuestId;
+                int targetCount = raw.TargetCount;
+                int rewardItemId = raw.RewardItemId;
+                int rewardCount = raw.RewardCount;
 
                 if (targetCount <= 0)
                 {
@@ -142,15 +122,6 @@ namespace AIFramework.Features.Quest
         private static int CompareByQuestId(QuestDef left, QuestDef right)
         {
             return left.QuestId.CompareTo(right.QuestId);
-        }
-
-        private static int ReadInt32LittleEndian(byte[] payload, int offset)
-        {
-            int value = payload[offset]
-                | (payload[offset + 1] << 8)
-                | (payload[offset + 2] << 16)
-                | (payload[offset + 3] << 24);
-            return value;
         }
     }
 }

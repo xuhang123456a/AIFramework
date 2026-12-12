@@ -2,16 +2,20 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using AIFramework.Contracts.Cqe;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Localization;
 using AIFramework.Contracts.Meta;
+using AIFramework.Contracts.Modules;
 using AIFramework.Contracts.Ports;
 using AIFramework.Contracts.Services;
 using AIFramework.Contracts.Ui;
 using AIFramework.Core.Cqe;
 using AIFramework.Core.Gameplay;
 using AIFramework.Core.Meta;
+using AIFramework.Core.Modules;
 using AIFramework.Core.Services;
 using AIFramework.Core.Save;
 using AIFramework.Core.Ui;
@@ -132,6 +136,10 @@ namespace AIFramework.Adapters.Unity
 
         /// <summary>玩法会话宿主（主板）。</summary>
         private readonly GameplaySessionHost _sessions;
+
+        /// <summary>可插拔模块宿主。</summary>
+        private readonly FrameworkModuleHost _modules;
+        private readonly FrameworkModuleContext _moduleContext;
 
         /// <summary>背包切片（真实业务账本，已替换 Phase 1 的适配层占位实现）。</summary>
         private readonly InventoryHandler _inventory;
@@ -281,6 +289,17 @@ namespace AIFramework.Adapters.Unity
             _factory = new UnityKernelFactory(_spatial, UnityKernelFactory.CreateDefaultPhases(), _tableLoader);
             _sessions = new GameplaySessionHost(_factory);
             _bus = new CqeBus();
+            _modules = new FrameworkModuleHost();
+            _moduleContext = new FrameworkModuleContext(
+                _bus,
+                _time,
+                _random,
+                _logger,
+                _tableLoader,
+                _storage,
+                _assets,
+                _assets,
+                _factory);
             try
             {
                 var experiment = new ExperimentHandler(_bus, _tableLoader);
@@ -581,6 +600,30 @@ namespace AIFramework.Adapters.Unity
             get { return _assets; }
         }
 
+        /// <summary>异步资源端口。</summary>
+        public IAsyncAssetLoader AsyncAssets
+        {
+            get { return _assets; }
+        }
+
+        /// <summary>开放式玩法卡带注册表。</summary>
+        public IGameplayCartridgeRegistry Cartridges
+        {
+            get { return _factory; }
+        }
+
+        /// <summary>可插拔模块宿主。</summary>
+        public FrameworkModuleHost Modules
+        {
+            get { return _modules; }
+        }
+
+        /// <summary>注册可插拔业务或玩法模块（在 <see cref="Initialize"/> 时安装）。</summary>
+        public void RegisterModule(IFrameworkModule module)
+        {
+            _modules.Register(module);
+        }
+
         /// <summary>日志端口。</summary>
         public ILogger Log
         {
@@ -619,6 +662,7 @@ namespace AIFramework.Adapters.Unity
             WireInventory();
             TryWireMeta();
             TryWireSignIn();
+            _modules.InstallAll(_moduleContext);
 
             _causalLog.Record(_tagRegistry.Register(InitTagName), _sourceTagId, CausalOutcome.Success);
             _initialized = true;
@@ -636,6 +680,8 @@ namespace AIFramework.Adapters.Unity
             }
 
             _disposed = true;
+
+            _modules.UninstallAll();
 
             SignInPresenter? presenter = _presenter;
             if (presenter != null)
@@ -1046,13 +1092,14 @@ namespace AIFramework.Adapters.Unity
     /// 适配层既不能替它决定"用空表继续"，也不能自己造一张假表。
     /// </para>
     /// </summary>
-    internal sealed class UnityStreamingAssetsTableLoader : IBinaryTableLoader
+    internal sealed class UnityStreamingAssetsTableLoader : IBinaryTableLoader, IAsyncBinaryTableLoader
     {
         /// <summary>子表文件后缀（约定 <c>.bin</c>，与 Luban cs-bin 导出一致）。</summary>
         private const string TableFileExtension = ".bin";
 
         /// <summary>资源端口。</summary>
         private readonly IAssetLoader _assets;
+        private readonly IAsyncAssetLoader? _asyncAssets;
 
         /// <summary>子目录前缀（不含首尾斜杠）；空串表示直接放在 StreamingAssets 根。</summary>
         private readonly string _relativeDirectory;
@@ -1062,6 +1109,15 @@ namespace AIFramework.Adapters.Unity
         /// <param name="relativeDirectory">子目录，可为空串。</param>
         /// <exception cref="ArgumentNullException"><paramref name="assets"/> 为 <c>null</c>。</exception>
         public UnityStreamingAssetsTableLoader(IAssetLoader assets, string relativeDirectory)
+            : this(assets, assets as IAsyncAssetLoader, relativeDirectory)
+        {
+        }
+
+        /// <summary>注入同步与异步资源端口与子目录。</summary>
+        public UnityStreamingAssetsTableLoader(
+            IAssetLoader assets,
+            IAsyncAssetLoader? asyncAssets,
+            string relativeDirectory)
         {
             if (assets == null)
             {
@@ -1069,6 +1125,7 @@ namespace AIFramework.Adapters.Unity
             }
 
             _assets = assets;
+            _asyncAssets = asyncAssets ?? (assets as IAsyncAssetLoader);
             _relativeDirectory = relativeDirectory ?? string.Empty;
         }
 
@@ -1091,6 +1148,34 @@ namespace AIFramework.Adapters.Unity
             }
 
             return _assets.LoadBytes(key);
+        }
+
+        /// <inheritdoc />
+        public async Task<byte[]?> LoadAsync(string tableName, CancellationToken cancellationToken = default)
+        {
+            if (tableName == null)
+            {
+                throw new ArgumentNullException(nameof(tableName));
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (_asyncAssets == null)
+            {
+                return Load(tableName);
+            }
+
+            string fileName = tableName + TableFileExtension;
+            string key = _relativeDirectory.Length == 0
+                ? fileName
+                : _relativeDirectory + "/" + fileName;
+
+            if (!await _asyncAssets.ExistsAsync(key, cancellationToken).ConfigureAwait(false))
+            {
+                return null;
+            }
+
+            return await _asyncAssets.LoadBytesAsync(key, cancellationToken).ConfigureAwait(false);
         }
     }
 

@@ -1,5 +1,7 @@
 #nullable enable
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace AIFramework.Contracts.Ports
 {
@@ -36,5 +38,13 @@ namespace AIFramework.Contracts.Ports
     public interface IBinaryTableLoader
     {
         byte[]? Load(string tableName);
+    }
+
+    /// <summary>
+    /// 异步二进制配置表加载端口。表不存在返回 <c>null</c>，由调用方显式判定失败。
+    /// </summary>
+    public interface IAsyncBinaryTableLoader
+    {
+        Task<byte[]?> LoadAsync(string tableName, CancellationToken cancellationToken = default);
     }
 }

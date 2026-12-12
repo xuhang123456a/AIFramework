@@ -92,6 +92,12 @@ namespace AIFramework.Contracts.Gameplay.Turn
 
         /// <summary>玩家横坐标，恒为 0（保留属性是为了渲染层统一按"玩家也有一对坐标"取值）。</summary>
         float PlayerX { get; }
+
+        /// <summary>当前前进速度（米/秒）。</summary>
+        float Speed { get; }
+
+        /// <summary>当前最高分（<c>Restart</c> 后保留）。</summary>
+        int BestScore { get; }
     }
 
     /// <summary>
@@ -114,5 +120,8 @@ namespace AIFramework.Contracts.Gameplay.Turn
 
         /// <summary>推进世界：自动前进、障碍后移与回收、跳跃/下蹲计时、生成与碰撞判定。</summary>
         void Tick(double deltaSeconds);
+
+        /// <summary>重开本局（保留历史最高分）。</summary>
+        void Restart();
     }
 }

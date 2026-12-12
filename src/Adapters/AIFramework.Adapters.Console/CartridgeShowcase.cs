@@ -1,118 +1,160 @@
+#nullable enable
 using System;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Gameplay.Turn;
-using AIFramework.Contracts.Numerics;
 using AIFramework.Contracts.Ports;
-using AIFramework.Kernel.Turn.AutoChess;
-using AIFramework.Kernel.Turn.Puzzle;
-using AIFramework.Kernel.Turn.Rhythm;
-using AIFramework.Kernel.Turn.Runner;
-using AIFramework.Kernel.Turn.Tetris;
+using AIFramework.Core.Gameplay;
 
 namespace AIFramework.Adapters.Console
 {
     /// <summary>
-    /// "卡带巡礼"：无头跑一遍 Kernel.Turn 的每一套内容，证明同一内核能承载完全不同的规则。
-    /// <para>
-    /// <b>为什么不走工厂</b>：这些卡带在场景里由适配层用 <c>GameplayKernelType</c> 派发；
-    /// 命令行冒烟只关心"内容本身能跑通"，直接 new 出沙盒更短、也顺便证明内核内容不依赖装配层。
-    /// </para>
+    /// "卡带巡礼"：通过开放式 <see cref="GameplaySessionHost"/> 与 <see cref="GameplayCartridgeId"/>
+    /// 无头跑一遍回合制卡带，验证统一会话契约与开放注册工厂。
     /// </summary>
     internal static class CartridgeShowcase
     {
-        /// <summary>依次跑一遍所有回合制卡带并打印结论。</summary>
-        /// <param name="writer">输出端口。</param>
-        public static void Run(IIOWriter writer)
+        /// <summary>依次跑一遍回合制卡带并打印结论。</summary>
+        public static void Run(IIOWriter writer, GameplaySessionHost? host = null)
         {
-            RunPuzzle(writer);
-            RunTetris(writer);
-            RunAutoChess(writer);
-            RunRhythm(writer);
-            RunRunner(writer);
+            GameplaySessionHost activeHost = host ?? new GameplaySessionHost(
+                new DemoKernelFactory(new MockSpatialWorld(), DemoKernelFactory.DefaultPhases()));
+
+            RunPuzzle(writer, activeHost);
+            RunTetris(writer, activeHost);
+            RunAutoChess(writer, activeHost);
+            RunRhythm(writer, activeHost);
+            RunRunner(writer, activeHost);
         }
 
-        private static void RunPuzzle(IIOWriter writer)
+        private static void RunPuzzle(IIOWriter writer, GameplaySessionHost host)
         {
-            var world = new PuzzleWorld(new GameplayInitData(levelId: 1, randomSeed: 20261120, unitCount: 1));
+            if (host.HasActiveSession)
+            {
+                host.Release();
+            }
+
+            IGameplaySession session = host.Begin(
+                new GameplayCartridgeId("Puzzle"),
+                new GameplayInitData(levelId: 1, randomSeed: 20261120, unitCount: 1));
+            var view = (IPuzzleReadView)session;
+            var input = (IPuzzleInput)session;
 
             // 第 1 关内置解法：右 右 右（3 步）。
-            world.TryMove(1);
-            world.TryMove(1);
-            world.TryMove(1);
-            world.Step(1f / 60f);
+            input.TryMove(1);
+            input.TryMove(1);
+            input.TryMove(1);
+            session.Step(1f / 60f);
 
-            GameplayResult result = world.CollectResult();
-            writer.WriteLine("[Puzzle] 关卡=" + world.LevelId + " 步数=" + world.Moves
-                + " 解出=" + world.IsSolved + " 归位=" + world.BoxesOnGoal + "/" + world.BoxCount
+            GameplayResult result = host.EndAndCollect();
+            writer.WriteLine("[Puzzle] 关卡=1 步数=" + view.Moves
+                + " 解出=" + view.IsSolved + " 归位=" + view.BoxesOnGoal + "/" + view.BoxCount
                 + " 胜负=" + result.IsVictory + " 战利品=" + DescribeLoots(result));
         }
 
-        private static void RunTetris(IIOWriter writer)
+        private static void RunTetris(IIOWriter writer, GameplaySessionHost host)
         {
-            var world = new TetrisWorld(new GameplayInitData(levelId: 1, randomSeed: 20261120, unitCount: 0));
+            if (host.HasActiveSession)
+            {
+                host.Release();
+            }
+
+            IGameplaySession session = host.Begin(
+                new GameplayCartridgeId("Tetris"),
+                new GameplayInitData(levelId: 1, randomSeed: 20261120, unitCount: 0));
+            var view = (ITetrisReadView)session;
+            var input = (ITetrisInput)session;
 
             // 硬降 3 块，再跑 2 秒重力；只要能消行/落地不异常就说明状态机稳定。
             for (int i = 0; i < 3; i++)
             {
-                world.HardDrop();
-                world.Step(0.5f);
+                input.HardDrop();
+                session.Step(0.5f);
             }
 
-            writer.WriteLine("[Tetris] 方块数=" + world.PieceCount + " 分数=" + world.Score
-                + " 消行=" + world.ClearedLines + " 等级=" + world.Level
-                + " 下落间隔=" + world.DropIntervalMs + "ms 当前块=" + world.CurrentKind);
+            writer.WriteLine("[Tetris] 格数=" + view.FilledCellCount + " 分数=" + view.Score
+                + " 消行=" + view.ClearedLines + " 等级=" + view.Level
+                + " 当前块=" + view.CurrentKind);
+            host.Release();
         }
 
-        private static void RunAutoChess(IIOWriter writer)
+        private static void RunAutoChess(IIOWriter writer, GameplaySessionHost host)
         {
-            var world = new AutoChessWorld(new GameplayInitData(levelId: 1, randomSeed: 20261120, unitCount: 3));
-
-            world.TryPlace(1);
-            world.TryPlace(2);
-            world.TryPlace(3);
-            world.TryMoveUnit(1, 0, 0);
-            world.StartBattle();
-            world.Step(1f / 60f);
-
-            writer.WriteLine("[AutoChess] 回合=" + world.RoundIndex + " 玩家HP=" + world.PlayerHp
-                + " 敌方HP=" + world.EnemyHp + " 战斗已结算=" + world.IsBattleResolved
-                + " 玩家单位=" + world.PlayerUnitCount + " 敌方单位=" + world.EnemyUnitCount);
-        }
-
-        private static void RunRhythm(IIOWriter writer)
-        {
-            var world = new RhythmWorld(new GameplayInitData(levelId: 1, randomSeed: 20261120, unitCount: 0))
+            if (host.HasActiveSession)
             {
-                AutoPlay = true,
-            };
+                host.Release();
+            }
+
+            IGameplaySession session = host.Begin(
+                new GameplayCartridgeId("AutoChess"),
+                new GameplayInitData(levelId: 1, randomSeed: 20261120, unitCount: 3));
+            var view = (IAutoChessReadView)session;
+            var input = (IAutoChessInput)session;
+
+            input.TryPlace(1);
+            input.TryPlace(2);
+            input.TryPlace(3);
+            input.TryMoveUnit(1, 0, 0);
+            input.StartBattle();
+            session.Step(1f / 60f);
+
+            writer.WriteLine("[AutoChess] 回合=" + view.RoundIndex + " 玩家HP=" + view.PlayerHp
+                + " 敌方HP=" + view.EnemyHp + " 战斗已结算=" + view.IsBattleResolved
+                + " 玩家单位=" + view.PlayerUnitCount + " 敌方单位=" + view.EnemyUnitCount);
+            host.Release();
+        }
+
+        private static void RunRhythm(IIOWriter writer, GameplaySessionHost host)
+        {
+            if (host.HasActiveSession)
+            {
+                host.Release();
+            }
+
+            IGameplaySession session = host.Begin(
+                new GameplayCartridgeId("Rhythm"),
+                new GameplayInitData(levelId: 1, randomSeed: 20261120, unitCount: 0),
+                new RhythmLaunchOptions(autoPlay: true));
+            var view = (IRhythmReadView)session;
+            var input = (IRhythmInput)session;
 
             // 自动完美演奏：推进到曲尾。步长必须小于 Perfect 窗口（45ms），
-            // 否则自动打点会跨过窗口，变成"漏打判 Miss"（这一点第一次跑就暴露了）。
-            for (int i = 0; i < 2000 && !world.IsFinished; i++)
+            // 否则自动打点会跨过窗口，变成"漏打判 Miss"。
+            for (int i = 0; i < 2000 && !session.IsFinished; i++)
             {
-                world.Tick(0.02d);
+                input.Tick(0.02d);
             }
 
-            writer.WriteLine("[Rhythm] 曲长=" + world.SongLengthSeconds.ToString("F1") + "s 音符=" + world.NoteCount
-                + " Perfect=" + world.PerfectCount + " Miss=" + world.MissCount
-                + " 最大连击=" + world.MaxCombo + " 准确率=" + world.Accuracy.ToString("P1")
-                + " 结束=" + world.IsFinished);
+            writer.WriteLine("[Rhythm] 曲长=" + view.SongLengthSeconds.ToString("F1") + "s 音符=" + view.NoteCount
+                + " Perfect=" + view.PerfectCount + " Miss=" + view.MissCount
+                + " 最大连击=" + view.MaxCombo + " 准确率=" + view.Accuracy.ToString("P1")
+                + " 结束=" + view.IsFinished);
+            host.Release();
         }
 
-        private static void RunRunner(IIOWriter writer)
+        private static void RunRunner(IIOWriter writer, GameplaySessionHost host)
         {
-            var world = new RunnerWorld(new GameplayInitData(levelId: 1, randomSeed: 20261120, unitCount: 0));
-
-            // 跑 10 秒，途中跳一次、蹲一次；全程 < 500 分说明没赢，只做状态机稳定性演示。
-            world.TryJump();
-            for (int i = 0; i < 100; i++)
+            if (host.HasActiveSession)
             {
-                world.Tick(0.1d);
+                host.Release();
             }
 
-            writer.WriteLine("[Runner] 距离=" + world.Distance.ToString("F1") + "m 分数=" + world.Score
-                + " 速度=" + world.Speed.ToString("F1") + "m/s 障碍=" + world.ObstacleCount
-                + " 结束=" + world.IsGameOver);
+            IGameplaySession session = host.Begin(
+                new GameplayCartridgeId("Runner"),
+                new GameplayInitData(levelId: 1, randomSeed: 20261120, unitCount: 0));
+            var view = (IRunnerReadView)session;
+            var input = (IRunnerInput)session;
+
+            // 跑 10 秒，途中跳一次、蹲一次；全程 < 500 分说明没赢，只做状态机稳定性演示。
+            input.TryJump();
+            for (int i = 0; i < 100; i++)
+            {
+                input.Tick(0.1d);
+            }
+
+            writer.WriteLine("[Runner] 距离=" + view.Distance.ToString("F1") + "m 分数=" + view.Score
+                + " 速度=" + view.Speed.ToString("F1") + "m/s 障碍=" + view.ObstacleCount
+                + " 结束=" + view.IsGameOver);
+            host.Release();
         }
 
         private static string DescribeLoots(GameplayResult result)

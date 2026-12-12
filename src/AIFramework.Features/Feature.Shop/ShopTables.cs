@@ -13,8 +13,6 @@ namespace AIFramework.Features.Shop
     public sealed class ShopTables
     {
         private const string TableNameValue = "TbShopItem";
-        private const int HeaderBytes = 4;
-        private const int RowBytes = 12;
 
         private readonly ShopItemDef[] _rows;
 
@@ -56,27 +54,15 @@ namespace AIFramework.Features.Shop
 
         private static ShopItemDef[] Parse(byte[] payload)
         {
-            if (payload.Length < HeaderBytes)
-            {
-                throw new InvalidDataException("商店子表头部长度不足 4 字节。");
-            }
-
-            int rowCount = ReadInt32LittleEndian(payload, 0);
-            long expectedLength = HeaderBytes + ((long)rowCount * RowBytes);
-            if (payload.Length != expectedLength)
-            {
-                throw new InvalidDataException(
-                    "商店子表长度 " + payload.Length + " 与声明行数 " + rowCount + " 不符，期望 " + expectedLength + " 字节。");
-            }
-
-            ShopItemDef[] rows = new ShopItemDef[rowCount];
+            TbShopItemRow[] rawRows = TbShopItemReader.Parse(payload);
+            ShopItemDef[] rows = new ShopItemDef[rawRows.Length];
             HashSet<int> seenItemIds = new HashSet<int>();
-            for (int i = 0; i < rowCount; i++)
+            for (int i = 0; i < rawRows.Length; i++)
             {
-                int offset = HeaderBytes + (i * RowBytes);
-                int itemId = ReadInt32LittleEndian(payload, offset);
-                int priceItemId = ReadInt32LittleEndian(payload, offset + 4);
-                int priceCount = ReadInt32LittleEndian(payload, offset + 8);
+                TbShopItemRow raw = rawRows[i];
+                int itemId = raw.ItemId;
+                int priceItemId = raw.PriceItemId;
+                int priceCount = raw.PriceCount;
 
                 if (!seenItemIds.Add(itemId))
                 {
@@ -87,15 +73,6 @@ namespace AIFramework.Features.Shop
             }
 
             return rows;
-        }
-
-        private static int ReadInt32LittleEndian(byte[] payload, int offset)
-        {
-            int value = payload[offset]
-                | (payload[offset + 1] << 8)
-                | (payload[offset + 2] << 16)
-                | (payload[offset + 3] << 24);
-            return value;
         }
     }
 }

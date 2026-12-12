@@ -193,6 +193,33 @@ namespace AIFramework.Core.Cqe
             _subscriberCount++;
         }
 
+        /// <inheritdoc />
+        /// <exception cref="ArgumentNullException"><paramref name="handler"/> 为 <c>null</c>。</exception>
+        public bool Unsubscribe<TEvent>(IEventHandler<TEvent> handler)
+            where TEvent : struct, IEvent
+        {
+            if (handler == null)
+            {
+                throw new ArgumentNullException(nameof(handler));
+            }
+
+            int slot = MessageTypeId<TEvent>.Id;
+            object?[] slots = _eventSlots;
+            if (slot >= slots.Length)
+            {
+                return false;
+            }
+
+            EventSubscribers<TEvent>? subscribers = (EventSubscribers<TEvent>?)slots[slot];
+            if (subscribers == null || !subscribers.Remove(handler))
+            {
+                return false;
+            }
+
+            _subscriberCount--;
+            return true;
+        }
+
         /// <summary>只在注册期调用的槽位扩容：按 2 倍增长，保证发送路径永远不需要扩容。</summary>
         /// <param name="slots">目标槽位数组。</param>
         /// <param name="slot">本次要写入的槽位号。</param>
@@ -225,6 +252,7 @@ namespace AIFramework.Core.Cqe
 
         /// <summary>
         /// 单个事件类型的订阅者容器：预分配处理器数组 + 顺序追加，广播时用 <c>for</c> 下标遍历。
+        /// 支持派发期安全订阅与退订（嵌套派发不丢状态、异常安全归位、退订原地紧缩零分配）。
         /// 实例挂在 <see cref="CqeBus"/> 的槽位数组上，不是静态字段，因此总线实例之间互不可见。
         /// </summary>
         /// <typeparam name="TEvent">事件类型。</typeparam>
@@ -233,40 +261,128 @@ namespace AIFramework.Core.Cqe
         {
             private const int InitialHandlerCapacity = 4;
 
-            private IEventHandler<TEvent>[] _handlers;
+            private IEventHandler<TEvent>?[] _handlers;
             private int _count;
+            private int _dispatchDepth;
+            private bool _needsCompaction;
 
             internal EventSubscribers()
             {
-                _handlers = new IEventHandler<TEvent>[InitialHandlerCapacity];
+                _handlers = new IEventHandler<TEvent>?[InitialHandlerCapacity];
                 _count = 0;
+                _dispatchDepth = 0;
+                _needsCompaction = false;
             }
 
-            /// <summary>追加一个订阅者（注册期调用，可能扩容）。</summary>
+            /// <summary>追加一个订阅者（若数组已满会扩容）。</summary>
             /// <param name="handler">订阅者实例。</param>
             internal void Add(IEventHandler<TEvent> handler)
             {
                 if (_count == _handlers.Length)
                 {
-                    IEventHandler<TEvent>[] grown = new IEventHandler<TEvent>[_handlers.Length * 2];
-                    Array.Copy(_handlers, grown, _count);
-                    _handlers = grown;
+                    if (_dispatchDepth == 0 && _needsCompaction)
+                    {
+                        Compact();
+                    }
+
+                    if (_count == _handlers.Length)
+                    {
+                        IEventHandler<TEvent>?[] grown = new IEventHandler<TEvent>?[_handlers.Length * 2];
+                        Array.Copy(_handlers, grown, _count);
+                        _handlers = grown;
+                    }
                 }
 
                 _handlers[_count] = handler;
                 _count++;
             }
 
-            /// <summary>广播：按下标顺序逐个回调，只读本地数组快照，零分配。</summary>
+            /// <summary>
+            /// 移除最早匹配的一次订阅；派发期间先置空占位，待最外层广播退出后原地紧缩，零分配。
+            /// </summary>
+            /// <param name="handler">要移除的订阅者实例。</param>
+            /// <returns>是否找到并移除。</returns>
+            internal bool Remove(IEventHandler<TEvent> handler)
+            {
+                for (int i = 0; i < _count; i++)
+                {
+                    IEventHandler<TEvent>? candidate = _handlers[i];
+                    if (candidate != null && ReferenceEquals(candidate, handler))
+                    {
+                        if (_dispatchDepth > 0)
+                        {
+                            _handlers[i] = null;
+                            _needsCompaction = true;
+                        }
+                        else
+                        {
+                            int remaining = _count - i - 1;
+                            if (remaining > 0)
+                            {
+                                Array.Copy(_handlers, i + 1, _handlers, i, remaining);
+                            }
+
+                            _count--;
+                            _handlers[_count] = null;
+                        }
+
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            /// <summary>
+            /// 广播：先快照当前数量（派发期新订阅不参与本次广播），跳过已退订的空槽位；
+            /// 最外层广播结束（含异常路径）时若产生空洞则原地紧缩。
+            /// </summary>
             /// <param name="evt">事件内容（<c>in</c> 只读引用）。</param>
             internal void Dispatch(in TEvent evt)
             {
-                IEventHandler<TEvent>[] handlers = _handlers;
-                int count = _count;
-                for (int i = 0; i < count; i++)
+                int snapshotCount = _count;
+                _dispatchDepth++;
+                try
                 {
-                    handlers[i].Handle(in evt);
+                    for (int i = 0; i < snapshotCount; i++)
+                    {
+                        IEventHandler<TEvent>? handler = _handlers[i];
+                        if (handler != null)
+                        {
+                            handler.Handle(in evt);
+                        }
+                    }
                 }
+                finally
+                {
+                    _dispatchDepth--;
+                    if (_dispatchDepth == 0 && _needsCompaction)
+                    {
+                        Compact();
+                    }
+                }
+            }
+
+            private void Compact()
+            {
+                int write = 0;
+                for (int read = 0; read < _count; read++)
+                {
+                    IEventHandler<TEvent>? handler = _handlers[read];
+                    if (handler != null)
+                    {
+                        _handlers[write] = handler;
+                        write++;
+                    }
+                }
+
+                for (int i = write; i < _count; i++)
+                {
+                    _handlers[i] = null;
+                }
+
+                _count = write;
+                _needsCompaction = false;
             }
         }
     }

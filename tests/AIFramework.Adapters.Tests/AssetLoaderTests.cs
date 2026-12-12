@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using AIFramework.Adapters.Console;
 using Xunit;
 
@@ -106,6 +108,48 @@ namespace AIFramework.Adapters.Tests
             var loader = new DirectoryAssetLoader(RootPath);
 
             Assert.Throws<ArgumentException>(() => loader.LoadBytes("/etc/passwd"));
+        }
+
+        [Fact]
+        public async Task LoadBytesAsync_AndExistsAsync_ReturnsExpectedFileContent()
+        {
+            byte[] content = { 11, 22, 33, 44 };
+            WriteAsset(NestedKey, content);
+            var loader = new DirectoryAssetLoader(RootPath);
+
+            Assert.True(await loader.ExistsAsync(NestedKey));
+            Assert.False(await loader.ExistsAsync("missing/file.bin"));
+
+            byte[] actual = await loader.LoadBytesAsync(NestedKey);
+            Assert.Equal(content, actual);
+        }
+
+        [Fact]
+        public async Task LoadBytesAsync_MissingOrTraversalOrCanceled_ThrowsExpectedExceptions()
+        {
+            var loader = new DirectoryAssetLoader(RootPath);
+
+            await Assert.ThrowsAsync<FileNotFoundException>(() => loader.LoadBytesAsync(NestedKey));
+            await Assert.ThrowsAsync<ArgumentException>(() => loader.LoadBytesAsync("../x.bin"));
+
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => loader.LoadBytesAsync(NestedKey, cts.Token));
+        }
+
+        [Fact]
+        public async Task BinaryTableLoader_LoadAsync_ReadsExistingReturnsNullWhenMissingAndRespectsCancellation()
+        {
+            byte[] tableBytes = { 1, 0, 0, 0, 99 };
+            WriteAsset("TbDemo.bin", tableBytes);
+            var loader = new DirectoryBinaryTableLoader(RootPath);
+
+            Assert.Equal(tableBytes, await loader.LoadAsync("TbDemo"));
+            Assert.Null(await loader.LoadAsync("TbMissing"));
+
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => loader.LoadAsync("TbDemo", cts.Token));
         }
 
         /// <summary>把资源字节按相对键写进临时根目录（自动建中间目录）。</summary>

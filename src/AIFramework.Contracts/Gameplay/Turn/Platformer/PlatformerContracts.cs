@@ -98,6 +98,12 @@ namespace AIFramework.Contracts.Gameplay.Turn
     /// </summary>
     public interface IPlatformerReadView
     {
+        /// <summary>当前关卡 ID（1..3）。</summary>
+        int LevelId { get; }
+
+        /// <summary>终点横坐标（米）。</summary>
+        float GoalX { get; }
+
         /// <summary>玩家 AABB 左下角的世界横坐标（米）。</summary>
         float PlayerX { get; }
 

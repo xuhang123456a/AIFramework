@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Gameplay.Turn;
 using AIFramework.Contracts.Meta;
-using AIFramework.Kernel.Turn.VisualNovel;
 using UnityEngine;
 
 namespace AIFramework.Adapters.Unity.Battle
@@ -113,19 +112,10 @@ namespace AIFramework.Adapters.Unity.Battle
         /// 结算后置空，表示会话所有权已交还；重开时与 <see cref="_world"/> 一起替换。
         /// </summary>
         private IGameplaySession? _session;
+        private IVisualNovelReadView? _readView;
+        private IVisualNovelInput? _input;
+        private IVisualNovelStatePort? _statePort;
 
-        /// <summary>
-        /// 同一局的具体类型：<c>NodeCount</c> / <c>CaptureState</c> / <c>TryRestoreState</c> 不在
-        /// 契约里，只有具体类型能调。结算后<b>保留</b>（HUD 要继续显示结局卡与读数），重开时替换。
-        /// </summary>
-        private VisualNovelWorld? _world;
-
-        /// <summary>
-        /// 本局是否已结算。<b>为什么必须有它</b>：内核的 <c>CollectResult</c> 只允许调用一次
-        /// （二次调用按契约抛 <see cref="InvalidOperationException"/>），而结算可能从三条路径同时逼近
-        /// （<see cref="Update"/> 的结局分支、输入后的收口、<see cref="Restart"/> 前的补结算），
-        /// 必须用标志兜住重入。
-        /// </summary>
         private bool _collected;
 
         /// <summary>自动播放计时器：距上一次自动推进 Line 累计的秒数。</summary>
@@ -136,8 +126,8 @@ namespace AIFramework.Adapters.Unity.Battle
         {
             get
             {
-                VisualNovelWorld? world = _world;
-                return world != null ? world.CurrentNodeId : -1;
+                IVisualNovelReadView? view = _readView;
+                return view != null ? view.CurrentNodeId : -1;
             }
         }
 
@@ -146,8 +136,8 @@ namespace AIFramework.Adapters.Unity.Battle
         {
             get
             {
-                VisualNovelWorld? world = _world;
-                return world != null && world.IsFinished;
+                IVisualNovelReadView? view = _readView;
+                return view != null && view.IsFinished;
             }
         }
 
@@ -156,8 +146,8 @@ namespace AIFramework.Adapters.Unity.Battle
         {
             get
             {
-                VisualNovelWorld? world = _world;
-                return world != null ? world.EndingId : -1;
+                IVisualNovelReadView? view = _readView;
+                return view != null ? view.EndingId : -1;
             }
         }
 
@@ -188,7 +178,7 @@ namespace AIFramework.Adapters.Unity.Battle
         /// </summary>
         public void Restart()
         {
-            if (!_collected && _world != null && _world.IsFinished)
+            if (!_collected && _readView != null && _readView.IsFinished)
             {
                 Settle();
             }
@@ -196,23 +186,15 @@ namespace AIFramework.Adapters.Unity.Battle
             CreateWorld();
         }
 
-        /// <summary>
-        /// 推进一句（"继续"按钮 / 自动播放）。
-        /// <para>
-        /// <b>不在这里判"现在能不能推进"</b>：Choice 节点必须选选项、End 节点与已结束状态都不接受
-        /// 推进语义，这些全由内核 <c>TryAdvance</c> 返回 false 表达；本类不做第二份校验，
-        /// 也就不可能与内核判出不同结果。返回 false 时状态一点没动，画面保持原样。
-        /// </para>
-        /// </summary>
         public void Advance()
         {
-            VisualNovelWorld? world = _world;
-            if (world == null || _collected)
+            IVisualNovelInput? input = _input;
+            if (input == null || _collected)
             {
                 return;
             }
 
-            if (!world.TryAdvance())
+            if (!input.TryAdvance())
             {
                 return;
             }
@@ -220,24 +202,15 @@ namespace AIFramework.Adapters.Unity.Battle
             AfterStateChanged();
         }
 
-        /// <summary>
-        /// 选择第 <paramref name="index"/> 个<b>可用</b>选项（序号与 HUD 按钮下标、
-        /// <c>IVisualNovelInput.TryChoose</c> 完全同序）。
-        /// <para>
-        /// 越界、条件不满足（防御分支）、非 Choice 节点、故事已结束——一律由内核返回 false
-        /// 且不改任何状态；本类只负责"没变就不结算、不重绘"。
-        /// </para>
-        /// </summary>
-        /// <param name="index">可用选项序号（0 基）。</param>
         public void Choose(int index)
         {
-            VisualNovelWorld? world = _world;
-            if (world == null || _collected)
+            IVisualNovelInput? input = _input;
+            if (input == null || _collected)
             {
                 return;
             }
 
-            if (!world.TryChoose(index))
+            if (!input.TryChoose(index))
             {
                 return;
             }
@@ -245,45 +218,21 @@ namespace AIFramework.Adapters.Unity.Battle
             AfterStateChanged();
         }
 
-        /// <summary>
-        /// 导出当前进度快照（4 个 int：节点 / 标记位 / 访问计数 / 结局 id）。
-        /// <para>
-        /// <b>无会话时返回"未开局"快照</b>（节点 0、标记 0、访问 0、结局 -1），而不是抛异常：
-        /// 存档调用方常在场景还没装配完成时先探一次，抛异常只会逼它写 try/catch。
-        /// 这份快照<b>不能</b>区分"未开局"与"刚开局停在节点 0"——两者对读档方是同一件事。
-        /// </para>
-        /// <para>
-        /// 快照只搬进度四元组：待发奖台账、发奖去重、累计时间、是否已结算都不迁移
-        /// （语义边界见内核 <c>TryRestoreState</c> 注释）。
-        /// </para>
-        /// </summary>
-        /// <returns>进度快照。</returns>
         public VisualNovelSaveState CaptureState()
         {
-            VisualNovelWorld? world = _world;
-            return world != null ? world.CaptureState() : new VisualNovelSaveState(0, 0, 0, -1);
+            IVisualNovelStatePort? port = _statePort;
+            return port != null ? port.CaptureState() : new VisualNovelSaveState(0, 0, 0, -1);
         }
 
-        /// <summary>
-        /// 从快照恢复进度。返回 false 表示<b>一个字段都没改</b>：无会话、已结算、
-        /// 或内核判定快照非法（节点不存在、访问计数为负、结局 id 与节点不自洽）。
-        /// <para>
-        /// <b>读档后同样要做"跳转节点自动跳过 + 渲染 + 结算"这一套收口</b>：快照可能正好落在
-        /// Jump 节点（画面上没有内容可看），也可能落在 End 节点（等价于"到达结局"）。
-        /// 后者会立刻结算一次；由于战利品台账不随快照迁移，<b>不会重复发放</b>读档点之前的物品。
-        /// </para>
-        /// </summary>
-        /// <param name="state">要恢复的快照。</param>
-        /// <returns>是否恢复成功。</returns>
         public bool Restore(in VisualNovelSaveState state)
         {
-            VisualNovelWorld? world = _world;
-            if (world == null || _collected)
+            IVisualNovelStatePort? port = _statePort;
+            if (port == null || _collected)
             {
                 return false;
             }
 
-            if (!world.TryRestoreState(in state))
+            if (!port.TryRestoreState(in state))
             {
                 return false;
             }
@@ -313,8 +262,9 @@ namespace AIFramework.Adapters.Unity.Battle
         /// </summary>
         private void Update()
         {
-            VisualNovelWorld? world = _world;
-            if (world == null || _collected)
+            IVisualNovelReadView? view = _readView;
+            IVisualNovelInput? input = _input;
+            if (view == null || input == null || _collected)
             {
                 return;
             }
@@ -322,9 +272,9 @@ namespace AIFramework.Adapters.Unity.Battle
             // Jump 节点没有内容可看：先跳过去（也顺带兜住"读档正好落在 Jump"的情况）。
             SkipJumps();
 
-            if (!world.IsFinished)
+            if (!view.IsFinished)
             {
-                TickAutoAdvance(world);
+                TickAutoAdvance(view, input);
             }
 
             RenderHud();
@@ -337,7 +287,9 @@ namespace AIFramework.Adapters.Unity.Battle
             UnsubscribeHud();
 
             _session = null;
-            _world = null;
+            _readView = null;
+            _input = null;
+            _statePort = null;
             _collected = true;
 
             AIFrameworkUnityHost? host = _host;
@@ -348,14 +300,6 @@ namespace AIFramework.Adapters.Unity.Battle
             }
         }
 
-        /// <summary>
-        /// 建（或重建）一局：构造内核 → 跳过起始 Jump → 首帧渲染。
-        /// <para>
-        /// <b>为什么不经过 <c>host.Sessions</c></b>：宿主只按 <see cref="GameplayKernelType"/> 建会话，
-        /// 而视觉小说没有枚举值（见类型注释）；这里直接构造，会话所有权从一开始就在本类手里，
-        /// 因此也不需要 <c>Release</c> 上一局——旧对象随字段替换被 GC。
-        /// </para>
-        /// </summary>
         private void CreateWorld()
         {
             AIFrameworkUnityHost? host = _host;
@@ -365,15 +309,36 @@ namespace AIFramework.Adapters.Unity.Battle
             }
 
             _session = null;
-            _world = null;
+            _readView = null;
+            _input = null;
+            _statePort = null;
             _collected = false;
             _autoTimer = 0f;
 
-            var init = new GameplayInitData(DefaultLevelId, randomSeed, SinglePlayerUnitCount);
-            var world = new VisualNovelWorld(in init, DemoScript);
+            if (host.Sessions.HasActiveSession)
+            {
+                host.Sessions.Release();
+            }
 
-            _session = world;
-            _world = world;
+            var init = new GameplayInitData(DefaultLevelId, randomSeed, SinglePlayerUnitCount);
+            IGameplaySession session = host.Sessions.Begin(
+                new GameplayCartridgeId("VisualNovel"),
+                in init,
+                new VisualNovelScriptPayload(DemoScript));
+            IVisualNovelReadView? readView = session as IVisualNovelReadView;
+            IVisualNovelInput? input = session as IVisualNovelInput;
+            if (readView == null || input == null)
+            {
+                host.Log.Error("[VisualNovel] 会话未实现 IVisualNovelReadView/IVisualNovelInput，本局已放弃。");
+                host.Sessions.Release();
+                _collected = true;
+                return;
+            }
+
+            _session = session;
+            _readView = readView;
+            _input = input;
+            _statePort = session as IVisualNovelStatePort;
 
             // 起始节点若是 Jump（剧本用跳转桩开场的情况），先落到真正的剧情节点再渲染；
             // 起手就是 End 的剧本（极端数据）同样要在这里就完成一次结算，不能等第一帧输入。
@@ -383,16 +348,11 @@ namespace AIFramework.Adapters.Unity.Battle
 
             host.Log.Info("[VisualNovel] 开局：场次=" + DefaultLevelId
                 + " 种子=" + randomSeed
-                + " 节点数=" + world.NodeCount
+                + " 节点数=" + readView.NodeCount
                 + " 结局数=" + DemoEndingCount
                 + " 自动播放=" + autoPlay);
         }
 
-        /// <summary>
-        /// 一次成功输入之后的统一收口：清自动播放计时器 → 跳过 Jump → 渲染 → 终局则结算。
-        /// <b>为什么只有一个入口</b>：<see cref="Advance"/> / <see cref="Choose"/> / <see cref="Restore"/>
-        /// 三条路径都必须走同一套收口，任何一条漏掉都会留下"停在 Jump 上"或"结局不结算"的暗坑。
-        /// </summary>
         private void AfterStateChanged()
         {
             _autoTimer = 0f;
@@ -401,18 +361,9 @@ namespace AIFramework.Adapters.Unity.Battle
             SettleIfFinished();
         }
 
-        /// <summary>
-        /// 自动播放：只对 Line 节点计时，到点推进一句。
-        /// <para>
-        /// <b>Choice 节点不计时也不推进</b>：选项是剧情决策，替玩家选等于篡改故事
-        /// （见 <see cref="autoPlay"/> 的注释）。计时器在非 Line 节点上归零，
-        /// 因此"选完选项后的第一句"总是完整停留 <see cref="autoAdvanceSeconds"/> 秒。
-        /// </para>
-        /// </summary>
-        /// <param name="world">当前会话。</param>
-        private void TickAutoAdvance(VisualNovelWorld world)
+        private void TickAutoAdvance(IVisualNovelReadView view, IVisualNovelInput input)
         {
-            if (!autoPlay || world.CurrentKind != VisualNovelNodeKind.Line)
+            if (!autoPlay || view.CurrentKind != VisualNovelNodeKind.Line)
             {
                 _autoTimer = 0f;
                 return;
@@ -425,7 +376,7 @@ namespace AIFramework.Adapters.Unity.Battle
             }
 
             _autoTimer = 0f;
-            if (!world.TryAdvance())
+            if (!input.TryAdvance())
             {
                 return;
             }
@@ -433,39 +384,31 @@ namespace AIFramework.Adapters.Unity.Battle
             SkipJumps();
         }
 
-        /// <summary>
-        /// 跳过连续的 Jump 节点（Jump 节点本身没有内容可看，<c>TryAdvance</c> 是它唯一的消费方式）。
-        /// <para>
-        /// <b>为什么要封顶</b>：剧本是外部数据，若若干个 Jump 首尾相接成环，无限循环会把整个编辑器
-        /// 卡死在 <c>Update</c> 里。上界取 <c>NodeCount</c>——任何<b>无环</b>跳跃链都不可能比节点数更长。
-        /// 真的撞上上界时本类只记一条警告并停在原地（不伪造状态、不强行结束），
-        /// 让人从日志里看到"剧本有 Jump 环"这个事实。
-        /// </para>
-        /// </summary>
         private void SkipJumps()
         {
-            VisualNovelWorld? world = _world;
+            IVisualNovelReadView? view = _readView;
+            IVisualNovelInput? input = _input;
             AIFrameworkUnityHost? host = _host;
-            if (world == null)
+            if (view == null || input == null)
             {
                 return;
             }
 
-            int budget = world.NodeCount;
-            while (!world.IsFinished && world.CurrentKind == VisualNovelNodeKind.Jump)
+            int budget = view.NodeCount;
+            while (!view.IsFinished && view.CurrentKind == VisualNovelNodeKind.Jump)
             {
                 if (budget-- <= 0)
                 {
                     if (host != null)
                     {
                         host.Log.Warn("[VisualNovel] Jump 链超过节点数上限（疑似剧本成环），已停在节点 "
-                            + world.CurrentNodeId + "。");
+                            + view.CurrentNodeId + "。");
                     }
 
                     return;
                 }
 
-                if (!world.TryAdvance())
+                if (!input.TryAdvance())
                 {
                     return;
                 }
@@ -476,18 +419,18 @@ namespace AIFramework.Adapters.Unity.Battle
         private void RenderHud()
         {
             VisualNovelHud? view = hud;
-            VisualNovelWorld? world = _world;
-            if (view != null && world != null)
+            IVisualNovelReadView? readView = _readView;
+            if (view != null && readView != null)
             {
-                view.Render(world, DemoEndingCount);
+                view.Render(readView, DemoEndingCount);
             }
         }
 
         /// <summary>终局才结算（未终局直接返回，避免在热路径上多判一次 <c>CollectResult</c> 的前置条件）。</summary>
         private void SettleIfFinished()
         {
-            VisualNovelWorld? world = _world;
-            if (world == null || _collected || !world.IsFinished)
+            IVisualNovelReadView? readView = _readView;
+            if (readView == null || _collected || !readView.IsFinished)
             {
                 return;
             }
@@ -495,29 +438,12 @@ namespace AIFramework.Adapters.Unity.Battle
             Settle();
         }
 
-        /// <summary>
-        /// 结算：<c>CollectResult</c> → 广播 <c>GameFinishedEvent</c> → 战利品入账 → HUD 显示结局。
-        /// <para>
-        /// <b>顺序不可换</b>：先广播"这局已结束"这个事实，再发奖，保证任务/成就类切片看到的结果
-        /// 与账本状态一致（反之会读到"已结束但物品还没到账"的中间态）。
-        /// </para>
-        /// <para>
-        /// <b>为什么广播用固定的 <see cref="DefaultLevelId"/></b>：它是这次"场次"的身份
-        /// （与 Tetris / BoardGame 的 <c>DefaultLevelId</c> 同义）；文字冒险没有多关卡，场次恒为 1，
-        /// 不把"内核回报的什么数"冒充成玩家选过的关卡。
-        /// </para>
-        /// <para>
-        /// <b>为什么逐条发 <see cref="GrantItemCommand"/></b>：战利品清单是内核结算报告里的事实，
-        /// 本类只负责翻译成发奖指令；<see cref="MetaReasonTags.GameLoot"/> 是因果日志的追溯标签。
-        /// 悬空 Line/Jump 收尾（<c>EndingId = -1</c>）按内核口径报非胜利，但仍然照发已进入节点的奖励。
-        /// </para>
-        /// </summary>
         private void Settle()
         {
             AIFrameworkUnityHost? host = _host;
             IGameplaySession? session = _session;
-            VisualNovelWorld? world = _world;
-            if (host == null || session == null || world == null || _collected)
+            IVisualNovelReadView? readView = _readView;
+            if (host == null || session == null || readView == null || _collected)
             {
                 return;
             }
@@ -529,7 +455,7 @@ namespace AIFramework.Adapters.Unity.Battle
             GameplayResult result;
             try
             {
-                result = session.CollectResult();
+                result = host.Sessions.EndAndCollect();
             }
             catch (InvalidOperationException exception)
             {
@@ -549,13 +475,13 @@ namespace AIFramework.Adapters.Unity.Battle
             VisualNovelHud? view = hud;
             if (view != null)
             {
-                view.ShowEnding(world.EndingId, result.IsVictory);
+                view.ShowEnding(readView.EndingId, result.IsVictory);
             }
 
             host.Log.Info("[VisualNovel] 结算：场次=" + DefaultLevelId
-                + " 结局=" + world.EndingId
+                + " 结局=" + readView.EndingId
                 + " 胜利=" + result.IsVictory
-                + " 进入节点=" + world.NodesVisited
+                + " 进入节点=" + readView.NodesVisited
                 + " 战利品条目=" + loots.Count);
         }
 
@@ -593,7 +519,7 @@ namespace AIFramework.Adapters.Unity.Battle
         /// </summary>
         private void HandleAdvanceClicked()
         {
-            if (_collected || (_world != null && _world.IsFinished))
+            if (_collected || (_readView != null && _readView.IsFinished))
             {
                 Restart();
                 return;

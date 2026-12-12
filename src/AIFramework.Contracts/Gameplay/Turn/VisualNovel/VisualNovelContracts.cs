@@ -135,6 +135,9 @@ namespace AIFramework.Contracts.Gameplay.Turn
     /// </summary>
     public interface IVisualNovelReadView
     {
+        /// <summary>当前剧本节点总数。</summary>
+        int NodeCount { get; }
+
         /// <summary>当前节点 id（构造后即起始节点；存档/读档恢复后为快照里的节点）。</summary>
         int CurrentNodeId { get; }
 
@@ -244,5 +247,31 @@ namespace AIFramework.Contracts.Gameplay.Turn
 
         /// <summary>保存时的结局 id；<c>-1</c> = 未结束。</summary>
         public int EndingId { get; }
+    }
+
+    /// <summary>视觉小说存档快照端口：用于适配层/存档系统读取与恢复进度。</summary>
+    public interface IVisualNovelStatePort
+    {
+        /// <summary>捕获当前进度快照。</summary>
+        VisualNovelSaveState CaptureState();
+
+        /// <summary>尝试恢复进度快照；非法或已结束返回 <c>false</c>。</summary>
+        bool TryRestoreState(in VisualNovelSaveState state);
+    }
+
+    /// <summary>视觉小说开局剧本负载，用于通过 <see cref="GameplaySessionRequest.Payload"/> 传入外部剧本。</summary>
+    public sealed class VisualNovelScriptPayload
+    {
+        public VisualNovelScriptPayload(VisualNovelNode[] script, int startNodeId = 0)
+        {
+            Script = script ?? throw new ArgumentNullException(nameof(script));
+            StartNodeId = startNodeId;
+        }
+
+        /// <summary>剧本节点数组。</summary>
+        public VisualNovelNode[] Script { get; }
+
+        /// <summary>起始节点 ID。</summary>
+        public int StartNodeId { get; }
     }
 }

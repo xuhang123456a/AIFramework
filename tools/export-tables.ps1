@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [switch]$Check,
     [string]$LubanDll
@@ -24,10 +24,23 @@ if (-not $LubanDll) {
                 throw 'Luban 发行包的 SHA-256 与固定版本不符。'
             }
 
-            if ($IsWindows) {
+            $sevenZipCmd = Get-Command 7z -ErrorAction SilentlyContinue
+            $sevenZipPath = if ($sevenZipCmd) {
+                $sevenZipCmd.Source
+            } elseif (Test-Path 'C:\Program Files\7-Zip\7z.exe') {
+                'C:\Program Files\7-Zip\7z.exe'
+            } elseif (Test-Path 'C:\Program Files (x86)\7-Zip\7z.exe') {
+                'C:\Program Files (x86)\7-Zip\7z.exe'
+            } else {
+                $null
+            }
+
+            if ($sevenZipPath) {
+                & $sevenZipPath x $archive "-o$extracted" -y | Out-Null
+            } elseif ($IsWindows) {
                 & tar.exe -xf $archive -C $extracted
             } else {
-                & 7z x $archive "-o$extracted" -y
+                throw '未找到 7z 解压工具，请安装 7-Zip 或通过 -LubanDll 指定本地 Luban。'
             }
             if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $extracted 'Luban/Luban.dll') -PathType Leaf)) {
                 throw 'Luban 发行包解压失败。'
@@ -48,7 +61,12 @@ $LubanDll = (Resolve-Path -LiteralPath $LubanDll).Path
 $vendor = Split-Path -Parent $LubanDll
 $runner = Join-Path $artifacts 'bin/LubanRunner/Debug/net10.0/LubanRunner.dll'
 $commandArgs = @('--luban', $runner)
-if ($Check) { $commandArgs += '--check' }
+if ($Check) {
+    $commandArgs += '--check'
+    $commandArgs += '--check-code'
+} else {
+    $commandArgs += '--gen-code'
+}
 
 Push-Location -LiteralPath $repo
 try {

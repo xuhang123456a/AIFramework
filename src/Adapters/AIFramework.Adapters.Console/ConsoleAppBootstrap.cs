@@ -151,7 +151,7 @@ namespace AIFramework.Adapters.Console
             RunStorageSmoke(signIn);
 
             RunLobbyDemo();
-            CartridgeShowcase.Run(_writer);
+            CartridgeShowcase.Run(_writer, _host);
             ConsoleServices.RunSelfCheck(_writer);
             PublishBattleFacts();
             WireGm();

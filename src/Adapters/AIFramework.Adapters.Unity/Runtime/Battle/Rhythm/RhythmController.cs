@@ -3,7 +3,6 @@ using System;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Gameplay.Turn;
 using AIFramework.Contracts.Meta;
-using AIFramework.Kernel.Turn.Rhythm;
 using UnityEngine;
 
 namespace AIFramework.Adapters.Unity.Battle
@@ -76,12 +75,8 @@ namespace AIFramework.Adapters.Unity.Battle
         /// 结算后置空，表示会话所有权已交还；重开时与 <see cref="_world"/> 一起替换。
         /// </summary>
         private IGameplaySession? _session;
-
-        /// <summary>
-        /// 同一局的具体类型：<c>AutoPlay</c> 开关与四个判定计数不在契约里，只有具体类型能读。
-        /// 结算后<b>保留</b>（HUD 要继续显示最终判定与准确率），重开时替换。
-        /// </summary>
-        private RhythmWorld? _world;
+        private IRhythmReadView? _readView;
+        private IRhythmInput? _input;
 
         /// <summary>本局是否已结算（<c>CollectResult</c> 只允许发生一次，用它兜住重入）。</summary>
         private bool _collected;
@@ -91,8 +86,8 @@ namespace AIFramework.Adapters.Unity.Battle
         {
             get
             {
-                RhythmWorld? world = _world;
-                return world != null ? world.SongTime : 0.0;
+                IRhythmReadView? view = _readView;
+                return view != null ? view.SongTime : 0.0;
             }
         }
 
@@ -101,8 +96,8 @@ namespace AIFramework.Adapters.Unity.Battle
         {
             get
             {
-                RhythmWorld? world = _world;
-                return world != null ? world.Combo : 0;
+                IRhythmReadView? view = _readView;
+                return view != null ? view.Combo : 0;
             }
         }
 
@@ -111,28 +106,14 @@ namespace AIFramework.Adapters.Unity.Battle
         {
             get
             {
-                RhythmWorld? world = _world;
-                return world != null ? world.Accuracy : 0.0;
+                IRhythmReadView? view = _readView;
+                return view != null ? view.Accuracy : 0.0;
             }
         }
 
-        /// <summary>
-        /// 重开一局：换一个全新的 <see cref="RhythmWorld"/>（等价于"再来一次"）。
-        /// <para>
-        /// <b>为什么必须重建而不是"清空"</b>：内核在 <c>CollectResult</c> 之后把会话所有权交还，
-        /// <c>Tick</c>/<c>Hit</c> 全部冻结；只有重新构造才能真正回到初始局面。
-        /// </para>
-        /// <para>
-        /// <b>为什么先补一次结算</b>：按钮回调来自 <c>EventSystem</c>（也是 MonoBehaviour），它的
-        /// <c>Update</c> 可能排在本类的 <c>Update</c> 之前。若刚好落在"曲终但还没结算"的那一帧，
-        /// 直接重建会把这一局的 <c>GameFinishedEvent</c> 与战利品静默吞掉。判定已结束就先走
-        /// <see cref="Finish"/>（它有 <c>_collected</c> 兜底，绝不会结算两次），再重建。
-        /// </para>
-        /// <para>局中调用同样安全：旧局还没结算就直接丢弃（纯内存对象，没有原生资源）。</para>
-        /// </summary>
         public void Restart()
         {
-            if (!_collected && _world != null && _world.IsFinished)
+            if (!_collected && _readView != null && _readView.IsFinished)
             {
                 Finish();
             }
@@ -140,39 +121,23 @@ namespace AIFramework.Adapters.Unity.Battle
             CreateWorld();
         }
 
-        /// <summary>
-        /// 在 0..3 号轨道上击打一次。返回的判定不在这里消费：HUD 每帧从只读视图里读真实判定，
-        /// 适配层再存一份就会变成"第二套账本"。
-        /// <para>
-        /// 越界轨道、空轨道、对局结束后调用都是安全的：内核按"空击"处理（只断连击，不消耗音符），
-        /// 本类不做额外校验，避免把同一份规则抄两遍。
-        /// </para>
-        /// </summary>
-        /// <param name="lane">轨道下标（0..3）。</param>
         public void HitLane(int lane)
         {
-            RhythmWorld? world = _world;
-            if (world != null)
+            IRhythmInput? input = _input;
+            if (input != null)
             {
-                world.Hit(lane);
+                input.Hit(lane);
             }
         }
 
-        /// <summary>
-        /// 切换自动演奏：只翻 <see cref="RhythmWorld.AutoPlay"/>，不重建对局（内核允许运行中切换）。
-        /// <para>
-        /// <b>为什么不需要重启</b>：AutoPlay 只是"下一次 <c>Tick</c> 要不要替你打点"的开关，
-        /// 判定链路、计数与连击都走同一条路径；关掉之后玩家点轨道按钮就是手动演奏。
-        /// </para>
-        /// </summary>
         public void ToggleAutoPlay()
         {
             autoPlay = !autoPlay;
 
-            RhythmWorld? world = _world;
-            if (world != null)
+            IRhythmInput? input = _input;
+            if (input != null)
             {
-                world.AutoPlay = autoPlay;
+                input.AutoPlay = autoPlay;
             }
 
             AIFrameworkUnityHost? host = _host;
@@ -204,13 +169,13 @@ namespace AIFramework.Adapters.Unity.Battle
         private void Update()
         {
             IGameplaySession? session = _session;
-            RhythmWorld? world = _world;
-            if (session == null || world == null)
+            IRhythmInput? input = _input;
+            if (session == null || input == null)
             {
                 return;
             }
 
-            world.Tick(EffectiveDeltaSeconds());
+            input.Tick(EffectiveDeltaSeconds());
 
             RenderHud();
 
@@ -226,7 +191,8 @@ namespace AIFramework.Adapters.Unity.Battle
             UnsubscribeHud();
 
             _session = null;
-            _world = null;
+            _readView = null;
+            _input = null;
             _collected = true;
 
             AIFrameworkUnityHost? host = _host;
@@ -237,14 +203,6 @@ namespace AIFramework.Adapters.Unity.Battle
             }
         }
 
-        /// <summary>
-        /// 建（或重建）一局：构造内核 → 应用 <c>autoPlay</c> → 首帧渲染。
-        /// <para>
-        /// <b>为什么不经过 <c>host.Sessions</c></b>：宿主只按 <see cref="GameplayKernelType"/> 建会话，
-        /// 而 Rhythm 没有枚举值（见类型注释）；这里直接构造，会话所有权从一开始就在本类手里，
-        /// 因此也不需要 <c>Release</c> 上一局——旧对象随字段替换被 GC。
-        /// </para>
-        /// </summary>
         private void CreateWorld()
         {
             AIFrameworkUnityHost? host = _host;
@@ -254,43 +212,50 @@ namespace AIFramework.Adapters.Unity.Battle
             }
 
             _session = null;
-            _world = null;
+            _readView = null;
+            _input = null;
             _collected = false;
 
-            var init = new GameplayInitData(levelId, randomSeed, SinglePlayerUnitCount);
-            var world = new RhythmWorld(in init);
-            world.AutoPlay = autoPlay;
+            if (host.Sessions.HasActiveSession)
+            {
+                host.Sessions.Release();
+            }
 
-            _session = world;
-            _world = world;
+            var init = new GameplayInitData(levelId, randomSeed, SinglePlayerUnitCount);
+            IGameplaySession session = host.Sessions.Begin(
+                new GameplayCartridgeId("Rhythm"),
+                in init,
+                new RhythmLaunchOptions(autoPlay));
+            IRhythmReadView? readView = session as IRhythmReadView;
+            IRhythmInput? input = session as IRhythmInput;
+            if (readView == null || input == null)
+            {
+                host.Log.Error("[Rhythm] 会话未实现 IRhythmReadView/IRhythmInput，本局已放弃。");
+                host.Sessions.Release();
+                _collected = true;
+                return;
+            }
+
+            _session = session;
+            _readView = readView;
+            _input = input;
 
             RenderHud();
 
             host.Log.Info("[Rhythm] 开局：场次=" + levelId
-                + " 谱面=" + world.LevelId
-                + " 音符=" + world.NoteCount
-                + " 曲长=" + world.SongLengthSeconds + "s"
+                + " 谱面=" + readView.LevelId
+                + " 音符=" + readView.NoteCount
+                + " 曲长=" + readView.SongLengthSeconds + "s"
                 + " 种子=" + randomSeed
-                + " 自动演奏=" + world.AutoPlay);
+                + " 自动演奏=" + input.AutoPlay);
         }
 
-        /// <summary>
-        /// 结算：<c>CollectResult</c> → 广播 <c>GameFinishedEvent</c> → 战利品入账 → HUD 显示结果。
-        /// <para>
-        /// <b>顺序不可换</b>：先广播"这局已结束"这个事实，再发奖，保证任务/成就类切片看到的结果
-        /// 与账本状态一致（反之会读到"已结束但物品还没到账"的中间态）。
-        /// </para>
-        /// <para>
-        /// <b>为什么广播用配置的 <c>levelId</c></b>：它是这次"场次"的身份（与 Tetris 的
-        /// <c>DefaultLevelId</c> 同义）；内核夹取后的谱面 ID 只进日志，不冒充玩家选的关卡。
-        /// </para>
-        /// </summary>
         private void Finish()
         {
             AIFrameworkUnityHost? host = _host;
             IGameplaySession? session = _session;
-            RhythmWorld? world = _world;
-            if (host == null || session == null || world == null || _collected)
+            IRhythmReadView? readView = _readView;
+            if (host == null || session == null || readView == null || _collected)
             {
                 return;
             }
@@ -299,15 +264,15 @@ namespace AIFramework.Adapters.Unity.Battle
             _collected = true;
             _session = null;
 
-            RhythmJudgement best = BestJudgement(world);
-            double accuracy = world.Accuracy;
-            int chartId = world.LevelId;
-            int maxCombo = world.MaxCombo;
+            RhythmJudgement best = BestJudgement(readView);
+            double accuracy = readView.Accuracy;
+            int chartId = readView.LevelId;
+            int maxCombo = readView.MaxCombo;
 
             GameplayResult result;
             try
             {
-                result = session.CollectResult();
+                result = host.Sessions.EndAndCollect();
             }
             catch (InvalidOperationException exception)
             {
@@ -382,36 +347,26 @@ namespace AIFramework.Adapters.Unity.Battle
         private void RenderHud()
         {
             RhythmHud? view = hud;
-            RhythmWorld? world = _world;
-            if (view != null && world != null)
+            IRhythmReadView? readView = _readView;
+            if (view != null && readView != null)
             {
-                view.Render(world);
+                view.Render(readView);
             }
         }
 
-        /// <summary>
-        /// 本局"最佳判定"：四个计数里数值最小的那个判定（Perfect &lt; Great &lt; Good &lt; Miss）。
-        /// <para>
-        /// <b>为什么由适配层算而不是内核报</b>：它是"本局出现过的最好判定"这种纯展示口径，
-        /// 不进 <see cref="GameplayResult"/>；内核只提供四个计数，谁展示谁决定怎么解读。
-        /// 四种判定一个都没有时（理论上只会在 0 音符谱面出现）报 Miss，避免把空局说成 Perfect。
-        /// </para>
-        /// </summary>
-        /// <param name="world">已结束的对局。</param>
-        /// <returns>本局最佳判定。</returns>
-        private static RhythmJudgement BestJudgement(RhythmWorld world)
+        private static RhythmJudgement BestJudgement(IRhythmReadView readView)
         {
-            if (world.PerfectCount > 0)
+            if (readView.PerfectCount > 0)
             {
                 return RhythmJudgement.Perfect;
             }
 
-            if (world.GreatCount > 0)
+            if (readView.GreatCount > 0)
             {
                 return RhythmJudgement.Great;
             }
 
-            if (world.GoodCount > 0)
+            if (readView.GoodCount > 0)
             {
                 return RhythmJudgement.Good;
             }

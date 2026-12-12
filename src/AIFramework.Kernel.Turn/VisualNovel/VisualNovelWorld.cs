@@ -55,7 +55,7 @@ namespace AIFramework.Kernel.Turn.VisualNovel
     /// 构造期对剧本做了防御性拷贝，运行期外部改原数组也影响不到已开始的会话。
     /// </para>
     /// </summary>
-    public sealed class VisualNovelWorld : IGameplaySession, IVisualNovelReadView, IVisualNovelInput
+    public sealed class VisualNovelWorld : IGameplaySession, IVisualNovelReadView, IVisualNovelInput, IVisualNovelStatePort
     {
         /// <summary>校验并索引过的剧本（运行期只按序号取节点）。</summary>
         private readonly VisualNovelScript _script;

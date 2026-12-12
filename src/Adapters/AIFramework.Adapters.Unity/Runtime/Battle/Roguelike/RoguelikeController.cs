@@ -3,7 +3,6 @@ using System;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Gameplay.Turn;
 using AIFramework.Contracts.Meta;
-using AIFramework.Kernel.Turn.Roguelike;
 using UnityEngine;
 
 namespace AIFramework.Adapters.Unity.Battle
@@ -81,12 +80,8 @@ namespace AIFramework.Adapters.Unity.Battle
         /// 结算后置空，表示会话所有权已交还；重开时与 <see cref="_world"/> 一起替换。
         /// </summary>
         private IGameplaySession? _session;
-
-        /// <summary>
-        /// 同一轮 run 的具体类型：<c>BattlesWon</c> 这类累计值不在契约里，只有具体类型能读。
-        /// 结算后<b>保留</b>（HUD 与公开属性要继续显示最终读数），重开时替换。
-        /// </summary>
-        private RoguelikeWorld? _world;
+        private IRoguelikeReadView? _readView;
+        private IRoguelikeInput? _input;
 
         /// <summary>本局是否已结算（<c>CollectResult</c> 只允许发生一次，用它兜住重入）。</summary>
         private bool _collected;
@@ -99,8 +94,8 @@ namespace AIFramework.Adapters.Unity.Battle
         {
             get
             {
-                RoguelikeWorld? world = _world;
-                return world != null ? world.PlayerHp : 0;
+                IRoguelikeReadView? view = _readView;
+                return view != null ? view.PlayerHp : 0;
             }
         }
 
@@ -109,8 +104,8 @@ namespace AIFramework.Adapters.Unity.Battle
         {
             get
             {
-                RoguelikeWorld? world = _world;
-                return world != null ? world.EnemyHp : 0;
+                IRoguelikeReadView? view = _readView;
+                return view != null ? view.EnemyHp : 0;
             }
         }
 
@@ -119,31 +114,15 @@ namespace AIFramework.Adapters.Unity.Battle
         {
             get
             {
-                RoguelikeWorld? world = _world;
-                return world != null && world.IsRunOver;
+                IRoguelikeReadView? view = _readView;
+                return view != null && view.IsRunOver;
             }
         }
 
-        /// <summary>
-        /// 重开一轮：换一个全新的 <see cref="RoguelikeWorld"/>（等价于"再来一轮"）。
-        /// <para>
-        /// <b>为什么必须重建而不是调 <c>world.Restart()</c></b>：内核在 <c>CollectResult</c> 之后把会话
-        /// 所有权交还，<c>Restart</c> 从此为空操作（见 <see cref="RoguelikeWorld.Restart"/> 注释），
-        /// 只有重新构造才能真正回到初始局面；重建同时把 <c>BattlesWon</c> 这类累计诊断值归零，
-        /// 让结算文案里的"胜场"始终是<b>本轮</b>的胜场。
-        /// </para>
-        /// <para>
-        /// <b>为什么先补一次结算</b>：按钮回调来自 <c>EventSystem</c>（也是 MonoBehaviour），它的
-        /// <c>Update</c> 可能排在本类的 <c>Update</c> 之前。若刚好落在"run 结束但还没结算"的那一帧，
-        /// 直接重建会把这一轮的 <c>GameFinishedEvent</c> 与战利品静默吞掉。已结束就先走
-        /// <see cref="Finish"/>（它有 <c>_collected</c> 兜底，绝不会结算两次），再重建。
-        /// </para>
-        /// <para>局中调用同样安全：旧局还没结算就直接丢弃（纯内存对象，没有原生资源）。</para>
-        /// </summary>
         public void Restart()
         {
-            RoguelikeWorld? world = _world;
-            if (!_collected && world != null && world.IsRunOver)
+            IRoguelikeReadView? view = _readView;
+            if (!_collected && view != null && view.IsRunOver)
             {
                 Finish();
             }
@@ -151,43 +130,30 @@ namespace AIFramework.Adapters.Unity.Battle
             CreateWorld();
         }
 
-        /// <summary>
-        /// 前进到下一层。能否前进（run 已结束 / 正在战斗 / 已到最后一层）由内核判定并返回 <c>false</c>，
-        /// 本类不做额外校验——否则就是第二套规则。
-        /// </summary>
         public void EnterNextNode()
         {
-            RoguelikeWorld? world = _world;
-            if (world != null)
+            IRoguelikeInput? input = _input;
+            if (input != null)
             {
-                world.TryEnterNextNode();
+                input.TryEnterNextNode();
             }
         }
 
-        /// <summary>
-        /// 打出第 <paramref name="handIndex"/> 张手牌。越界索引、能量不足、战斗外、run 结束后调用都安全：
-        /// 内核返回 <c>false</c> 且不改任何状态。
-        /// </summary>
-        /// <param name="handIndex">手牌下标（0..HandCount-1）。</param>
         public void PlayCard(int handIndex)
         {
-            RoguelikeWorld? world = _world;
-            if (world != null)
+            IRoguelikeInput? input = _input;
+            if (input != null)
             {
-                world.TryPlayCard(handIndex);
+                input.TryPlayCard(handIndex);
             }
         }
 
-        /// <summary>
-        /// 结束本回合：敌人攻击（先由格挡吸收）→ 清空手牌 → 重抽 → 能量重置，全部由内核结算。
-        /// 战斗外或 run 结束后调用是空操作。
-        /// </summary>
         public void EndTurn()
         {
-            RoguelikeWorld? world = _world;
-            if (world != null)
+            IRoguelikeInput? input = _input;
+            if (input != null)
             {
-                world.EndBattleTurn();
+                input.EndBattleTurn();
             }
         }
 
@@ -213,8 +179,9 @@ namespace AIFramework.Adapters.Unity.Battle
         private void Update()
         {
             IGameplaySession? session = _session;
-            RoguelikeWorld? world = _world;
-            if (session == null || world == null)
+            IRoguelikeReadView? view = _readView;
+            IRoguelikeInput? input = _input;
+            if (session == null || view == null || input == null)
             {
                 return;
             }
@@ -222,13 +189,13 @@ namespace AIFramework.Adapters.Unity.Battle
             // 回合制内核忽略 deltaSeconds，只累计推演步数；喂帧时间是为了让 StepCount 读起来像"跑了多久"。
             session.Step(Time.deltaTime);
 
-            if (!_collected && autoPlay && !world.IsRunOver)
+            if (!_collected && autoPlay && !view.IsRunOver)
             {
                 _autoPlayTimer += Time.deltaTime;
                 if (_autoPlayTimer >= AutoPlayStepSeconds)
                 {
                     _autoPlayTimer = 0f;
-                    RunAutoPlayStep(world);
+                    RunAutoPlayStep(view, input);
                 }
             }
 
@@ -246,7 +213,8 @@ namespace AIFramework.Adapters.Unity.Battle
             UnsubscribeHud();
 
             _session = null;
-            _world = null;
+            _readView = null;
+            _input = null;
             _collected = true;
 
             AIFrameworkUnityHost? host = _host;
@@ -257,14 +225,6 @@ namespace AIFramework.Adapters.Unity.Battle
             }
         }
 
-        /// <summary>
-        /// 建（或重建）一轮 run：构造内核 → 首帧渲染。
-        /// <para>
-        /// <b>为什么不经过 <c>host.Sessions</c></b>：宿主只按 <see cref="GameplayKernelType"/> 建会话，
-        /// 而肉鸽没有枚举值（见类型注释）；这里直接构造，会话所有权从一开始就在本类手里，
-        /// 因此也不需要 <c>Release</c> 上一轮——旧对象随字段替换被 GC。
-        /// </para>
-        /// </summary>
         private void CreateWorld()
         {
             AIFrameworkUnityHost? host = _host;
@@ -274,81 +234,77 @@ namespace AIFramework.Adapters.Unity.Battle
             }
 
             _session = null;
-            _world = null;
+            _readView = null;
+            _input = null;
             _collected = false;
             _autoPlayTimer = 0f;
 
-            var init = new GameplayInitData(DefaultLevelId, randomSeed, SinglePlayerUnitCount);
-            var world = new RoguelikeWorld(in init);
+            if (host.Sessions.HasActiveSession)
+            {
+                host.Sessions.Release();
+            }
 
-            _session = world;
-            _world = world;
+            var init = new GameplayInitData(DefaultLevelId, randomSeed, SinglePlayerUnitCount);
+            IGameplaySession session = host.Sessions.Begin(new GameplayCartridgeId("Roguelike"), in init);
+            IRoguelikeReadView? readView = session as IRoguelikeReadView;
+            IRoguelikeInput? input = session as IRoguelikeInput;
+            if (readView == null || input == null)
+            {
+                host.Log.Error("[Roguelike] 会话未实现 IRoguelikeReadView/IRoguelikeInput，本局已放弃。");
+                host.Sessions.Release();
+                _collected = true;
+                return;
+            }
+
+            _session = session;
+            _readView = readView;
+            _input = input;
 
             RenderHud();
 
             host.Log.Info("[Roguelike] 开局：场次=" + DefaultLevelId
                 + " 种子=" + randomSeed
-                + " 节点数=" + world.NodeCount
-                + " 初始卡组=" + world.DeckSize
+                + " 节点数=" + readView.NodeCount
+                + " 初始卡组=" + readView.DeckSize
                 + " 自动演示=" + autoPlay);
         }
 
-        /// <summary>
-        /// 自动演示的一个动作（每 <see cref="AutoPlayStepSeconds"/> 秒一次，绝不在一帧里刷完）：
-        /// 不在战斗就前进一层；战斗中打出"付得起的最高费用牌"；一张都打不出就结束回合。
-        /// <para>
-        /// <b>为什么"最贵"而不是"伤害最高"</b>：费用是内核给的强度口径（2 费的重击/铁壁强于 1 费的打击/防御），
-        /// 用费用排序不需要在适配层复算任何牌面规则；同费用时依次比伤害、格挡，最后取小下标，保证可复现。
-        /// </para>
-        /// <para>
-        /// <b>为什么会终止</b>：每次动作要么消耗能量（手牌减少）、要么清空手牌重抽、要么推进地图，
-        /// 内核对这些动作都有硬上限（手牌 5 张、能量 3、地图 8 层）；真正卡住的唯一形态是
-        /// "活下来的僵持"，那是内核数值问题，不该由 UI 层编一个回合上限去掩盖。
-        /// </para>
-        /// </summary>
-        /// <param name="world">当前 run。</param>
-        private static void RunAutoPlayStep(RoguelikeWorld world)
+        private static void RunAutoPlayStep(IRoguelikeReadView view, IRoguelikeInput input)
         {
-            if (world.IsRunOver)
+            if (view.IsRunOver)
             {
                 return;
             }
 
-            if (!world.InBattle)
+            if (!view.InBattle)
             {
-                world.TryEnterNextNode();
+                input.TryEnterNextNode();
                 return;
             }
 
-            int cardIndex = FindMostExpensivePlayableCard(world);
+            int cardIndex = FindMostExpensivePlayableCard(view);
             if (cardIndex >= 0)
             {
-                world.TryPlayCard(cardIndex);
+                input.TryPlayCard(cardIndex);
                 return;
             }
 
-            world.EndBattleTurn();
+            input.EndBattleTurn();
         }
 
-        /// <summary>
-        /// 挑出"付得起的最高费用牌"；同费用依次比伤害、格挡，最后取小下标。
-        /// 费用为负或超过剩余能量的牌内核会拒绝打出，这里提前跳过（否则永远选不出一张能打的牌）。
-        /// </summary>
-        /// <param name="world">当前 run（调用方保证在战斗中）。</param>
-        /// <returns>手牌下标；一张都付不起时返回 <c>-1</c>。</returns>
-        private static int FindMostExpensivePlayableCard(RoguelikeWorld world)
+        private static int FindMostExpensivePlayableCard(IRoguelikeReadView view)
         {
             int best = -1;
             int bestCost = 0;
             int bestDamage = 0;
             int bestBlock = 0;
 
-            int handCount = world.HandCount;
-            int energy = world.Energy;
+            int handCount = view.HandCount;
+            int energy = view.Energy;
 
             for (int i = 0; i < handCount; i++)
             {
-                RoguelikeCardView card = world.GetHandCard(i);
+                RoguelikeCardView card = view.GetHandCard(i);
                 if (card.Cost < 0 || card.Cost > energy)
                 {
                     continue;
@@ -386,8 +342,8 @@ namespace AIFramework.Adapters.Unity.Battle
         {
             AIFrameworkUnityHost? host = _host;
             IGameplaySession? session = _session;
-            RoguelikeWorld? world = _world;
-            if (host == null || session == null || world == null || _collected)
+            IRoguelikeReadView? readView = _readView;
+            if (host == null || session == null || readView == null || _collected)
             {
                 return;
             }
@@ -396,13 +352,13 @@ namespace AIFramework.Adapters.Unity.Battle
             _collected = true;
             _session = null;
 
-            int battlesWon = world.BattlesWon;
-            int depth = world.Depth;
+            int battlesWon = readView.BattlesWon;
+            int depth = readView.Depth;
 
             GameplayResult result;
             try
             {
-                result = session.CollectResult();
+                result = host.Sessions.EndAndCollect();
             }
             catch (InvalidOperationException exception)
             {
@@ -495,10 +451,10 @@ namespace AIFramework.Adapters.Unity.Battle
         private void RenderHud()
         {
             RoguelikeHud? view = hud;
-            RoguelikeWorld? world = _world;
-            if (view != null && world != null)
+            IRoguelikeReadView? readView = _readView;
+            if (view != null && readView != null)
             {
-                view.Render(world);
+                view.Render(readView);
             }
         }
     }

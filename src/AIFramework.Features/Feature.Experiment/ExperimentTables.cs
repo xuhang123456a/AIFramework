@@ -1,7 +1,6 @@
 #nullable enable
 using System;
 using System.IO;
-using System.Text;
 using AIFramework.Contracts.Ports;
 
 namespace AIFramework.Features.Experiment
@@ -73,19 +72,6 @@ namespace AIFramework.Features.Experiment
         /// <summary>子表名（与 <c>tables/TbExperiment.json</c> 的 <c>table</c> 字段一致）。</summary>
         private const string TableNameValue = "TbExperiment";
 
-        /// <summary>头部：<c>[int32 rowCount]</c>。</summary>
-        private const int HeaderBytes = 4;
-
-        /// <summary>单个 int32 字段宽度（小端）。</summary>
-        private const int Int32Bytes = 4;
-
-        /// <summary>
-        /// 一行至少可读的字节数：<c>experimentId</c>(4) + key 长度前缀(4) + key 体(0..) +
-        /// <c>variantA/variantB/trafficPercent/enabled</c>(16) = 24。
-        /// key 体按 0 字节算，好让"key 为空"走到专门的空 key 报错，而不是被截断前置检查抢先挡掉。
-        /// </summary>
-        private const int MinRowBytes = Int32Bytes * 6;
-
         /// <summary>B 组流量下界（0 = 全 A）。</summary>
         private const int MinTrafficPercent = 0;
 
@@ -138,34 +124,17 @@ namespace AIFramework.Features.Experiment
 
         private static ExperimentDef[] Parse(byte[] payload)
         {
-            if (payload.Length < HeaderBytes)
+            TbExperimentRow[] rawRows = TbExperimentReader.Parse(payload);
+            ExperimentDef[] rows = new ExperimentDef[rawRows.Length];
+            for (int i = 0; i < rawRows.Length; i++)
             {
-                throw new InvalidDataException("实验子表头部长度不足 " + HeaderBytes + " 字节。");
-            }
-
-            PayloadReader reader = new PayloadReader(payload);
-            int rowCount = reader.ReadInt32("rowCount");
-            if (rowCount < 0)
-            {
-                throw new InvalidDataException("实验子表 rowCount 为负：" + rowCount + "。");
-            }
-
-            // 先把"声明行数 × 单行最小字节"和剩余字节比一遍，避免畸形头部触发超大分配。
-            if ((long)rowCount * MinRowBytes > reader.Remaining)
-            {
-                throw new InvalidDataException(
-                    "实验子表声明 " + rowCount + " 行，但只剩 " + reader.Remaining + " 字节，字节流被截断。");
-            }
-
-            ExperimentDef[] rows = new ExperimentDef[rowCount];
-            for (int i = 0; i < rowCount; i++)
-            {
-                int experimentId = reader.ReadInt32("experimentId");
-                string key = reader.ReadUtf8("key");
-                int variantA = reader.ReadInt32("variantA");
-                int variantB = reader.ReadInt32("variantB");
-                int trafficPercent = reader.ReadInt32("trafficPercent");
-                int enabled = reader.ReadInt32("enabled");
+                TbExperimentRow raw = rawRows[i];
+                int experimentId = raw.ExperimentId;
+                string key = raw.Key;
+                int variantA = raw.VariantA;
+                int variantB = raw.VariantB;
+                int trafficPercent = raw.TrafficPercent;
+                int enabled = raw.Enabled;
 
                 if (experimentId <= 0)
                 {
@@ -220,77 +189,7 @@ namespace AIFramework.Features.Experiment
                     enabled == 1);
             }
 
-            if (reader.Remaining != 0)
-            {
-                throw new InvalidDataException(
-                    "实验子表尾部残留 " + reader.Remaining + " 字节，声明行数与字节流长度不符。");
-            }
-
             return rows;
-        }
-
-        /// <summary>
-        /// 小端字节流游标：每次读取都做越界检查，越界统一转 <see cref="InvalidDataException"/>。
-        /// 只在构造期使用（允许分配），因此不做零分配优化。
-        /// </summary>
-        private sealed class PayloadReader
-        {
-            private readonly byte[] _payload;
-            private int _offset;
-
-            internal PayloadReader(byte[] payload)
-            {
-                _payload = payload;
-                _offset = 0;
-            }
-
-            /// <summary>尚未读取的字节数。</summary>
-            internal int Remaining
-            {
-                get { return _payload.Length - _offset; }
-            }
-
-            /// <summary>读一个小端 int32；不足 4 字节即判定截断。</summary>
-            /// <param name="fieldName">字段名，仅用于异常消息。</param>
-            internal int ReadInt32(string fieldName)
-            {
-                if (Remaining < Int32Bytes)
-                {
-                    throw new InvalidDataException(
-                        "实验子表读取 " + fieldName + " 时字节流已截断：偏移 " + _offset
-                        + "，剩余 " + Remaining + " 字节。");
-                }
-
-                int value = _payload[_offset]
-                    | (_payload[_offset + 1] << 8)
-                    | (_payload[_offset + 2] << 16)
-                    | (_payload[_offset + 3] << 24);
-                _offset += Int32Bytes;
-                return value;
-            }
-
-            /// <summary>读"长度前缀 + UTF-8 字节"的 string；负长度或超出剩余字节即判定非法。</summary>
-            /// <param name="fieldName">字段名，仅用于异常消息。</param>
-            internal string ReadUtf8(string fieldName)
-            {
-                int length = ReadInt32(fieldName + "Len");
-                if (length < 0)
-                {
-                    throw new InvalidDataException(
-                        "实验子表 " + fieldName + " 长度为负：" + length + "。");
-                }
-
-                if (length > Remaining)
-                {
-                    throw new InvalidDataException(
-                        "实验子表读取 " + fieldName + " 时字节流已截断：声明 " + length
-                        + " 字节，剩余 " + Remaining + " 字节。");
-                }
-
-                string text = Encoding.UTF8.GetString(_payload, _offset, length);
-                _offset += length;
-                return text;
-            }
         }
     }
 }

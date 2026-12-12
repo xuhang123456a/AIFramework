@@ -320,6 +320,210 @@ namespace AIFramework.Core.Tests.Cqe
             Assert.Equal(1100, handler.CallCount);
         }
 
+        [Fact]
+        public void Unsubscribe_RemovesHandlerAndDecrementsSubscriberCount()
+        {
+            CqeBus bus = new CqeBus();
+            List<int> order = new List<int>();
+            OrderingEventHandler first = new OrderingEventHandler(order, 1);
+            OrderingEventHandler second = new OrderingEventHandler(order, 2);
+
+            bus.Subscribe(first);
+            bus.Subscribe(second);
+            Assert.Equal(2, bus.SubscriberCount);
+
+            Assert.True(bus.Unsubscribe(first));
+            Assert.Equal(1, bus.SubscriberCount);
+            Assert.False(bus.Unsubscribe(first));
+            Assert.Equal(1, bus.SubscriberCount);
+
+            ScreenChangedEvent evt = new ScreenChangedEvent(10);
+            bus.Publish(in evt);
+
+            Assert.Equal(new[] { 2 }, order);
+            Assert.Equal(0, first.CallCount);
+            Assert.Equal(1, second.CallCount);
+        }
+
+        [Fact]
+        public void Unsubscribe_NullHandler_ThrowsArgumentNullException()
+        {
+            CqeBus bus = new CqeBus();
+
+            Assert.Throws<ArgumentNullException>(() => bus.Unsubscribe<ScreenChangedEvent>(null!));
+        }
+
+        [Fact]
+        public void Unsubscribe_DuplicateRegistration_RemovesEarliestOccurrenceOnce()
+        {
+            CqeBus bus = new CqeBus();
+            List<int> order = new List<int>();
+            OrderingEventHandler repeated = new OrderingEventHandler(order, 1);
+            OrderingEventHandler middle = new OrderingEventHandler(order, 2);
+
+            bus.Subscribe(repeated);
+            bus.Subscribe(middle);
+            bus.Subscribe(repeated);
+            Assert.Equal(3, bus.SubscriberCount);
+
+            Assert.True(bus.Unsubscribe(repeated));
+            Assert.Equal(2, bus.SubscriberCount);
+
+            ScreenChangedEvent evt = new ScreenChangedEvent(5);
+            bus.Publish(in evt);
+
+            Assert.Equal(new[] { 2, 1 }, order);
+            Assert.Equal(1, repeated.CallCount);
+            Assert.Equal(1, middle.CallCount);
+        }
+
+        [Fact]
+        public void Unsubscribe_DuringPublish_SkipsRemovedSubsequentHandlerAndCompactsAfterDispatch()
+        {
+            CqeBus bus = new CqeBus();
+            List<int> order = new List<int>();
+            OrderingEventHandler second = new OrderingEventHandler(order, 2);
+            OrderingEventHandler third = new OrderingEventHandler(order, 3);
+            OrderingEventHandler addedDuringPublish = new OrderingEventHandler(order, 4);
+
+            IEventHandler<ScreenChangedEvent>? self = null;
+            DelegateEventHandler first = new DelegateEventHandler(_ =>
+            {
+                order.Add(1);
+                Assert.True(bus.Unsubscribe(self!));
+                Assert.True(bus.Unsubscribe(second));
+                bus.Subscribe(addedDuringPublish);
+            });
+            self = first;
+
+            bus.Subscribe(first);
+            bus.Subscribe(second);
+            bus.Subscribe(third);
+
+            ScreenChangedEvent evt = new ScreenChangedEvent(7);
+            bus.Publish(in evt);
+
+            Assert.Equal(new[] { 1, 3 }, order);
+            Assert.Equal(0, second.CallCount);
+            Assert.Equal(1, third.CallCount);
+            Assert.Equal(0, addedDuringPublish.CallCount);
+            Assert.Equal(2, bus.SubscriberCount);
+
+            order.Clear();
+            bus.Publish(in evt);
+            Assert.Equal(new[] { 3, 4 }, order);
+        }
+
+        [Fact]
+        public void Unsubscribe_DuringThrowingPublish_RestoresDispatchDepthAndCompacts()
+        {
+            CqeBus bus = new CqeBus();
+            List<int> order = new List<int>();
+            OrderingEventHandler survivor = new OrderingEventHandler(order, 2);
+
+            DelegateEventHandler throwing = new DelegateEventHandler(_ =>
+            {
+                bus.Unsubscribe(survivor);
+                throw new InvalidOperationException("boom");
+            });
+
+            bus.Subscribe(throwing);
+            bus.Subscribe(survivor);
+
+            ScreenChangedEvent evt = new ScreenChangedEvent(1);
+            Assert.Throws<InvalidOperationException>(() => bus.Publish(in evt));
+            Assert.Equal(1, bus.SubscriberCount);
+
+            Assert.True(bus.Unsubscribe(throwing));
+            Assert.Equal(0, bus.SubscriberCount);
+
+            bus.Subscribe(survivor);
+            bus.Publish(in evt);
+            Assert.Equal(new[] { 2 }, order);
+        }
+
+        [Fact]
+        public void CqeSubscription_Dispose_IsIdempotentAndUnsubscribes()
+        {
+            CqeBus bus = new CqeBus();
+            CountingEventHandler handler = new CountingEventHandler();
+
+            CqeEventSubscription<ScreenChangedEvent> subscription = CqeSubscription.Subscribe(bus, handler);
+            Assert.True(subscription.IsActive);
+            Assert.Equal(1, bus.SubscriberCount);
+
+            ScreenChangedEvent evt = new ScreenChangedEvent(1);
+            bus.Publish(in evt);
+            Assert.Equal(1, handler.CallCount);
+
+            subscription.Dispose();
+            Assert.False(subscription.IsActive);
+            Assert.Equal(0, bus.SubscriberCount);
+
+            // 幂等二次 Dispose 不影响再次手动订阅后的新订阅。
+            bus.Subscribe(handler);
+            subscription.Dispose();
+            Assert.Equal(1, bus.SubscriberCount);
+
+            bus.Publish(in evt);
+            Assert.Equal(2, handler.CallCount);
+        }
+
+        [Fact]
+        public void PublishAndUnsubscribe_WarmedUp_AllocatesNothingOnHeap()
+        {
+            CqeBus bus = new CqeBus();
+            CountingEventHandler handler = new CountingEventHandler();
+            ScreenChangedEvent evt = new ScreenChangedEvent(9);
+
+            // 预热：扩容到稳定容量并完成 JIT。
+            for (int i = 0; i < 64; i++)
+            {
+                bus.Subscribe(handler);
+                bus.Publish(in evt);
+                bus.Unsubscribe(handler);
+            }
+
+            long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 500; i++)
+            {
+                bus.Subscribe(handler);
+                bus.Publish(in evt);
+                bus.Unsubscribe(handler);
+            }
+
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
+            _output.WriteLine("CqeBus Subscribe+Publish+Unsubscribe x500 allocated bytes = " + allocated);
+
+            Assert.Equal(0L, allocated);
+            Assert.Equal(564, handler.CallCount);
+        }
+
+        private sealed class DelegateEventHandler : IEventHandler<ScreenChangedEvent>
+        {
+            private readonly Action<ScreenChangedEvent> _callback;
+
+            public DelegateEventHandler(Action<ScreenChangedEvent> callback)
+            {
+                _callback = callback;
+            }
+
+            public void Handle(in ScreenChangedEvent evt)
+            {
+                _callback(evt);
+            }
+        }
+
+        private sealed class CountingEventHandler : IEventHandler<ScreenChangedEvent>
+        {
+            public int CallCount;
+
+            public void Handle(in ScreenChangedEvent evt)
+            {
+                CallCount++;
+            }
+        }
+
         // ── 辅助方法 ────────────────────────────────────────────────────
 
         private static void SendUnregistered(CqeBus bus, in DamageCommand command)

@@ -339,6 +339,12 @@ namespace AIFramework.Features.Tests.ReplayBrowser
                 where TEvent : struct, IEvent
             {
             }
+
+            public bool Unsubscribe<TEvent>(IEventHandler<TEvent> handler)
+                where TEvent : struct, IEvent
+            {
+                return false;
+            }
         }
     }
 }

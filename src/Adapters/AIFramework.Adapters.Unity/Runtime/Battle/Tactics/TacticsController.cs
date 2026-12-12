@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Gameplay.Turn;
 using AIFramework.Contracts.Meta;
-using AIFramework.Kernel.Turn.Tactics;
 using UnityEngine;
 
 namespace AIFramework.Adapters.Unity.Battle
@@ -123,17 +122,10 @@ namespace AIFramework.Adapters.Unity.Battle
         /// </summary>
         private IGameplaySession? _session;
 
-        /// <summary>
-        /// 同一局的具体类型。<see cref="ITacticsReadView"/> 里没有 <c>SelectedUnitId</c> 与
-        /// <c>VictoryTeam</c>，而"选中高亮"和"胜方文案"都要用它们；结算后<b>保留</b>
-        /// （HUD 要继续显示最终盘面），重开时替换。
-        /// </summary>
-        private TacticsWorld? _world;
-
-        /// <summary>只读视图（与 <see cref="_world"/> 同一对象，单独留一份是为了表达"这里只用读面"）。</summary>
+        /// <summary>只读视图。</summary>
         private ITacticsReadView? _readView;
 
-        /// <summary>输入端口（与 <see cref="_world"/> 同一对象）。</summary>
+        /// <summary>输入端口。</summary>
         private ITacticsInput? _input;
 
         /// <summary>本局是否已结算（<c>CollectResult</c> 只允许发生一次，用它兜住重入）。</summary>
@@ -169,8 +161,8 @@ namespace AIFramework.Adapters.Unity.Battle
         {
             get
             {
-                TacticsWorld? world = _world;
-                return world != null ? world.VictoryTeam : NoUnitId;
+                ITacticsReadView? view = _readView;
+                return view != null ? view.VictoryTeam : NoUnitId;
             }
         }
 
@@ -179,30 +171,15 @@ namespace AIFramework.Adapters.Unity.Battle
         {
             get
             {
-                TacticsWorld? world = _world;
-                return world != null && world.IsFinished;
+                ITacticsReadView? view = _readView;
+                return view != null && view.IsFinished;
             }
         }
 
-        /// <summary>
-        /// 重开一局：换一个全新的 <see cref="TacticsWorld"/>（等价于"再来一次"）。
-        /// <para>
-        /// <b>为什么必须重建而不是"清盘"</b>：内核在 <c>CollectResult</c> 之后把会话所有权交还，
-        /// <c>TrySelect</c> / <c>TryMove</c> / <c>TryAttack</c> / <c>EndTurn</c> 全部冻结；
-        /// 只有重新构造才能真正回到初始局面。旧对象是纯内存的，随字段替换被 GC，没有原生资源要回收。
-        /// </para>
-        /// <para>
-        /// <b>为什么先补一次结算</b>：按钮回调来自 <c>EventSystem</c>（也是 MonoBehaviour），它的
-        /// <c>Update</c> 可能排在本类的 <c>Update</c> 之前。若刚好落在"已终局但还没结算"的那一帧，
-        /// 直接重建会把这一局的 <c>GameFinishedEvent</c> 与战利品静默吞掉。终局就先走
-        /// <see cref="Settle"/>（它有 <c>_collected</c> 兜底，绝不会结算两次），再重建。
-        /// </para>
-        /// <para>局中调用同样安全：旧局还没结算就直接丢弃，不会出现两个会话同时活着。</para>
-        /// </summary>
         public void Restart()
         {
-            TacticsWorld? world = _world;
-            if (!_collected && world != null && world.IsFinished)
+            ITacticsReadView? view = _readView;
+            if (!_collected && view != null && view.IsFinished)
             {
                 Settle();
             }
@@ -210,21 +187,11 @@ namespace AIFramework.Adapters.Unity.Battle
             CreateWorld();
         }
 
-        /// <summary>
-        /// 选中一个单位（玩家单位 = 选中/取消选中；敌方单位 = 什么都不发生）。
-        /// <b>合法性全交给内核</b>：非当前阵营、已阵亡、对局结束一律由
-        /// <see cref="ITacticsInput.TrySelect"/> 返回 false，本类不做第二份校验。
-        /// <para>
-        /// <b>重复选中同一单位会取消选中</b>——这是内核契约（"再传一次即取消"），HUD 的
-        /// <c>OnUnitClicked</c> 因此天然支持"点自己选中的棋子取消高亮"。
-        /// </para>
-        /// </summary>
-        /// <param name="unitId">要选中的单位 ID（玩家单位 1..3）。</param>
         public void SelectUnit(int unitId)
         {
-            TacticsWorld? world = _world;
+            ITacticsReadView? view = _readView;
             ITacticsInput? input = _input;
-            if (world == null || input == null || _collected || world.IsFinished)
+            if (view == null || input == null || _collected || view.IsFinished)
             {
                 return;
             }
@@ -234,23 +201,15 @@ namespace AIFramework.Adapters.Unity.Battle
                 return;
             }
 
-            _selectedUnitId = world.SelectedUnitId;
+            _selectedUnitId = view.SelectedUnitId;
             RenderHud();
         }
 
-        /// <summary>
-        /// 把 <paramref name="unitId"/> 移动到 (x, y)。<b>不在这里判合法性</b>：界内、空格、移动力、
-        /// 四邻路径可达、当前阵营、对局是否结束——一律由 <see cref="ITacticsInput.TryMove"/> 决定，
-        /// 被拒时什么都不改。
-        /// </summary>
-        /// <param name="unitId">要移动的单位 ID。</param>
-        /// <param name="x">目标列（0..7，向右）。</param>
-        /// <param name="y">目标行（0..7，向上；0 是玩家底线）。</param>
         public void MoveTo(int unitId, int x, int y)
         {
-            TacticsWorld? world = _world;
+            ITacticsReadView? view = _readView;
             ITacticsInput? input = _input;
-            if (world == null || input == null || _collected || world.IsFinished)
+            if (view == null || input == null || _collected || view.IsFinished)
             {
                 return;
             }
@@ -260,24 +219,16 @@ namespace AIFramework.Adapters.Unity.Battle
                 return;
             }
 
-            // 移动不改变选中（内核注释明确"选中只是 UI 提示"），但仍同步一次：
-            // 万一将来内核改成"移动即清选中"，HUD 也不会显示一个过期的 ID。
-            _selectedUnitId = world.SelectedUnitId;
+            _selectedUnitId = view.SelectedUnitId;
             RenderHud();
             SettleIfFinished();
         }
 
-        /// <summary>
-        /// 用 <paramref name="attackerId"/> 攻击 <paramref name="targetId"/>。
-        /// 攻程、阵营、存活与否全部由内核判定；命中扣血、目标阵亡移除、胜负刷新也都在内核里。
-        /// </summary>
-        /// <param name="attackerId">攻方单位 ID（必须是当前阵营）。</param>
-        /// <param name="targetId">目标单位 ID（必须敌对阵营且在攻程内）。</param>
         public void Attack(int attackerId, int targetId)
         {
-            TacticsWorld? world = _world;
+            ITacticsReadView? view = _readView;
             ITacticsInput? input = _input;
-            if (world == null || input == null || _collected || world.IsFinished)
+            if (view == null || input == null || _collected || view.IsFinished)
             {
                 return;
             }
@@ -287,21 +238,17 @@ namespace AIFramework.Adapters.Unity.Battle
                 return;
             }
 
-            // 内核在"被打死的正好是选中单位"时会自己清掉选中，这里必须重新同步，否则 HUD 会高亮一个死人。
-            _selectedUnitId = world.SelectedUnitId;
+            _selectedUnitId = view.SelectedUnitId;
             RenderHud();
             SettleIfFinished();
         }
 
-        /// <summary>
-        /// 结束玩家回合：内核跑完敌方 AI 并推进回合序号（<b>同步完成，不会分帧</b>），
-        /// 之后补一次 <see cref="IGameplaySession.Step"/> 计数、清空"本回合已行动"集合并刷新 HUD。
-        /// </summary>
         public void EndTurn()
         {
-            TacticsWorld? world = _world;
+            IGameplaySession? session = _session;
+            ITacticsReadView? view = _readView;
             ITacticsInput? input = _input;
-            if (world == null || input == null || _collected || world.IsFinished)
+            if (session == null || view == null || input == null || _collected || view.IsFinished)
             {
                 return;
             }
@@ -309,9 +256,9 @@ namespace AIFramework.Adapters.Unity.Battle
             input.EndTurn();
 
             // 回合制 Step 只计数：它既不是"敌方回合的动画"，也不会改变任何状态，纯为结算报告的 StepCount 口径。
-            world.Step(SingleStepDeltaSeconds);
+            session.Step(SingleStepDeltaSeconds);
 
-            _selectedUnitId = world.SelectedUnitId;
+            _selectedUnitId = view.SelectedUnitId;
             _actedUnitIds.Clear();
             RenderHud();
             SettleIfFinished();
@@ -338,14 +285,14 @@ namespace AIFramework.Adapters.Unity.Battle
         /// </summary>
         private void Update()
         {
-            TacticsWorld? world = _world;
-            if (world == null || _collected)
+            ITacticsReadView? view = _readView;
+            if (view == null || _collected)
             {
                 return;
             }
 
             // 结算不受 autoPlay 影响：手动模式下由点击驱动的终局同样要广播与发奖。
-            if (world.IsFinished)
+            if (view.IsFinished)
             {
                 SettleIfFinished();
                 return;
@@ -377,7 +324,6 @@ namespace AIFramework.Adapters.Unity.Battle
             UnsubscribeHud();
 
             _session = null;
-            _world = null;
             _readView = null;
             _input = null;
             _actedUnitIds.Clear();
@@ -408,7 +354,6 @@ namespace AIFramework.Adapters.Unity.Battle
             }
 
             _session = null;
-            _world = null;
             _readView = null;
             _input = null;
             _collected = false;
@@ -416,63 +361,67 @@ namespace AIFramework.Adapters.Unity.Battle
             _selectedUnitId = NoUnitId;
             _actedUnitIds.Clear();
 
-            var init = new GameplayInitData(DefaultLevelId, randomSeed, unitCount);
-            var world = new TacticsWorld(in init);
+            if (host.Sessions.HasActiveSession)
+            {
+                host.Sessions.Release();
+            }
 
-            _session = world;
-            _world = world;
-            _readView = world;
-            _input = world;
+            var init = new GameplayInitData(DefaultLevelId, randomSeed, unitCount);
+            IGameplaySession session = host.Sessions.Begin(new GameplayCartridgeId("Tactics"), in init);
+            ITacticsReadView? readView = session as ITacticsReadView;
+            ITacticsInput? input = session as ITacticsInput;
+            if (readView == null || input == null)
+            {
+                host.Log.Error("[Tactics] 会话未实现 ITacticsReadView/ITacticsInput，本局已放弃。");
+                host.Sessions.Release();
+                _collected = true;
+                return;
+            }
+
+            _session = session;
+            _readView = readView;
+            _input = input;
 
             RenderHud();
 
             host.Log.Info("[Tactics] 开局：场次=" + DefaultLevelId
                 + " 种子=" + randomSeed
                 + " 玩家单位=" + unitCount + "（内核夹在 1..3）"
-                + " 棋盘=" + world.Width + "×" + world.Height
+                + " 棋盘=" + readView.Width + "×" + readView.Height
                 + " 自动演示=" + autoPlay
                 + " 节拍秒=" + EffectiveAutoStepSeconds());
         }
 
-        /// <summary>
-        /// 自动演示走一步：优先"打得到的就先打"，否则"朝最近敌人走一格"；
-        /// 三个玩家单位都动过就结束回合（由内核跑敌方）。
-        /// </summary>
         private void AutoStepOnce()
         {
-            TacticsWorld? world = _world;
-            if (world == null || world.IsFinished)
+            ITacticsReadView? view = _readView;
+            ITacticsInput? input = _input;
+            if (view == null || input == null || view.IsFinished)
             {
                 return;
             }
 
             // 稳态下 EndTurn 返回后阵营恒为玩家；这里挡一下，"敌方回合中"绝不下手。
-            if (world.CurrentTeam != PlayerTeam)
+            if (view.CurrentTeam != PlayerTeam)
             {
                 return;
             }
 
-            int unitId = NextIdlePlayerUnit(world);
+            int unitId = NextIdlePlayerUnit(view);
             if (unitId == NoUnitId)
             {
                 EndTurn();
                 return;
             }
 
-            ActWith(world, unitId);
+            ActWith(view, input, unitId);
         }
 
-        /// <summary>
-        /// 取第一个"本回合还没行动过"的存活玩家单位（按 <see cref="ITacticsReadView.GetUnit"/> 的 index 序，
-        /// 即单位表的稳定顺序，确定性）；全动过返回 <see cref="NoUnitId"/>。
-        /// </summary>
-        /// <param name="world">当前对局。</param>
-        /// <returns>单位 ID，或 <see cref="NoUnitId"/>。</returns>
-        private int NextIdlePlayerUnit(TacticsWorld world)
+        private int NextIdlePlayerUnit(ITacticsReadView view)
         {
-            for (int i = 0; i < world.UnitCount; i++)
+            for (int i = 0; i < view.UnitCount; i++)
             {
-                TacticsUnitView unit = world.GetUnit(i);
+                TacticsUnitView unit = view.GetUnit(i);
                 if (unit.Team != PlayerTeam)
                 {
                     continue;
@@ -489,19 +438,10 @@ namespace AIFramework.Adapters.Unity.Battle
             return NoUnitId;
         }
 
-        /// <summary>
-        /// 让一个玩家单位行动一次：选中 → 找最近敌人 → 攻程内就打，否则走一格 → 标记"本回合已行动"。
-        /// <para>
-        /// <b>为什么无论成败都要标记</b>：不标记的话，一个被堵死的单位会让自动演示在同一格上反复重试，
-        /// 看起来像卡死；标记后它本回合不再动，回合照常推进，最坏情况由内核的回合上限判平局。
-        /// </para>
-        /// </summary>
-        /// <param name="world">当前对局。</param>
-        /// <param name="unitId">要行动的单位 ID。</param>
-        private void ActWith(TacticsWorld world, int unitId)
+        private void ActWith(ITacticsReadView view, ITacticsInput input, int unitId)
         {
             TacticsUnitView actor;
-            if (!TryGetUnit(world, unitId, out actor))
+            if (!TryGetUnit(view, unitId, out actor))
             {
                 MarkActed(unitId);
                 return;
@@ -510,12 +450,12 @@ namespace AIFramework.Adapters.Unity.Battle
             // 选中只为让 HUD 高亮"现在轮到谁"；内核的 TrySelect 对同一 ID 是取消选中，故先比对。
             if (_selectedUnitId != unitId)
             {
-                world.TrySelect(unitId);
-                _selectedUnitId = world.SelectedUnitId;
+                input.TrySelect(unitId);
+                _selectedUnitId = view.SelectedUnitId;
             }
 
             TacticsUnitView enemy;
-            if (!TryFindNearestEnemy(world, in actor, out enemy))
+            if (!TryFindNearestEnemy(view, in actor, out enemy))
             {
                 // 没有敌人还活着 → 内核应该已经判结束；兜底不抛异常。
                 MarkActed(unitId);
@@ -524,66 +464,42 @@ namespace AIFramework.Adapters.Unity.Battle
 
             if (Manhattan(actor.X, actor.Y, enemy.X, enemy.Y) <= actor.AttackRange)
             {
-                world.TryAttack(unitId, enemy.UnitId);
+                input.TryAttack(unitId, enemy.UnitId);
                 MarkActed(unitId);
-                _selectedUnitId = world.SelectedUnitId;
+                _selectedUnitId = view.SelectedUnitId;
                 return;
             }
 
-            TryStepToward(world, in actor, in enemy);
+            TryStepToward(view, input, in actor, in enemy);
             MarkActed(unitId);
-            _selectedUnitId = world.SelectedUnitId;
+            _selectedUnitId = view.SelectedUnitId;
         }
 
-        /// <summary>
-        /// 朝最近敌人走一格：在四邻里挑一个<b>能缩短与目标曼哈顿距离且为空格</b>的格子提交
-        /// <see cref="ITacticsInput.TryMove"/>；找不到（被围死 / 越界）就原地不动。
-        /// <para>
-        /// <b>为什么先试上下再试左右</b>：双方分别出生在 <c>y = 0</c> 与 <c>y = Height-1</c>，
-        /// 主战场是纵向对冲；平局时优先纵向能让队形不散开（横向只会绕远）。
-        /// </para>
-        /// <para>
-        /// <b>为什么不自己判"能不能到"</b>：四邻可达性由内核 BFS 判定；本类只提交相邻一格，
-        /// 距离 1 一定在移动力内，但"提交并看返回值"才是唯一不会与内核分叉的写法。
-        /// </para>
-        /// </summary>
-        /// <param name="world">当前对局。</param>
-        /// <param name="actor">行动单位快照。</param>
-        /// <param name="enemy">最近敌人快照。</param>
-        /// <returns>是否真的移动成功。</returns>
-        private static bool TryStepToward(TacticsWorld world, in TacticsUnitView actor, in TacticsUnitView enemy)
+        private static bool TryStepToward(
+            ITacticsReadView view,
+            ITacticsInput input,
+            in TacticsUnitView actor,
+            in TacticsUnitView enemy)
         {
             int bestDistance = Manhattan(actor.X, actor.Y, enemy.X, enemy.Y);
             int bestX = NoUnitId;
             int bestY = NoUnitId;
 
-            ConsiderCell(world, actor.X, actor.Y + 1, enemy.X, enemy.Y, ref bestDistance, ref bestX, ref bestY);
-            ConsiderCell(world, actor.X, actor.Y - 1, enemy.X, enemy.Y, ref bestDistance, ref bestX, ref bestY);
-            ConsiderCell(world, actor.X + 1, actor.Y, enemy.X, enemy.Y, ref bestDistance, ref bestX, ref bestY);
-            ConsiderCell(world, actor.X - 1, actor.Y, enemy.X, enemy.Y, ref bestDistance, ref bestX, ref bestY);
+            ConsiderCell(view, actor.X, actor.Y + 1, enemy.X, enemy.Y, ref bestDistance, ref bestX, ref bestY);
+            ConsiderCell(view, actor.X, actor.Y - 1, enemy.X, enemy.Y, ref bestDistance, ref bestX, ref bestY);
+            ConsiderCell(view, actor.X + 1, actor.Y, enemy.X, enemy.Y, ref bestDistance, ref bestX, ref bestY);
+            ConsiderCell(view, actor.X - 1, actor.Y, enemy.X, enemy.Y, ref bestDistance, ref bestX, ref bestY);
 
             if (bestX == NoUnitId)
             {
                 return false;
             }
 
-            return world.TryMove(actor.UnitId, bestX, bestY);
+            return input.TryMove(actor.UnitId, bestX, bestY);
         }
 
-        /// <summary>
-        /// 评估一个候选格：越界 / 被占 / 不比当前最优更近就跳过。
-        /// <b>只收严格更近</b>：这样"第一个在平局里出现的格子"胜出，策略因此完全确定（同局面必得同一步）。
-        /// </summary>
-        /// <param name="world">当前对局。</param>
-        /// <param name="x">候选列。</param>
-        /// <param name="y">候选行。</param>
-        /// <param name="enemyX">目标敌人列。</param>
-        /// <param name="enemyY">目标敌人行。</param>
-        /// <param name="bestDistance">当前最优距离（会被更新）。</param>
-        /// <param name="bestX">当前最优列（会被更新）。</param>
-        /// <param name="bestY">当前最优行（会被更新）。</param>
         private static void ConsiderCell(
-            TacticsWorld world,
+            ITacticsReadView view,
             int x,
             int y,
             int enemyX,
@@ -592,12 +508,12 @@ namespace AIFramework.Adapters.Unity.Battle
             ref int bestX,
             ref int bestY)
         {
-            if (x < 0 || x >= world.Width || y < 0 || y >= world.Height)
+            if (x < 0 || x >= view.Width || y < 0 || y >= view.Height)
             {
                 return;
             }
 
-            if (world.UnitAt(x, y) >= 0)
+            if (view.UnitAt(x, y) >= 0)
             {
                 return;
             }
@@ -613,16 +529,11 @@ namespace AIFramework.Adapters.Unity.Battle
             bestY = y;
         }
 
-        /// <summary>按稳定 ID 取单位快照（<see cref="ITacticsReadView.GetUnit"/> 收的是 index，会因阵亡前移）。</summary>
-        /// <param name="world">当前对局。</param>
-        /// <param name="unitId">单位 ID。</param>
-        /// <param name="unit">取到的快照。</param>
-        /// <returns>是否找到。</returns>
-        private static bool TryGetUnit(TacticsWorld world, int unitId, out TacticsUnitView unit)
+        private static bool TryGetUnit(ITacticsReadView view, int unitId, out TacticsUnitView unit)
         {
-            for (int i = 0; i < world.UnitCount; i++)
+            for (int i = 0; i < view.UnitCount; i++)
             {
-                TacticsUnitView candidate = world.GetUnit(i);
+                TacticsUnitView candidate = view.GetUnit(i);
                 if (candidate.UnitId == unitId)
                 {
                     unit = candidate;
@@ -634,23 +545,15 @@ namespace AIFramework.Adapters.Unity.Battle
             return false;
         }
 
-        /// <summary>
-        /// 找离 <paramref name="actor"/> 曼哈顿最近的敌方单位；<b>同距离取 UnitId 更小者</b>
-        /// （与内核 <c>TacticsAi</c> "取 index 更小者"同样确定，只是这里换成了稳定 ID）。
-        /// </summary>
-        /// <param name="world">当前对局。</param>
-        /// <param name="actor">行动单位快照。</param>
-        /// <param name="enemy">最近的敌人快照。</param>
-        /// <returns>是否存在活着的敌人。</returns>
-        private static bool TryFindNearestEnemy(TacticsWorld world, in TacticsUnitView actor, out TacticsUnitView enemy)
+        private static bool TryFindNearestEnemy(ITacticsReadView view, in TacticsUnitView actor, out TacticsUnitView enemy)
         {
             bool found = false;
             int bestDistance = int.MaxValue;
             enemy = default;
 
-            for (int i = 0; i < world.UnitCount; i++)
+            for (int i = 0; i < view.UnitCount; i++)
             {
-                TacticsUnitView candidate = world.GetUnit(i);
+                TacticsUnitView candidate = view.GetUnit(i);
                 if (candidate.Team != EnemyTeam)
                 {
                     continue;
@@ -748,14 +651,14 @@ namespace AIFramework.Adapters.Unity.Battle
         /// <param name="unitId">被点单位的稳定 ID。</param>
         private void HandleUnitClicked(int unitId)
         {
-            TacticsWorld? world = _world;
-            if (world == null)
+            ITacticsReadView? view = _readView;
+            if (view == null)
             {
                 return;
             }
 
             TacticsUnitView unit;
-            if (!TryGetUnit(world, unitId, out unit))
+            if (!TryGetUnit(view, unitId, out unit))
             {
                 return;
             }
@@ -803,8 +706,8 @@ namespace AIFramework.Adapters.Unity.Battle
         /// <summary>终局才结算（未终局直接返回，避免在热路径上多判一次 <c>CollectResult</c> 的前置条件）。</summary>
         private void SettleIfFinished()
         {
-            TacticsWorld? world = _world;
-            if (world == null || _collected || !world.IsFinished)
+            ITacticsReadView? readView = _readView;
+            if (readView == null || _collected || !readView.IsFinished)
             {
                 return;
             }
@@ -812,23 +715,12 @@ namespace AIFramework.Adapters.Unity.Battle
             Settle();
         }
 
-        /// <summary>
-        /// 结算：<c>CollectResult</c> → 广播 <see cref="GameFinishedEvent"/> → 战利品入账 → HUD 显示结果。
-        /// <para>
-        /// <b>顺序不可换</b>：先广播"这局已结束"这个事实，再发奖，保证任务/成就类切片看到的结果
-        /// 与账本状态一致（反之会读到"已结束但物品还没到账"的中间态）。
-        /// </para>
-        /// <para>
-        /// <b>为什么广播 <see cref="GameplayKernelType.Turn"/></b>：战棋就是 Turn 卡带的一个会话，
-        /// 主板只认"回合制玩法结束了、玩家胜没胜"；为了它新增枚举值会逼存档协议与装配层同步扩容。
-        /// </para>
-        /// </summary>
         private void Settle()
         {
             AIFrameworkUnityHost? host = _host;
             IGameplaySession? session = _session;
-            TacticsWorld? world = _world;
-            if (host == null || session == null || world == null || _collected)
+            ITacticsReadView? readView = _readView;
+            if (host == null || session == null || readView == null || _collected)
             {
                 return;
             }
@@ -840,7 +732,7 @@ namespace AIFramework.Adapters.Unity.Battle
             GameplayResult result;
             try
             {
-                result = session.CollectResult();
+                result = host.Sessions.EndAndCollect();
             }
             catch (InvalidOperationException exception)
             {
@@ -860,13 +752,13 @@ namespace AIFramework.Adapters.Unity.Battle
             TacticsHud? view = hud;
             if (view != null)
             {
-                view.ShowResult(result.IsVictory, world.VictoryTeam);
+                view.ShowResult(result.IsVictory, readView.VictoryTeam);
             }
 
             host.Log.Info("[Tactics] 结算：场次=" + DefaultLevelId
                 + " 胜负=" + result.IsVictory
-                + " 胜方=" + world.VictoryTeam
-                + " 回合=" + world.TurnIndex
+                + " 胜方=" + readView.VictoryTeam
+                + " 回合=" + readView.TurnIndex
                 + " 步数=" + result.StepCount
                 + " 玩家存活=" + result.RemainingUnits
                 + " 战利品条目=" + loots.Count);

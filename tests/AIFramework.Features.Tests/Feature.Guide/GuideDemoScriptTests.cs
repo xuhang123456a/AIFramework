@@ -269,6 +269,12 @@ namespace AIFramework.Features.Tests.Guide
                 where TEvent : struct, IEvent
             {
             }
+
+            public bool Unsubscribe<TEvent>(IEventHandler<TEvent> handler)
+                where TEvent : struct, IEvent
+            {
+                return false;
+            }
         }
     }
 }

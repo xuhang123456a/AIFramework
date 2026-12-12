@@ -17,8 +17,6 @@ namespace AIFramework.Features.Merge
     public sealed class MergeTables
     {
         private const string TableNameValue = "TbMergeItem";
-        private const int HeaderBytes = 4;
-        private const int RowBytes = 12;
 
         private readonly MergeItemDef[] _rows;
 
@@ -86,27 +84,16 @@ namespace AIFramework.Features.Merge
 
         private static MergeItemDef[] Parse(byte[] payload)
         {
-            if (payload.Length < HeaderBytes)
-            {
-                throw new InvalidDataException("合成子表头部长度不足 4 字节。");
-            }
-
-            int rowCount = ReadInt32LittleEndian(payload, 0);
-            long expectedLength = HeaderBytes + ((long)rowCount * RowBytes);
-            if (rowCount < 0 || payload.Length != expectedLength)
-            {
-                throw new InvalidDataException(
-                    "合成子表长度 " + payload.Length + " 与声明行数 " + rowCount + " 不符，期望 " + expectedLength + " 字节。");
-            }
-
+            TbMergeItemRow[] rawRows = TbMergeItemReader.Parse(payload);
+            int rowCount = rawRows.Length;
             MergeItemDef[] rows = new MergeItemDef[rowCount];
             HashSet<int> seenLevels = new HashSet<int>();
             for (int i = 0; i < rowCount; i++)
             {
-                int offset = HeaderBytes + (i * RowBytes);
-                int level = ReadInt32LittleEndian(payload, offset);
-                int itemId = ReadInt32LittleEndian(payload, offset + 4);
-                int sellGold = ReadInt32LittleEndian(payload, offset + 8);
+                TbMergeItemRow raw = rawRows[i];
+                int level = raw.Level;
+                int itemId = raw.ItemId;
+                int sellGold = raw.SellGold;
 
                 if (level <= 0)
                 {
@@ -143,15 +130,6 @@ namespace AIFramework.Features.Merge
             }
 
             return rows;
-        }
-
-        private static int ReadInt32LittleEndian(byte[] payload, int offset)
-        {
-            int value = payload[offset]
-                | (payload[offset + 1] << 8)
-                | (payload[offset + 2] << 16)
-                | (payload[offset + 3] << 24);
-            return value;
         }
     }
 }

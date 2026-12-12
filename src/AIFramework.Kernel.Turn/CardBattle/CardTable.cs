@@ -55,9 +55,6 @@ namespace AIFramework.Kernel.Turn.CardBattle
         /// <summary>子表名：Phase 1 全仓约定 <c>表名</c> 与 <c>&lt;资源根&gt;/&lt;表名&gt;.bin</c> 对齐。</summary>
         internal const string TableNameValue = "TbCard";
 
-        private const int HeaderBytes = 4;
-        private const int RowBytes = 20;
-
         /// <summary>
         /// 内置默认牌库（无 loader 时使用）：斩击 ×3、防御 ×3、重击 ×2、小刀 ×2，共 10 张。
         /// </summary>
@@ -117,22 +114,11 @@ namespace AIFramework.Kernel.Turn.CardBattle
 
         private static CardDefinition[] Parse(byte[] payload)
         {
-            if (payload.Length < HeaderBytes)
-            {
-                throw new InvalidDataException("卡牌子表头部长度不足 4 字节，实际 " + payload.Length + " 字节。");
-            }
-
-            int rowCount = ReadInt32LittleEndian(payload, 0);
+            TbCardRow[] rawRows = TbCardReader.Parse(payload);
+            int rowCount = rawRows.Length;
             if (rowCount == 0)
             {
                 throw new InvalidOperationException("卡牌子表 '" + TableNameValue + "' 行数为 0，卡牌战斗拒绝启用。");
-            }
-
-            long expectedLength = HeaderBytes + ((long)rowCount * RowBytes);
-            if (payload.Length != expectedLength)
-            {
-                throw new InvalidDataException(
-                    "卡牌子表长度 " + payload.Length + " 与声明行数 " + rowCount + " 不符，期望 " + expectedLength + " 字节。");
             }
 
             CardDefinition[] rows = new CardDefinition[rowCount];
@@ -142,12 +128,12 @@ namespace AIFramework.Kernel.Turn.CardBattle
 
             for (int i = 0; i < rowCount; i++)
             {
-                int offset = HeaderBytes + (i * RowBytes);
-                int cardId = ReadInt32LittleEndian(payload, offset);
-                int cost = ReadInt32LittleEndian(payload, offset + 4);
-                int damage = ReadInt32LittleEndian(payload, offset + 8);
-                int block = ReadInt32LittleEndian(payload, offset + 12);
-                int copyCount = ReadInt32LittleEndian(payload, offset + 16);
+                TbCardRow raw = rawRows[i];
+                int cardId = raw.CardId;
+                int cost = raw.Cost;
+                int damage = raw.Damage;
+                int block = raw.Block;
+                int copyCount = raw.Copies;
 
                 if (cost < 0)
                 {
@@ -186,14 +172,6 @@ namespace AIFramework.Kernel.Turn.CardBattle
             }
 
             return cards;
-        }
-
-        private static int ReadInt32LittleEndian(byte[] payload, int offset)
-        {
-            return payload[offset]
-                | (payload[offset + 1] << 8)
-                | (payload[offset + 2] << 16)
-                | (payload[offset + 3] << 24);
         }
     }
 }

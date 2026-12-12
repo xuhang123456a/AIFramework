@@ -1,5 +1,7 @@
 #nullable enable
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace AIFramework.Contracts.Ports
 {
@@ -18,6 +20,18 @@ namespace AIFramework.Contracts.Ports
 
         /// <summary>判断资源是否存在（仅用于编辑器工具与诊断，不要在帧内调用）。</summary>
         bool Exists(string key);
+    }
+
+    /// <summary>
+    /// 异步资源加载端口：适配移动端 APK/WebGL StreamingAssets 与 YooAsset/Addressables 异步管线。
+    /// </summary>
+    public interface IAsyncAssetLoader
+    {
+        /// <summary>按约定 key 异步读取资源原始字节；缺失抛 <see cref="System.IO.FileNotFoundException"/>。</summary>
+        Task<byte[]> LoadBytesAsync(string key, CancellationToken cancellationToken = default);
+
+        /// <summary>异步判断资源是否存在。</summary>
+        Task<bool> ExistsAsync(string key, CancellationToken cancellationToken = default);
     }
 
     /// <summary>

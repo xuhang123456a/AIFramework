@@ -21,8 +21,6 @@ namespace AIFramework.Features.IdleRpg
     public sealed class IdleRpgTables
     {
         private const string TableNameValue = "TbIdleStage";
-        private const int HeaderBytes = 4;
-        private const int RowBytes = 20;
 
         private readonly IdleStageDef[] _rows;
 
@@ -80,33 +78,16 @@ namespace AIFramework.Features.IdleRpg
 
         private static IdleStageDef[] Parse(byte[] payload)
         {
-            if (payload.Length < HeaderBytes)
+            TbIdleStageRow[] rawRows = TbIdleStageReader.Parse(payload);
+            IdleStageDef[] rows = new IdleStageDef[rawRows.Length];
+            for (int i = 0; i < rawRows.Length; i++)
             {
-                throw new InvalidDataException("挂机 RPG 子表头部长度不足 4 字节。");
-            }
-
-            int rowCount = ReadInt32LittleEndian(payload, 0);
-            if (rowCount < 0)
-            {
-                throw new InvalidDataException("挂机 RPG 子表声明行数为负：" + rowCount + "。");
-            }
-
-            long expectedLength = HeaderBytes + ((long)rowCount * RowBytes);
-            if (payload.Length != expectedLength)
-            {
-                throw new InvalidDataException(
-                    "挂机 RPG 子表长度 " + payload.Length + " 与声明行数 " + rowCount + " 不符，期望 " + expectedLength + " 字节。");
-            }
-
-            IdleStageDef[] rows = new IdleStageDef[rowCount];
-            for (int i = 0; i < rowCount; i++)
-            {
-                int offset = HeaderBytes + (i * RowBytes);
-                int stageId = ReadInt32LittleEndian(payload, offset);
-                int enemyHp = ReadInt32LittleEndian(payload, offset + 4);
-                int enemyAttack = ReadInt32LittleEndian(payload, offset + 8);
-                int goldReward = ReadInt32LittleEndian(payload, offset + 12);
-                int requiredPower = ReadInt32LittleEndian(payload, offset + 16);
+                TbIdleStageRow raw = rawRows[i];
+                int stageId = raw.StageId;
+                int enemyHp = raw.EnemyHp;
+                int enemyAttack = raw.EnemyAttack;
+                int goldReward = raw.GoldReward;
+                int requiredPower = raw.RequiredPower;
 
                 // 一处判定同时覆盖"重复"与"跳号"：行 i 的序号必须恰好是 i + 1。
                 if (stageId != i + 1)
@@ -144,15 +125,6 @@ namespace AIFramework.Features.IdleRpg
             }
 
             return rows;
-        }
-
-        private static int ReadInt32LittleEndian(byte[] payload, int offset)
-        {
-            int value = payload[offset]
-                | (payload[offset + 1] << 8)
-                | (payload[offset + 2] << 16)
-                | (payload[offset + 3] << 24);
-            return value;
         }
     }
 }

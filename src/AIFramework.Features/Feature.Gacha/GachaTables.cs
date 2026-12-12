@@ -14,8 +14,6 @@ namespace AIFramework.Features.Gacha
     public sealed class GachaTables
     {
         private const string TableNameValue = "TbGachaPool";
-        private const int HeaderBytes = 4;
-        private const int RowBytes = 12;
 
         private readonly GachaEntryDef[] _rows;
         private readonly int _totalWeight;
@@ -64,29 +62,17 @@ namespace AIFramework.Features.Gacha
 
         private static GachaEntryDef[] Parse(byte[] payload, out int totalWeight)
         {
-            if (payload.Length < HeaderBytes)
-            {
-                throw new InvalidDataException("抽卡池子表头部长度不足 4 字节。");
-            }
-
-            int rowCount = ReadInt32LittleEndian(payload, 0);
-            long expectedLength = HeaderBytes + ((long)rowCount * RowBytes);
-            if (rowCount < 0 || payload.Length != expectedLength)
-            {
-                throw new InvalidDataException(
-                    "抽卡池子表长度 " + payload.Length + " 与声明行数 " + rowCount + " 不符，期望 " + expectedLength + " 字节。");
-            }
-
-            GachaEntryDef[] rows = new GachaEntryDef[rowCount];
+            TbGachaPoolRow[] rawRows = TbGachaPoolReader.Parse(payload);
+            GachaEntryDef[] rows = new GachaEntryDef[rawRows.Length];
             HashSet<int> seenItemIds = new HashSet<int>();
             long weightSum = 0;
             bool hasRare = false;
-            for (int i = 0; i < rowCount; i++)
+            for (int i = 0; i < rawRows.Length; i++)
             {
-                int offset = HeaderBytes + (i * RowBytes);
-                int itemId = ReadInt32LittleEndian(payload, offset);
-                int weight = ReadInt32LittleEndian(payload, offset + 4);
-                int isRareRaw = ReadInt32LittleEndian(payload, offset + 8);
+                TbGachaPoolRow raw = rawRows[i];
+                int itemId = raw.ItemId;
+                int weight = raw.Weight;
+                int isRareRaw = raw.IsRare;
 
                 if (!seenItemIds.Add(itemId))
                 {
@@ -121,15 +107,6 @@ namespace AIFramework.Features.Gacha
 
             totalWeight = (int)weightSum;
             return rows;
-        }
-
-        private static int ReadInt32LittleEndian(byte[] payload, int offset)
-        {
-            int value = payload[offset]
-                | (payload[offset + 1] << 8)
-                | (payload[offset + 2] << 16)
-                | (payload[offset + 3] << 24);
-            return value;
         }
     }
 }

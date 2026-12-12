@@ -3,7 +3,6 @@ using System;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Gameplay.Turn;
 using AIFramework.Contracts.Meta;
-using AIFramework.Kernel.Turn.Runner;
 using UnityEngine;
 
 namespace AIFramework.Adapters.Unity.Battle
@@ -130,13 +129,8 @@ namespace AIFramework.Adapters.Unity.Battle
         /// 结算后置空，表示会话所有权已交还；重开时与 <see cref="_world"/> 一起替换。
         /// </summary>
         private IGameplaySession? _session;
-
-        /// <summary>
-        /// 同一局的具体类型：<c>Speed</c> / <c>BestScore</c> / <c>TryJump</c> / <c>TrySlide</c>
-        /// 都不在 <see cref="IRunnerReadView"/> 里，只有具体类型能读。结算后<b>保留</b>
-        /// （HUD 要继续显示最后一段跑道），重开时替换。
-        /// </summary>
-        private RunnerWorld? _world;
+        private IRunnerReadView? _readView;
+        private IRunnerInput? _input;
 
         /// <summary>本局是否已结算（<c>CollectResult</c> 只允许发生一次，用它兜住重入）。</summary>
         private bool _collected;
@@ -146,8 +140,8 @@ namespace AIFramework.Adapters.Unity.Battle
         {
             get
             {
-                RunnerWorld? world = _world;
-                return world != null ? world.Distance : 0f;
+                IRunnerReadView? view = _readView;
+                return view != null ? view.Distance : 0f;
             }
         }
 
@@ -156,8 +150,8 @@ namespace AIFramework.Adapters.Unity.Battle
         {
             get
             {
-                RunnerWorld? world = _world;
-                return world != null ? world.Score : 0;
+                IRunnerReadView? view = _readView;
+                return view != null ? view.Score : 0;
             }
         }
 
@@ -166,8 +160,8 @@ namespace AIFramework.Adapters.Unity.Battle
         {
             get
             {
-                RunnerWorld? world = _world;
-                return world != null && world.IsGameOver;
+                IRunnerReadView? view = _readView;
+                return view != null && view.IsGameOver;
             }
         }
 
@@ -205,7 +199,7 @@ namespace AIFramework.Adapters.Unity.Battle
         /// </summary>
         public void Jump()
         {
-            IRunnerInput? input = _world;
+            IRunnerInput? input = _input;
             if (input != null)
             {
                 input.TryJump();
@@ -217,7 +211,7 @@ namespace AIFramework.Adapters.Unity.Battle
         /// </summary>
         public void Slide()
         {
-            IRunnerInput? input = _world;
+            IRunnerInput? input = _input;
             if (input != null)
             {
                 input.TrySlide(SlideSeconds);
@@ -246,17 +240,18 @@ namespace AIFramework.Adapters.Unity.Battle
         private void Update()
         {
             IGameplaySession? session = _session;
-            RunnerWorld? world = _world;
-            if (session == null || world == null)
+            IRunnerReadView? view = _readView;
+            IRunnerInput? input = _input;
+            if (session == null || view == null || input == null)
             {
                 return;
             }
 
-            world.Tick(EffectiveDeltaSeconds());
+            input.Tick(EffectiveDeltaSeconds());
 
             if (autoPlay)
             {
-                DriveAutoPlay(world);
+                DriveAutoPlay(view, input);
             }
 
             RenderHud();
@@ -273,7 +268,8 @@ namespace AIFramework.Adapters.Unity.Battle
             UnsubscribeHud();
 
             _session = null;
-            _world = null;
+            _readView = null;
+            _input = null;
             _collected = true;
 
             AIFrameworkUnityHost? host = _host;
@@ -284,14 +280,6 @@ namespace AIFramework.Adapters.Unity.Battle
             }
         }
 
-        /// <summary>
-        /// 建（或重建）一局：构造内核 → 首帧渲染 → 打一条开局日志。
-        /// <para>
-        /// <b>为什么不经过 <c>host.Sessions</c></b>：宿主只按 <see cref="GameplayKernelType"/> 建会话，
-        /// 而跑酷没有枚举值（见类型注释）；这里直接构造，会话所有权从一开始就在本类手里，
-        /// 因此也不需要 <c>Release</c> 上一局——旧对象随字段替换被 GC。
-        /// </para>
-        /// </summary>
         private void CreateWorld()
         {
             AIFrameworkUnityHost? host = _host;
@@ -301,14 +289,30 @@ namespace AIFramework.Adapters.Unity.Battle
             }
 
             _session = null;
-            _world = null;
+            _readView = null;
+            _input = null;
             _collected = false;
 
-            var init = new GameplayInitData(DefaultLevelId, randomSeed, SinglePlayerUnitCount);
-            var world = new RunnerWorld(in init);
+            if (host.Sessions.HasActiveSession)
+            {
+                host.Sessions.Release();
+            }
 
-            _session = world;
-            _world = world;
+            var init = new GameplayInitData(DefaultLevelId, randomSeed, SinglePlayerUnitCount);
+            IGameplaySession session = host.Sessions.Begin(new GameplayCartridgeId("Runner"), in init);
+            IRunnerReadView? readView = session as IRunnerReadView;
+            IRunnerInput? input = session as IRunnerInput;
+            if (readView == null || input == null)
+            {
+                host.Log.Error("[Runner] 会话未实现 IRunnerReadView/IRunnerInput，本局已放弃。");
+                host.Sessions.Release();
+                _collected = true;
+                return;
+            }
+
+            _session = session;
+            _readView = readView;
+            _input = input;
 
             RenderHud();
 
@@ -317,39 +321,20 @@ namespace AIFramework.Adapters.Unity.Battle
                 + " 自动演示=" + autoPlay);
         }
 
-        /// <summary>
-        /// 自动演示：找"最近的、还没被甩到身后的"障碍，按种类决定跳还是蹲。
-        /// <para>
-        /// <b>为什么先取最近障碍的 x 而不是按索引取 0 号</b>：内核的索引是"生成顺序"，0 号确实最靠近玩家，
-        /// 但它在被回收前会一路走到 <c>x &lt; -2</c>；若直接取 0 号，刚越过一个障碍后 AI 会盯着身后那个
-        /// 已经没威胁的障碍发呆，直到它被回收——这段空窗恰好会错过下一个障碍的起跳点。因此按 x 取最小，
-        /// 并且<b>跳过 <c>x ≤ -0.6</c> 那些已经穿过碰撞窗的</b>（它们的 <c>Hit</c> 仍是 false，不能靠它过滤）。
-        /// </para>
-        /// <para>
-        /// <b>两段式判定</b>：先看是否进入 <see cref="DecisionHorizon"/>（6 米），再看是否到了按速度算出的
-        /// 触发距离（<c>速度 × 提前量</c>）。为什么要第二段，见 <see cref="JumpLeadSeconds"/> 的算术。
-        /// </para>
-        /// <para>
-        /// <b>为什么不记"已经反应过的障碍编号"</b>：内核的输入本身是幂等的——空中 <c>TryJump</c> 返回 false，
-        /// 重复 <c>TrySlide</c> 只是刷新计时。把去重放进内核以外的地方等于把同一份规则抄两遍；
-        /// 这里每帧照常提交意图，由内核裁决。
-        /// </para>
-        /// </summary>
-        /// <param name="world">当前对局（未结束）。</param>
-        private void DriveAutoPlay(RunnerWorld world)
+        private void DriveAutoPlay(IRunnerReadView view, IRunnerInput input)
         {
-            if (world.IsGameOver)
+            if (view.IsGameOver)
             {
                 return;
             }
 
-            int count = world.ObstacleCount;
+            int count = view.ObstacleCount;
             RunnerObstacleView nearest = default;
             bool found = false;
 
             for (int i = 0; i < count; i++)
             {
-                RunnerObstacleView candidate = world.GetObstacle(i);
+                RunnerObstacleView candidate = view.GetObstacle(i);
 
                 // ObstacleId == 0 是"没有这个障碍"（越界/空槽位的默认值），不是合法障碍。
                 if (candidate.ObstacleId == 0 || candidate.Hit)
@@ -380,7 +365,7 @@ namespace AIFramework.Adapters.Unity.Battle
                 return;
             }
 
-            float speed = world.Speed;
+            float speed = view.Speed;
             float lead = speed * (nearest.Kind == RunnerObstacleKind.Low ? JumpLeadSeconds : SlideLeadSeconds);
 
             if (x > lead)
@@ -390,32 +375,20 @@ namespace AIFramework.Adapters.Unity.Battle
 
             if (nearest.Kind == RunnerObstacleKind.Low)
             {
-                world.TryJump();
+                input.TryJump();
             }
             else
             {
-                world.TrySlide(SlideSeconds);
+                input.TrySlide(SlideSeconds);
             }
         }
 
-        /// <summary>
-        /// 结算：<c>CollectResult</c> → 广播 <c>GameFinishedEvent</c> → 战利品入账 → HUD 显示结果。
-        /// <para>
-        /// <b>顺序不可换</b>：先广播"这局已结束"这个事实，再发奖，保证任务/成就类切片看到的结果
-        /// 与账本状态一致（反之会读到"已结束但物品还没到账"的中间态）。
-        /// </para>
-        /// <para>
-        /// <b>为什么先把读数抄成本地变量</b>：<c>CollectResult</c> 一调用就把会话所有权交还，
-        /// 之后再读内核字段属于"借用已交还的对象"；抄一份既避免这个语义问题，也让日志与广播
-        /// 用的是同一瞬间的快照。
-        /// </para>
-        /// </summary>
         private void Finish()
         {
             AIFrameworkUnityHost? host = _host;
             IGameplaySession? session = _session;
-            RunnerWorld? world = _world;
-            if (host == null || session == null || world == null || _collected)
+            IRunnerReadView? readView = _readView;
+            if (host == null || session == null || readView == null || _collected)
             {
                 return;
             }
@@ -424,14 +397,14 @@ namespace AIFramework.Adapters.Unity.Battle
             _collected = true;
             _session = null;
 
-            int score = world.Score;
-            float distance = world.Distance;
-            int bestScore = world.BestScore;
+            int score = readView.Score;
+            float distance = readView.Distance;
+            int bestScore = readView.BestScore;
 
             GameplayResult result;
             try
             {
-                result = session.CollectResult();
+                result = host.Sessions.EndAndCollect();
             }
             catch (InvalidOperationException exception)
             {
@@ -513,10 +486,10 @@ namespace AIFramework.Adapters.Unity.Battle
         private void RenderHud()
         {
             RunnerHud? view = hud;
-            RunnerWorld? world = _world;
-            if (view != null && world != null)
+            IRunnerReadView? readView = _readView;
+            if (view != null && readView != null)
             {
-                view.Render(world, world.Speed);
+                view.Render(readView, readView.Speed);
             }
         }
 

@@ -92,6 +92,13 @@ namespace AIFramework.Features.Tests.Fakes
             _inner.Subscribe(handler);
         }
 
+        /// <inheritdoc />
+        public bool Unsubscribe<TEvent>(IEventHandler<TEvent> handler)
+            where TEvent : struct, IEvent
+        {
+            return _inner.Unsubscribe(handler);
+        }
+
         /// <summary>取指定命令类型的记录（按提交顺序）。</summary>
         public List<T> SentOf<T>()
             where T : struct

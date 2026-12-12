@@ -1,7 +1,6 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
-using AIFramework.Kernel.Turn.Puzzle;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Gameplay.Turn;
 using AIFramework.Contracts.Meta;
@@ -108,7 +107,7 @@ namespace AIFramework.Adapters.Unity.Battle
         /// <para>宿主会话表只认 <see cref="GameplayInitData"/>，不认"外部布局"，所以外部关卡必须绕开它；
         /// 代价是释放时要按这个标记区分，否则会去释放一个不在表里的会话。</para>
         /// </summary>
-        private bool _directSession;
+        private bool _usingExternalLevel;
 
         /// <summary>自动解法每步之间的间隔（秒）。默认 0.35 秒，肉眼能看清"推一格"而不是瞬移。</summary>
         [SerializeField] private float autoStepSeconds = 0.35f;
@@ -245,7 +244,7 @@ namespace AIFramework.Adapters.Unity.Battle
                 return;
             }
 
-            bool external = _directSession;
+            bool external = _usingExternalLevel;
             int[]? solution;
             if (external)
             {
@@ -588,7 +587,7 @@ namespace AIFramework.Adapters.Unity.Battle
             _session = null;
             _readView = null;
             _input = null;
-            _directSession = false;
+            _usingExternalLevel = false;
             _collected = true;
 
             AIFrameworkUnityHost? host = _host;
@@ -617,32 +616,25 @@ namespace AIFramework.Adapters.Unity.Battle
 
             StopAutoSolve();
 
-            // 先记下"上一局是不是外部关卡"，再复位标记：顺序反了会让下面的释放分支永远走不到。
-            // 外部关卡不在宿主会话表里，直接丢引用即可（PuzzleWorld 不是 IDisposable，也没有原生资源）。
-            bool previousWasDirect = _directSession;
-
             _currentLevel = level;
             _session = null;
             _readView = null;
             _input = null;
             _collected = false;
-            _directSession = false;
+            _usingExternalLevel = false;
 
-            if (!previousWasDirect && host.Sessions.HasActiveSession)
+            if (host.Sessions.HasActiveSession)
             {
                 host.Sessions.Release();
             }
 
             var init = new GameplayInitData(level, randomSeed, PuzzleUnitCount);
 
-            // 优先用编辑器/配置表导出的关卡 JSON 建局：内核侧的"外部行"构造是 T5-9 的唯一入口。
-            // 外部关卡不经过 host.Sessions（宿主会话表只认 GameplayInitData），由本控制器直接持有，
-            // 所以释放路径用 _directSession 区分。
             IGameplaySession? external = TryCreateExternalSession(host, in init);
             if (external != null)
             {
                 _session = external;
-                _directSession = true;
+                _usingExternalLevel = true;
                 _readView = external as IPuzzleReadView;
                 _input = external as IPuzzleInput;
 
@@ -655,18 +647,18 @@ namespace AIFramework.Adapters.Unity.Battle
                     return;
                 }
 
-                // 理论上不可达（PuzzleWorld 同时实现三张契约）；真到了这里也绝不能用错的状态继续跑。
                 host.Log.Error("[Puzzle] 外部关卡会话未实现解谜契约，已回退内置关卡。");
+                host.Sessions.Release();
                 _session = null;
                 _readView = null;
                 _input = null;
-                _directSession = false;
+                _usingExternalLevel = false;
             }
 
             IGameplaySession session;
             try
             {
-                session = host.Sessions.Begin(GameplayKernelType.Puzzle, in init);
+                session = host.Sessions.Begin(new GameplayCartridgeId("Puzzle"), in init);
             }
             catch (InvalidOperationException exception)
             {
@@ -721,7 +713,8 @@ namespace AIFramework.Adapters.Unity.Battle
 
             try
             {
-                return new PuzzleWorld(in init, ToKernelRows(data.GetRows()), data.Id + ".json");
+                var payload = new PuzzleCustomLevelPayload(ToKernelRows(data.GetRows()), data.Id + ".json");
+                return host.Sessions.Begin(new GameplayCartridgeId("Puzzle"), in init, payload);
             }
             catch (ArgumentException exception)
             {
@@ -875,12 +868,9 @@ namespace AIFramework.Adapters.Unity.Battle
                 return;
             }
 
-            // 先置标记再结算：CollectResult 失败（未解出/二次结算）时不允许再重试，否则每帧都会抛一次。
-            // 外部关卡不在宿主会话表里，只能直接向会话要结算；内置关卡仍走 EndAndCollect。
-            IGameplaySession? direct = _directSession ? _session : null;
             _collected = true;
             _session = null;
-            _directSession = false;
+            _usingExternalLevel = false;
             StopAutoSolve();
 
             int moves = Moves;
@@ -888,7 +878,7 @@ namespace AIFramework.Adapters.Unity.Battle
             GameplayResult result;
             try
             {
-                result = direct != null ? direct.CollectResult() : host.Sessions.EndAndCollect();
+                result = host.Sessions.EndAndCollect();
             }
             catch (InvalidOperationException exception)
             {

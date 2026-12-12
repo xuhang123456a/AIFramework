@@ -40,8 +40,6 @@ namespace AIFramework.Features.Mail
     public sealed class MailTables
     {
         private const string TableNameValue = "TbMail";
-        private const int HeaderBytes = 4;
-        private const int RowBytes = 16;
 
         private readonly MailDef[] _rows;
 
@@ -83,33 +81,16 @@ namespace AIFramework.Features.Mail
 
         private static MailDef[] Parse(byte[] payload)
         {
-            if (payload.Length < HeaderBytes)
-            {
-                throw new InvalidDataException("邮件子表头部长度不足 4 字节。");
-            }
-
-            int rowCount = ReadInt32LittleEndian(payload, 0);
-            if (rowCount < 0)
-            {
-                throw new InvalidDataException("邮件子表行数为负：" + rowCount + "。");
-            }
-
-            long expectedLength = HeaderBytes + ((long)rowCount * RowBytes);
-            if (payload.Length != expectedLength)
-            {
-                throw new InvalidDataException(
-                    "邮件子表长度 " + payload.Length + " 与声明行数 " + rowCount + " 不符，期望 " + expectedLength + " 字节。");
-            }
-
-            MailDef[] rows = new MailDef[rowCount];
+            TbMailRow[] rawRows = TbMailReader.Parse(payload);
+            MailDef[] rows = new MailDef[rawRows.Length];
             HashSet<int> seenMailIds = new HashSet<int>();
-            for (int i = 0; i < rowCount; i++)
+            for (int i = 0; i < rawRows.Length; i++)
             {
-                int offset = HeaderBytes + (i * RowBytes);
-                int mailId = ReadInt32LittleEndian(payload, offset);
-                int rewardItemId = ReadInt32LittleEndian(payload, offset + 4);
-                int rewardCount = ReadInt32LittleEndian(payload, offset + 8);
-                int sendDayOffset = ReadInt32LittleEndian(payload, offset + 12);
+                TbMailRow raw = rawRows[i];
+                int mailId = raw.MailId;
+                int rewardItemId = raw.RewardItemId;
+                int rewardCount = raw.RewardCount;
+                int sendDayOffset = raw.SendDayOffset;
 
                 if (!seenMailIds.Add(mailId))
                 {
@@ -126,15 +107,6 @@ namespace AIFramework.Features.Mail
             }
 
             return rows;
-        }
-
-        private static int ReadInt32LittleEndian(byte[] payload, int offset)
-        {
-            int value = payload[offset]
-                | (payload[offset + 1] << 8)
-                | (payload[offset + 2] << 16)
-                | (payload[offset + 3] << 24);
-            return value;
         }
     }
 }

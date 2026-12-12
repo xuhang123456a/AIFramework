@@ -2,6 +2,8 @@
 using AIFramework.Contracts.Ports;
 using System;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace AIFramework.Adapters.Console
 {
@@ -17,7 +19,7 @@ namespace AIFramework.Adapters.Console
     /// 线程模型：<b>单线程使用，装配期初始化</b>；本类无状态、无缓存，不做并发控制。
     /// </para>
     /// </summary>
-    public sealed class DirectoryAssetLoader : IAssetLoader
+    public sealed class DirectoryAssetLoader : IAssetLoader, IAsyncAssetLoader
     {
         /// <summary>根目录绝对路径（带尾部分隔符，用于前缀判定）。</summary>
         private readonly string _rootDirectory;
@@ -61,6 +63,55 @@ namespace AIFramework.Adapters.Console
         public bool Exists(string key)
         {
             return File.Exists(ResolvePath(key));
+        }
+
+        /// <inheritdoc />
+        public async Task<byte[]> LoadBytesAsync(string key, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string path = ResolvePath(key);
+            if (!File.Exists(path))
+            {
+                throw new FileNotFoundException("资源缺失：" + key, path);
+            }
+
+            using var stream = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                bufferSize: 4096,
+                useAsync: true);
+            long length = stream.Length;
+            byte[] buffer = new byte[length];
+            int offset = 0;
+            while (offset < buffer.Length)
+            {
+                int read = await stream.ReadAsync(buffer, offset, buffer.Length - offset, cancellationToken)
+                    .ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                offset += read;
+            }
+
+            if (offset == buffer.Length)
+            {
+                return buffer;
+            }
+
+            byte[] trimmed = new byte[offset];
+            Buffer.BlockCopy(buffer, 0, trimmed, 0, offset);
+            return trimmed;
+        }
+
+        /// <inheritdoc />
+        public Task<bool> ExistsAsync(string key, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(File.Exists(ResolvePath(key)));
         }
 
         /// <summary>校验键并把相对 key 规范化为绝对路径，越界即抛。</summary>

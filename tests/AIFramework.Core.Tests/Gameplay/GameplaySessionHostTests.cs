@@ -166,6 +166,86 @@ namespace AIFramework.Core.Tests.Gameplay
             Assert.True(result.IsVictory);
             Assert.Equal(GameplayKernelType.Turn, result.KernelType);
             Assert.False(host.HasActiveSession);
+            Assert.Null(host.CurrentCartridgeId);
+        }
+
+        [Fact]
+        public void Begin_WithCartridgeIdAndPayload_RoutesToRegistry()
+        {
+            GameplayCartridgeRegistry registry = new GameplayCartridgeRegistry();
+            GameplayCartridgeId customId = new GameplayCartridgeId("CustomPuzzle");
+            object payload = new object();
+            FakeSession customSession = new FakeSession();
+            GameplaySessionRequest capturedRequest = default;
+            int createCount = 0;
+
+            registry.Register(customId, (in GameplaySessionRequest request) =>
+            {
+                createCount++;
+                capturedRequest = request;
+                return customSession;
+            });
+
+            GameplaySessionHost host = new GameplaySessionHost(registry);
+            GameplayInitData init = new GameplayInitData(11, 22, 3);
+
+            IGameplaySession session = host.Begin(customId, in init, payload);
+
+            Assert.Same(customSession, session);
+            Assert.Equal(1, createCount);
+            Assert.Equal(customId, host.CurrentCartridgeId);
+            Assert.Same(payload, capturedRequest.Payload);
+            Assert.Equal(11, capturedRequest.Init.LevelId);
+        }
+
+        [Fact]
+        public void Begin_WithUnregisteredCartridgeAndLegacyFactory_FallsBackToLegacyEnum()
+        {
+            FakeKernelFactory factory = new FakeKernelFactory();
+            GameplaySessionHost host = new GameplaySessionHost(factory);
+            GameplayCartridgeId turnId = GameplayCartridgeId.FromKernelType(GameplayKernelType.Turn);
+            GameplayInitData init = new GameplayInitData(5, 9, 2);
+
+            IGameplaySession session = host.Begin(turnId, in init);
+
+            Assert.Same(factory.Session, session);
+            Assert.Equal(GameplayKernelType.Turn, factory.LastType);
+            Assert.Equal(turnId, host.CurrentCartridgeId);
+        }
+
+        [Fact]
+        public void Begin_WithCustomCartridgeAndLegacyFactory_ThrowsNotSupportedException()
+        {
+            FakeKernelFactory factory = new FakeKernelFactory();
+            GameplaySessionHost host = new GameplaySessionHost(factory);
+            GameplayCartridgeId customId = new GameplayCartridgeId("CustomGameMode");
+            GameplayInitData init = new GameplayInitData(1, 2, 3);
+
+            Assert.Throws<NotSupportedException>(() => host.Begin(customId, in init));
+            Assert.False(host.HasActiveSession);
+        }
+
+        [Fact]
+        public void CartridgeRegistry_RegisterDuplicateAndUnregister_FollowsContract()
+        {
+            GameplayCartridgeRegistry registry = new GameplayCartridgeRegistry();
+            GameplayCartridgeId id = new GameplayCartridgeId("ArenaPlus");
+            FakeSession session = new FakeSession();
+
+            registry.Register(id, (in GameplaySessionRequest _) => session);
+            Assert.True(registry.IsRegistered(id));
+            Assert.Contains(id, registry.RegisteredIds);
+
+            Assert.Throws<InvalidOperationException>(() =>
+                registry.Register(id, (in GameplaySessionRequest _) => session));
+            Assert.Throws<ArgumentException>(() =>
+                registry.Register(default(GameplayCartridgeId), (in GameplaySessionRequest _) => session));
+
+            Assert.True(registry.Unregister(id));
+            Assert.False(registry.IsRegistered(id));
+            Assert.False(registry.Unregister(id));
+            Assert.Throws<InvalidOperationException>(() =>
+                registry.Create(new GameplaySessionRequest(id, new GameplayInitData(1, 1, 1))));
         }
 
         // ── 假实现 ──────────────────────────────────────────────────────

@@ -999,15 +999,6 @@ namespace AIFramework.Adapters.Unity.Battle
         /// <summary>表名（与 <c>tables/TbArenaWave.json</c> 的 <c>table</c> 字段一致）。</summary>
         internal const string TableName = "TbArenaWave";
 
-        /// <summary>固定列数：waveIndex / enemyCount / enemyHp / speed / spawnInterval / rewardGold / bossFlag。</summary>
-        private const int ColumnCount = 7;
-
-        /// <summary>表头：行数 int32。</summary>
-        private const int HeaderBytes = 4;
-
-        /// <summary>单行字节数（7 × int32）。</summary>
-        private const int RowBytes = ColumnCount * 4;
-
         /// <summary><c>enemyCount</c> 允许区间。</summary>
         private const int MinEnemyCount = 1;
 
@@ -1044,35 +1035,24 @@ namespace AIFramework.Adapters.Unity.Battle
                 throw new ArgumentNullException(nameof(payload));
             }
 
-            if (payload.Length < HeaderBytes)
-            {
-                throw new InvalidDataException("波次表头部长度不足 " + HeaderBytes + " 字节。");
-            }
-
-            int rowCount = ReadInt32(payload, 0);
+            TbArenaWaveRow[] rawRows = TbArenaWaveReader.Parse(payload);
+            int rowCount = rawRows.Length;
             if (rowCount <= 0)
             {
                 throw new InvalidDataException("波次表行数为 " + rowCount + "，至少要有 1 波。");
             }
 
-            long expectedLength = HeaderBytes + ((long)rowCount * RowBytes);
-            if (payload.Length != expectedLength)
-            {
-                throw new InvalidDataException(
-                    "波次表长度 " + payload.Length + " 与声明行数 " + rowCount + " 不符，期望 " + expectedLength + " 字节。");
-            }
-
             var rows = new ArenaWaveRow[rowCount];
             for (int i = 0; i < rowCount; i++)
             {
-                int offset = HeaderBytes + (i * RowBytes);
-                int waveIndex = ReadInt32(payload, offset);
-                int enemyCount = ReadInt32(payload, offset + 4);
-                int enemyHp = ReadInt32(payload, offset + 8);
-                int enemySpeed = ReadInt32(payload, offset + 12);
-                int spawnInterval = ReadInt32(payload, offset + 16);
-                int rewardGold = ReadInt32(payload, offset + 20);
-                int bossFlag = ReadInt32(payload, offset + 24);
+                TbArenaWaveRow raw = rawRows[i];
+                int waveIndex = raw.WaveIndex;
+                int enemyCount = raw.EnemyCount;
+                int enemyHp = raw.EnemyHp;
+                int enemySpeed = raw.EnemySpeedPermille;
+                int spawnInterval = raw.SpawnIntervalMs;
+                int rewardGold = raw.RewardGold;
+                int bossFlag = raw.BossFlag;
 
                 if (waveIndex != i + 1)
                 {
@@ -1119,14 +1099,6 @@ namespace AIFramework.Adapters.Unity.Battle
                     "波次表 waveIndex=" + waveIndex + " 的 " + column + "=" + value
                     + " 越界（允许 " + min + ".." + max + "）。");
             }
-        }
-
-        private static int ReadInt32(byte[] payload, int offset)
-        {
-            return payload[offset]
-                | (payload[offset + 1] << 8)
-                | (payload[offset + 2] << 16)
-                | (payload[offset + 3] << 24);
         }
     }
 }

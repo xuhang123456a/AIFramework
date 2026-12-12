@@ -1,8 +1,11 @@
 #nullable enable
 using System;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using AIFramework.Contracts.Ports;
 using UnityEngine;
+using UnityEngine.Networking;
 
 namespace AIFramework.Adapters.Unity
 {
@@ -22,13 +25,15 @@ namespace AIFramework.Adapters.Unity
     /// 线程模型：单线程、无状态、无缓存，不做并发控制（真机替换实现后另说）。
     /// </para>
     /// </summary>
-    public sealed class UnityAssetLoader : IAssetLoader
+    public sealed class UnityAssetLoader : IAssetLoader, IAsyncAssetLoader
     {
         /// <summary>
         /// 根目录绝对路径，<b>带尾部分隔符</b>。为什么要带：越界判定用的是字符串前缀比较，
         /// 少了分隔符会让 <c>/assets-other</c> 被误判成位于 <c>/assets</c> 之内。
         /// </summary>
         private readonly string _rootDirectory;
+        private readonly bool _isUriRoot;
+        private readonly string _rawRootUri;
 
         /// <summary>根目录取 <see cref="Application.streamingAssetsPath"/> 本身。</summary>
         public UnityAssetLoader()
@@ -56,7 +61,9 @@ namespace AIFramework.Adapters.Unity
                 root = Path.Combine(root, requestedSubDirectory);
             }
 
-            _rootDirectory = EnsureTrailingSeparator(Path.GetFullPath(root));
+            _rawRootUri = EnsureTrailingUriSlash(root);
+            _isUriRoot = root.IndexOf("://", StringComparison.Ordinal) >= 0;
+            _rootDirectory = _isUriRoot ? _rawRootUri : EnsureTrailingSeparator(Path.GetFullPath(root));
         }
 
         /// <summary>根目录绝对路径（诊断用）。</summary>
@@ -88,6 +95,68 @@ namespace AIFramework.Adapters.Unity
             return File.Exists(ResolvePath(key));
         }
 
+        /// <inheritdoc />
+        public async Task<byte[]> LoadBytesAsync(string key, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!_isUriRoot)
+            {
+                string path = ResolvePath(key);
+                if (!File.Exists(path))
+                {
+                    throw new FileNotFoundException("资源缺失：" + key, path);
+                }
+
+                using var stream = new FileStream(
+                    path,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.Read,
+                    bufferSize: 4096,
+                    useAsync: true);
+                byte[] buffer = new byte[stream.Length];
+                int offset = 0;
+                while (offset < buffer.Length)
+                {
+                    int read = await stream.ReadAsync(buffer, offset, buffer.Length - offset, cancellationToken)
+                        .ConfigureAwait(false);
+                    if (read == 0)
+                    {
+                        break;
+                    }
+
+                    offset += read;
+                }
+
+                if (offset == buffer.Length)
+                {
+                    return buffer;
+                }
+
+                byte[] trimmed = new byte[offset];
+                Buffer.BlockCopy(buffer, 0, trimmed, 0, offset);
+                return trimmed;
+            }
+
+            string uri = ResolveUri(key);
+            using UnityWebRequest request = UnityWebRequest.Get(uri);
+            return await SendRequestBytesAsync(request, key, uri, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
+        public async Task<bool> ExistsAsync(string key, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!_isUriRoot)
+            {
+                return File.Exists(ResolvePath(key));
+            }
+
+            string uri = ResolveUri(key);
+            using UnityWebRequest request = UnityWebRequest.Head(uri);
+            return await SendHeadAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+
         /// <summary>校验键并把相对 key 规范化成绝对路径，越界即抛。</summary>
         /// <exception cref="DirectoryNotFoundException">
         /// 根目录不存在（工程里没有 StreamingAssets，或该平台不把它当普通目录，典型：Android）。
@@ -106,6 +175,12 @@ namespace AIFramework.Adapters.Unity
 
             // 每次访问都判一次根目录：StreamingAssets 可能被工程配置/打包脚本在运行前才创建，
             // 构造期缓存一个布尔值反而会让"先 Create 目录再读"的流程失效。
+            if (_isUriRoot)
+            {
+                throw new InvalidOperationException(
+                    "URI 根路径 '" + _rawRootUri + "' 不支持同步文件读取，请改用 IAsyncAssetLoader.LoadBytesAsync。");
+            }
+
             if (!Directory.Exists(_rootDirectory))
             {
                 throw new DirectoryNotFoundException(
@@ -134,6 +209,110 @@ namespace AIFramework.Adapters.Unity
             }
 
             return path + Path.DirectorySeparatorChar;
+        }
+
+        private string ResolveUri(string key)
+        {
+            if (key == null)
+            {
+                throw new ArgumentNullException(nameof(key));
+            }
+
+            if (key.Length == 0)
+            {
+                throw new ArgumentException("资源键不能为空。", nameof(key));
+            }
+
+            string normalized = key.Replace('\\', '/').TrimStart('/');
+            if (normalized.IndexOf("..", StringComparison.Ordinal) >= 0)
+            {
+                throw new ArgumentException("资源键越出根目录：" + key, nameof(key));
+            }
+
+            return _rawRootUri + normalized;
+        }
+
+        private static string EnsureTrailingUriSlash(string uri)
+        {
+            string normalized = uri.Replace('\\', '/');
+            return normalized.EndsWith("/", StringComparison.Ordinal) ? normalized : normalized + "/";
+        }
+
+        private static Task<byte[]> SendRequestBytesAsync(
+            UnityWebRequest request,
+            string key,
+            string uri,
+            CancellationToken cancellationToken)
+        {
+            var completion = new TaskCompletionSource<byte[]>();
+            CancellationTokenRegistration registration = cancellationToken.Register(request.Abort);
+            UnityWebRequestAsyncOperation operation = request.SendWebRequest();
+
+            void Complete()
+            {
+                registration.Dispose();
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    completion.TrySetCanceled(cancellationToken);
+                    return;
+                }
+
+                if (request.result == UnityWebRequest.Result.Success)
+                {
+                    completion.TrySetResult(request.downloadHandler?.data ?? Array.Empty<byte>());
+                    return;
+                }
+
+                if (request.responseCode == 404)
+                {
+                    completion.TrySetException(new FileNotFoundException("资源缺失：" + key, uri));
+                    return;
+                }
+
+                completion.TrySetException(new IOException(
+                    "异步加载资源失败 '" + key + "' (" + request.result + ", " + request.responseCode + "): " + request.error));
+            }
+
+            if (operation.isDone)
+            {
+                Complete();
+            }
+            else
+            {
+                operation.completed += _ => Complete();
+            }
+
+            return completion.Task;
+        }
+
+        private static Task<bool> SendHeadAsync(UnityWebRequest request, CancellationToken cancellationToken)
+        {
+            var completion = new TaskCompletionSource<bool>();
+            CancellationTokenRegistration registration = cancellationToken.Register(request.Abort);
+            UnityWebRequestAsyncOperation operation = request.SendWebRequest();
+
+            void Complete()
+            {
+                registration.Dispose();
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    completion.TrySetCanceled(cancellationToken);
+                    return;
+                }
+
+                completion.TrySetResult(request.result == UnityWebRequest.Result.Success);
+            }
+
+            if (operation.isDone)
+            {
+                Complete();
+            }
+            else
+            {
+                operation.completed += _ => Complete();
+            }
+
+            return completion.Task;
         }
     }
 }
