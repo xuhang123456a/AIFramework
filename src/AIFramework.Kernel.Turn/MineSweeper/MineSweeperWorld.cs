@@ -73,6 +73,8 @@ namespace AIFramework.Kernel.Turn.MineSweeper
         private int _flagCount;
         private int _revealedSafeCount;
         private int _score;
+        private int _revealScore;
+        private int _penaltyScore;
         private int _energy;
         private int _energyDrops;
         private int _explodedCount;
@@ -85,6 +87,15 @@ namespace AIFramework.Kernel.Turn.MineSweeper
 
         /// <summary>最近一次掉落的类型，供表现层播放对应特效。</summary>
         private MineSweeperDropKind _lastDrop;
+
+        /// <summary>最近一次成功操作的行为反馈。</summary>
+        private MineSweeperActionFeedback _lastFeedback;
+
+        /// <summary>单次操作可能多次满槽掉落的定长缓冲（零堆分配）。</summary>
+        private readonly MineSweeperDropKind[] _lastDrops = new MineSweeperDropKind[16];
+
+        /// <summary>本次操作实际记录的掉落数量。</summary>
+        private int _lastDropCount;
 
         public MineSweeperWorld(in GameplayInitData init)
             : this(in init, null)
@@ -189,10 +200,45 @@ namespace AIFramework.Kernel.Turn.MineSweeper
             get { return _energyDrops; }
         }
 
-        /// <summary>已踩中的雷数量。</summary>
+        /// <inheritdoc />
         public int ExplodedCount
         {
             get { return _explodedCount; }
+        }
+
+        /// <inheritdoc />
+        public int RevealScore
+        {
+            get { return _revealScore; }
+        }
+
+        /// <inheritdoc />
+        public int PenaltyScore
+        {
+            get { return _penaltyScore; }
+        }
+
+        /// <inheritdoc />
+        public MineSweeperActionFeedback LastFeedback
+        {
+            get { return _lastFeedback; }
+        }
+
+        /// <inheritdoc />
+        public int LastDropCount
+        {
+            get { return _lastDropCount; }
+        }
+
+        /// <inheritdoc />
+        public MineSweeperDropKind GetLastDrop(int index)
+        {
+            if (index < 0 || index >= _lastDropCount)
+            {
+                return MineSweeperDropKind.None;
+            }
+
+            return _lastDrops[index];
         }
 
         /// <summary>最近一次掉落类型。</summary>
@@ -320,6 +366,23 @@ namespace AIFramework.Kernel.Turn.MineSweeper
         }
 
         /// <inheritdoc />
+        public bool TryInitializeBoard()
+        {
+            if (IsFinished || _board == null)
+            {
+                return false;
+            }
+
+            if (_boardReady)
+            {
+                return true;
+            }
+
+            ClearFeedback();
+            return EnsureBoardReady(_rows / 2, _cols / 2);
+        }
+
+        /// <inheritdoc />
         public bool TryReveal(int row, int col)
         {
             if (IsFinished || _board == null || !_board.InBounds(row, col))
@@ -346,7 +409,12 @@ namespace AIFramework.Kernel.Turn.MineSweeper
             // 否则玩家点下去没反应，会以为点歪了。计分照常，否则"首点无收益"与其它点击不一致。
             if (firstClick && state == MineSweeperCellState.Revealed)
             {
+                ClearFeedback();
+                int scoreBefore = _score;
+                _revealScore += ScoreRevealManual;
                 AddScore(ScoreRevealManual);
+                _lastFeedback = new MineSweeperActionFeedback(
+                    _score - scoreBefore, 0, false, 1, 0, false, row, col);
                 return true;
             }
 
@@ -355,16 +423,30 @@ namespace AIFramework.Kernel.Turn.MineSweeper
                 return false;
             }
 
+            ClearFeedback();
+
             if (_board.IsMine(index))
             {
                 // 踩雷不判负：只翻出这一颗并扣分、清空能量，玩家可以继续。
+                int scoreBefore = _score;
+                bool energyCleared = _energy > 0;
                 ExplodeCell(index);
+                int actualDelta = _score - scoreBefore;
+                _penaltyScore += -actualDelta;
+                _lastFeedback = new MineSweeperActionFeedback(
+                    actualDelta, 0, energyCleared, 0, 1, false, row, col);
                 return true;
             }
 
+            int safeScoreBefore = _score;
             int revealed = FloodReveal(row, col);
-            AddScore(ScoreRevealManual * Math.Max(1, revealed));
+            int revealPts = ScoreRevealManual * Math.Max(1, revealed);
+            _revealScore += revealPts;
+            AddScore(revealPts);
+            int safeScoreDelta = _score - safeScoreBefore;
             AddEnergy(revealed);
+            _lastFeedback = new MineSweeperActionFeedback(
+                safeScoreDelta, revealed, false, revealed, 0, false, row, col);
             CheckCleared();
             return true;
         }
@@ -388,16 +470,26 @@ namespace AIFramework.Kernel.Turn.MineSweeper
             MineSweeperCellState state = _board.GetState(index);
             if (state == MineSweeperCellState.Hidden)
             {
+                ClearFeedback();
                 _board.SetState(index, MineSweeperCellState.Flagged);
                 _flagCount++;
+                _lastFeedback = new MineSweeperActionFeedback(0, 0, false, 0, 0, true, row, col);
                 return true;
             }
 
             if (state == MineSweeperCellState.Flagged)
             {
+                // 被道具 A/B 探测锁定的雷不允许手动拔旗（对齐原版）。
+                if (_board.IsProbed(index))
+                {
+                    return false;
+                }
+
+                ClearFeedback();
                 _board.SetState(index, MineSweeperCellState.Hidden);
                 _board.SetProbed(index, false);
                 _flagCount--;
+                _lastFeedback = new MineSweeperActionFeedback(0, 0, false, 0, 0, false, row, col);
                 return true;
             }
 
@@ -431,6 +523,9 @@ namespace AIFramework.Kernel.Turn.MineSweeper
             }
 
             int revealed = 0;
+            int explodedDelta = 0;
+            int penaltyAccum = 0;
+            bool energyCleared = false;
             bool any = false;
 
             for (int dr = -1; dr <= 1; dr++)
@@ -455,16 +550,29 @@ namespace AIFramework.Kernel.Turn.MineSweeper
                         continue;
                     }
 
+                    if (!any)
+                    {
+                        ClearFeedback();
+                        any = true;
+                    }
+
                     if (_board.IsMine(nIndex))
                     {
-                        // 插错旗导致和弦踩雷：翻出该雷并扣分，但不终止本局。
-                        ExplodeCell(nIndex);
-                        any = true;
+                        // 插错旗导致和弦踩雷：翻出该雷并递进扣分、清空能量，但不终止本局。
+                        _board.SetState(nIndex, MineSweeperCellState.Exploded);
+                        _explodedCount++;
+                        explodedDelta++;
+                        penaltyAccum += Math.Min(_explodedCount * MinePenaltyStep, MinePenaltyCap);
+                        if (_energy > 0)
+                        {
+                            energyCleared = true;
+                        }
+
+                        _energy = 0;
                         continue;
                     }
 
                     revealed += FloodReveal(nr, nc);
-                    any = true;
                 }
             }
 
@@ -473,12 +581,28 @@ namespace AIFramework.Kernel.Turn.MineSweeper
                 return false;
             }
 
-            if (revealed > 0)
+            int revealPts = ScoreRevealManual * revealed;
+            _revealScore += revealPts;
+            int scoreBefore = _score;
+            int rawNetDelta = revealPts - penaltyAccum;
+            _score = Math.Max(0, _score + rawNetDelta);
+            int actualDelta = _score - scoreBefore;
+
+            if (penaltyAccum > 0)
             {
-                AddScore(ScoreRevealManual * revealed);
+                int actualPenalty = Math.Max(0, revealPts - actualDelta);
+                _penaltyScore += actualPenalty;
+            }
+
+            int energyDelta = 0;
+            if (explodedDelta == 0 && revealed > 0)
+            {
+                energyDelta = revealed;
                 AddEnergy(revealed);
             }
 
+            _lastFeedback = new MineSweeperActionFeedback(
+                actualDelta, energyDelta, energyCleared, revealed, explodedDelta, false, row, col);
             CheckCleared();
             return true;
         }
@@ -503,6 +627,8 @@ namespace AIFramework.Kernel.Turn.MineSweeper
                 return false;
             }
 
+            ClearFeedback();
+
             // 十字范围：中心 + 上下左右各 ScanArmLength 格。
             int revealed = 0;
             for (int step = -ScanArmLength; step <= ScanArmLength; step++)
@@ -517,12 +643,19 @@ namespace AIFramework.Kernel.Turn.MineSweeper
             _itemA--;
             _lastDrop = MineSweeperDropKind.ScanUsed;
 
+            int scoreDelta = 0;
             if (revealed > 0)
             {
-                AddScore(ScoreRevealManual * revealed);
+                int revealPts = ScoreRevealManual * revealed;
+                _revealScore += revealPts;
+                int scoreBefore = _score;
+                AddScore(revealPts);
+                scoreDelta = _score - scoreBefore;
                 AddEnergy(revealed);
             }
 
+            _lastFeedback = new MineSweeperActionFeedback(
+                scoreDelta, revealed, false, revealed, 0, false, row, col);
             CheckCleared();
             return true;
         }
@@ -535,14 +668,27 @@ namespace AIFramework.Kernel.Turn.MineSweeper
                 return false;
             }
 
-            // 在所有"未翻开且未插旗"的雷里确定性地挑一颗。
+            // 在所有"未翻开且未插旗"的雷里按原版 DJB2 哈希确定性地挑一颗（零分配）。
             int candidates = 0;
+            int hash = 5381;
             for (int index = 0; index < _board.Size; index++)
             {
-                if (IsProbeCandidate(index))
+                if (!IsProbeCandidate(index))
                 {
-                    candidates++;
+                    continue;
                 }
+
+                if (candidates > 0)
+                {
+                    hash = Djb2Step(hash, '|');
+                }
+
+                int r = index / _board.Cols;
+                int c = index % _board.Cols;
+                hash = Djb2Int(hash, r);
+                hash = Djb2Step(hash, ',');
+                hash = Djb2Int(hash, c);
+                candidates++;
             }
 
             if (candidates == 0)
@@ -550,8 +696,8 @@ namespace AIFramework.Kernel.Turn.MineSweeper
                 return false;
             }
 
-            // 用剩余雷位做稳定的哈希挑选：同一次操作序列必然命中同一颗。
-            int target = _itemB % candidates;
+            int safeHash = hash == int.MinValue ? 0 : Math.Abs(hash);
+            int target = safeHash % candidates;
             int cursor = 0;
             int chosen = -1;
             for (int index = 0; index < _board.Size; index++)
@@ -575,11 +721,15 @@ namespace AIFramework.Kernel.Turn.MineSweeper
                 return false;
             }
 
+            ClearFeedback();
             _board.SetState(chosen, MineSweeperCellState.Flagged);
             _board.SetProbed(chosen, true);
             _flagCount++;
             _itemB--;
             _lastDrop = MineSweeperDropKind.ProbeUsed;
+            _lastFeedback = new MineSweeperActionFeedback(
+                0, 0, false, 0, 0, true, chosen / _board.Cols, chosen % _board.Cols);
+            CheckCleared();
             return true;
         }
 
@@ -640,6 +790,8 @@ namespace AIFramework.Kernel.Turn.MineSweeper
             _flagCount = 0;
             _revealedSafeCount = 0;
             _score = 0;
+            _revealScore = 0;
+            _penaltyScore = 0;
             _energy = 0;
             _energyDrops = 0;
             _explodedCount = 0;
@@ -650,6 +802,46 @@ namespace AIFramework.Kernel.Turn.MineSweeper
             _boardReady = false;
             _resultCollected = false;
             _lastDrop = MineSweeperDropKind.None;
+            ClearFeedback();
+        }
+
+        private void ClearFeedback()
+        {
+            _lastFeedback = MineSweeperActionFeedback.Empty;
+            _lastDropCount = 0;
+            Array.Clear(_lastDrops, 0, _lastDrops.Length);
+        }
+
+        private static int Djb2Step(int hash, char ch)
+        {
+            unchecked
+            {
+                return (hash << 5) + hash + ch;
+            }
+        }
+
+        private static int Djb2Int(int hash, int value)
+        {
+            if (value == 0)
+            {
+                return Djb2Step(hash, '0');
+            }
+
+            Span<char> digits = stackalloc char[12];
+            int len = 0;
+            int v = value;
+            while (v > 0)
+            {
+                digits[len++] = (char)('0' + (v % 10));
+                v /= 10;
+            }
+
+            for (int i = len - 1; i >= 0; i--)
+            {
+                hash = Djb2Step(hash, digits[i]);
+            }
+
+            return hash;
         }
 
         /// <summary>该索引是否是道具 B 的合法目标：未翻开、未插旗、且确实是雷。</summary>
@@ -879,7 +1071,8 @@ namespace AIFramework.Kernel.Turn.MineSweeper
                         continue;
                     }
 
-                    if (_board.GetState(_board.Index(nr, nc)) == MineSweeperCellState.Flagged)
+                    MineSweeperCellState neighborState = _board.GetState(_board.Index(nr, nc));
+                    if (neighborState == MineSweeperCellState.Flagged || neighborState == MineSweeperCellState.Exploded)
                     {
                         flags++;
                     }
@@ -928,6 +1121,7 @@ namespace AIFramework.Kernel.Turn.MineSweeper
             {
                 _itemA++;
                 _lastDrop = MineSweeperDropKind.ItemA;
+                RecordDrop(MineSweeperDropKind.ItemA);
                 return;
             }
 
@@ -935,12 +1129,22 @@ namespace AIFramework.Kernel.Turn.MineSweeper
             {
                 _itemB++;
                 _lastDrop = MineSweeperDropKind.ItemB;
+                RecordDrop(MineSweeperDropKind.ItemB);
                 return;
             }
 
             // 其余情况（含道具已满）一律转为分数。
             _score += ScoreEnergyOverflow;
             _lastDrop = MineSweeperDropKind.Score;
+            RecordDrop(MineSweeperDropKind.Score);
+        }
+
+        private void RecordDrop(MineSweeperDropKind drop)
+        {
+            if (_lastDropCount < _lastDrops.Length)
+            {
+                _lastDrops[_lastDropCount++] = drop;
+            }
         }
 
         private void CheckCleared()

@@ -1,31 +1,56 @@
+#nullable enable
 using System;
-using System.Collections;
-using System.Collections.Generic;
 using UnityEngine;
 
 public class AdapterUIScale : MonoBehaviour
 {
-    [SerializeField] private float refHeight = 1920;
-    [SerializeField] private float refWidth = 1080;
-    public RectTransform _rectTransform;
-    Vector3 defaultScale;
-    // Start is called before the first frame update
+    [SerializeField] private float refHeight = 1920f;
+    [SerializeField] private float refWidth = 1080f;
+    public RectTransform? _rectTransform;
+    private Vector3 _defaultScale = Vector3.one;
+    private bool _hasDefaultScale;
 
-    void Awake()
+    private void Awake()
     {
-        defaultScale = transform.localScale;
+        _defaultScale = transform.localScale;
+        _hasDefaultScale = true;
     }
-    void Start()
+
+    private void Start()
     {
         UpdateScale();
     }
 
     public void UpdateScale()
     {
-        RectTransform uiRoot = _rectTransform ? _rectTransform : UIRoot.FindUIRoot().transform as RectTransform;
-        var scale1 = uiRoot.rect.height / refHeight;
-        var scale2 = uiRoot.rect.width / refWidth;
-        transform.localScale = defaultScale * Math.Min(scale1, scale2);
-    }
+        if (!_hasDefaultScale)
+        {
+            _defaultScale = transform.localScale;
+            _hasDefaultScale = true;
+        }
 
+        RectTransform? uiRoot = _rectTransform;
+        if (uiRoot == null)
+        {
+            Canvas? canvas = GetComponentInParent<Canvas>();
+            if (canvas != null && canvas.rootCanvas != null)
+            {
+                uiRoot = canvas.rootCanvas.GetComponent<RectTransform>();
+            }
+        }
+
+        if (uiRoot == null || refWidth <= 0f || refHeight <= 0f)
+        {
+            return;
+        }
+
+        float scale1 = uiRoot.rect.height / refHeight;
+        float scale2 = uiRoot.rect.width / refWidth;
+        if (scale1 <= 0f || scale2 <= 0f)
+        {
+            return;
+        }
+
+        transform.localScale = _defaultScale * Math.Min(scale1, scale2);
+    }
 }

@@ -143,6 +143,9 @@ namespace UnityEngine.UI
     /// <summary>按钮控件。</summary>
     public class Button : Selectable
     {
+        /// <summary>按钮目标图像。</summary>
+        public Image? image { get; set; }
+
         /// <summary>点击回调集合。</summary>
         public UnityEvent onClick = new UnityEvent();
     }

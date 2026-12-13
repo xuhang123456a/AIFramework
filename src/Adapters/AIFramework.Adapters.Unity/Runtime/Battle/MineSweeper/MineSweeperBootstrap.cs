@@ -1,132 +1,68 @@
 #nullable enable
 using System;
 using System.Collections;
+using System.Text;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Gameplay.Turn;
+using TMPro;
 using UnityEngine;
 
 namespace AIFramework.Adapters.Unity.Battle
 {
     /// <summary>
-    /// 扫雷玩法入口：字段与原版 <c>MineSweeperBootstrap</c> 一一同名，以便直接复用
-    /// 原版 <c>MineSweeperGame.prefab</c> 里的序列化绑定。
-    /// <para>
-    /// <b>与原版的差别只有一处：逻辑来源</b>。原版自己持有 <c>MineSweeperPresenter</c>（含规则），
-    /// 本类改为建 <see cref="IGameplaySession"/>（内核 <c>MineSweeperWorld</c>）并只做两件事——
-    /// 把输入翻成端口调用、把只读视图推给 <see cref="GameUIManager"/>。
-    /// </para>
-    /// <para>
-    /// <b>为什么默认是 15×15 / 10 雷</b>：这是原版预制体里序列化的真实值
-    /// （<c>rows=15, cols=15, targetMines=10, safeZoneSize=6</c>），
-    /// 照抄才不会出现"配置对了但盘面不一样"的错觉。
-    /// </para>
+    /// 扫雷玩法入口：保留原版 <c>MineSweeperGame.prefab</c> 全部序列化字段名与顺序，
+    /// 负责装配纯 C# <see cref="IGameplaySession"/>、开局安全区展盘、180s 计时与警告、
+    /// 动作反馈编排（音效/特效/能量掉落）以及通关/超时结算与重开闭环。
     /// </summary>
     [DisallowMultipleComponent]
     public sealed class MineSweeperBootstrap : MonoBehaviour
     {
-        /// <summary>界面管理器。</summary>
         [SerializeField] private GameUIManager gameUIManager = null!;
-
-        /// <summary>棋盘行数（原版预制体值 15）。</summary>
-        [SerializeField] private int rows = 15;
-
-        /// <summary>棋盘列数（原版预制体值 15）。</summary>
-        [SerializeField] private int cols = 15;
-
-        /// <summary>雷数（原版预制体值 10）。</summary>
-        [SerializeField] private int targetMines = 10;
-
-        /// <summary>起手安全区大小（原版预制体值 6）。</summary>
+        [SerializeField] private int rows = 14;
+        [SerializeField] private int cols = 14;
+        [SerializeField] private int targetMines = 45;
         [SerializeField] private int safeZoneSize = 6;
-
-        /// <summary>随机种子；0 表示不固定。</summary>
         [SerializeField] private int seed = 0;
-
-        /// <summary>能量阈值。</summary>
         [SerializeField] private int energyThreshold = 20;
 
-        /// <summary>全清特效容器。</summary>
         [SerializeField] private GameObject AllClear = null!;
-
-        /// <summary>超时特效容器。</summary>
         [SerializeField] private GameObject TimeOut = null!;
-
-        /// <summary>踩雷特效容器。</summary>
         [SerializeField] private GameObject MineHit = null!;
-
-        /// <summary>时间加分特效。</summary>
         [SerializeField] private GameObject TimeScoreEffect = null!;
-
-        /// <summary>能量加分特效。</summary>
         [SerializeField] private GameObject EnergyScoreEffect = null!;
-
-        /// <summary>全清得分特效。</summary>
         [SerializeField] private GameObject ClearScoreEffect = null!;
-
-        /// <summary>道具得分特效。</summary>
         [SerializeField] private GameObject PropScoreEffect = null!;
 
-        /// <summary>引导类型（0 = 无，1 = 首次引导）。</summary>
         [SerializeField] private int guideType = 0;
-
-        /// <summary>是否暂停。</summary>
         [SerializeField] private bool pasue = false;
-
-        /// <summary>测试模式：只起界面不建会话。</summary>
         [SerializeField] private bool test = false;
-
-        /// <summary>是否回放（回放时禁用输入）。</summary>
         [SerializeField] private bool isReplay = false;
-
-        /// <summary>玩法状态码（诊断用）。</summary>
         [SerializeField] private int gamestatus;
 
-        /// <summary>当前会话。</summary>
-        private IGameplaySession? _session;
-
-        /// <summary>只读视图。</summary>
-        private IMineSweeperReadView? _view;
-
-        /// <summary>输入端口。</summary>
-        private IMineSweeperInput? _input;
-
-        /// <summary>道具 A 的待选目标状态。</summary>
-        private bool _selectingScanTarget;
-
-        /// <summary>上一次刷新时的道具数与分数（掉落检测）。</summary>
-        private int _lastItemA;
-
-        private int _lastItemB;
-
-        private int _lastScore;
-
-        /// <summary>本局已用时间（秒），用于 180 秒时限。</summary>
-        private float _elapsedSeconds;
-
-        /// <summary>是否已超时。</summary>
-        private bool _timedOut;
-
-        /// <summary>时限（秒），与原版 <c>GameConstants.TIME_LIMIT</c> 一致。</summary>
         private const float TimeLimitSeconds = 180f;
 
-        /// <summary>对外的会话引用（测试/诊断）。</summary>
-        public IGameplaySession? Session
-        {
-            get { return _session; }
-        }
+        private AIFrameworkUnityHost? _host;
+        private IGameplaySession? _session;
+        private IMineSweeperReadView? _view;
+        private IMineSweeperInput? _input;
 
-        /// <summary>
-        /// 玩法状态码：0 = 进行中，1 = 通关，2 = 超时。
-        /// 与预制体里序列化的 <c>gamestatus</c> 字段同值域，外部（引导/埋点）用它判断处于哪个阶段。
-        /// </summary>
-        public int GameStatus
-        {
-            get { return gamestatus; }
-        }
+        private MineSweeperAudioPlayer? _audioPlayer;
+        private MineSweeperHudOverlay? _hudOverlay;
 
-        private void Awake()
+        private bool _selectingScanTarget;
+        private bool _isActionBusy;
+        private bool _ended;
+        private float _elapsedSeconds;
+        private int _lastWarnTipStage;
+        private int _lastSecondShown = -1;
+        private int _nextCountdownSecond = 10;
+
+        public IGameplaySession? Session { get { return _session; } }
+        public int GameStatus { get { return gamestatus; } }
+        public bool TestMode { get { return test; } }
+
+        private void Start()
         {
-            // 先取局部引用：可空分析器不会跨语句记住"开头判过空"，用局部变量才能一路非空。
             GameUIManager? ui = gameUIManager;
             if (ui == null)
             {
@@ -134,47 +70,144 @@ namespace AIFramework.Adapters.Unity.Battle
                 return;
             }
 
-            // test 模式：不建真实会话，只保证界面能起来（美术/布局联调用）。
+            _audioPlayer = FindFirstObjectByType<MineSweeperAudioPlayer>();
+            _hudOverlay = FindFirstObjectByType<MineSweeperHudOverlay>();
+
+            HideAllBannerAndBonusEffects();
+            ui.HideTimeWarning();
+
             if (test)
             {
                 Debug.Log("[MineSweeperBootstrap] test 模式：跳过内核会话，仅显示界面。");
                 return;
             }
 
-            if (!StartMineSweeper())
+            if (!StartMineSweeperSession())
             {
                 return;
             }
 
-            // isReplay 时禁用输入（见 OnCellClicked）：回放只播不玩。
             ui.Bind(
                 _view!,
-                _input!,
+                _audioPlayer,
+                _hudOverlay,
                 OnCellClicked,
                 OnItemAClicked,
                 OnItemBClicked,
                 OnToggleMode);
 
-            // guideType 为 1 表示首次引导：原版用更大的初始缩放让玩家看清格子。
+            if (_hudOverlay != null)
+            {
+                _hudOverlay.Bind(RestartGame, OnToggleMute);
+                _hudOverlay.SetMuted(_audioPlayer != null && _audioPlayer.IsMuted);
+                _hudOverlay.SetTimer(TimeLimitSeconds);
+            }
+
+            ui.InitializeBoard();
+            ui.SetFlagMode(false, playTransition: false);
+            ui.UpdateUI(syncAnimatedBars: true);
+
             if (guideType == 1)
             {
                 ui.SetZoom(10f / cols);
             }
+            else if (!isReplay)
+            {
+                ui.StartZoomAnim();
+            }
 
-            ui.InitializeBoard();
-            RefreshUI();
+            gamestatus = 1;
+            _audioPlayer?.PlayBgm();
         }
 
-        /// <summary>
-        /// 建宿主与会话。失败时打错误日志并返回 <c>false</c>。
-        /// </summary>
-        private bool StartMineSweeper()
+        private void Update()
         {
-            AIFrameworkUnityHost host;
+            if (_view == null || _ended || pasue || gamestatus != 1)
+            {
+                return;
+            }
+
+            _elapsedSeconds += Time.deltaTime;
+            float remaining = Mathf.Max(0f, TimeLimitSeconds - _elapsedSeconds);
+            _hudOverlay?.SetTimer(remaining);
+
+            if (!isReplay && !test)
+            {
+                UpdateCountdownWarnings(remaining);
+            }
+
+            if (remaining <= 0f)
+            {
+                _ended = true;
+                gamestatus = 2;
+                StartCoroutine(CoTimeoutSequence());
+            }
+        }
+
+        /// <summary>重开一局：停止进行中的演出、重建会话并重置界面。</summary>
+        public void RestartGame()
+        {
+            StopAllCoroutines();
+            _isActionBusy = false;
+            _selectingScanTarget = false;
+            _ended = false;
+            _elapsedSeconds = 0f;
+            _lastWarnTipStage = 0;
+            _lastSecondShown = -1;
+            _nextCountdownSecond = 10;
+
+            HideAllBannerAndBonusEffects();
+            gameUIManager?.HideTimeWarning();
+            _hudOverlay?.HideAllPanels();
+            _hudOverlay?.SetTimer(TimeLimitSeconds);
+
+            if (!StartMineSweeperSession())
+            {
+                return;
+            }
+
+            if (gameUIManager != null)
+            {
+                gameUIManager.Bind(
+                    _view!,
+                    _audioPlayer,
+                    _hudOverlay,
+                    OnCellClicked,
+                    OnItemAClicked,
+                    OnItemBClicked,
+                    OnToggleMode);
+                gameUIManager.InitializeBoard();
+                gameUIManager.SetFlagMode(false, playTransition: false);
+                gameUIManager.UpdateUI(syncAnimatedBars: true);
+
+                if (guideType == 1)
+                {
+                    gameUIManager.SetZoom(10f / cols);
+                }
+                else if (!isReplay)
+                {
+                    gameUIManager.StartZoomAnim();
+                }
+            }
+
+            gamestatus = 1;
+            _audioPlayer?.PlayBgm();
+        }
+
+        private bool StartMineSweeperSession()
+        {
             try
             {
-                host = new AIFrameworkUnityHost();
-                host.Initialize();
+                if (_host == null)
+                {
+                    _host = new AIFrameworkUnityHost();
+                    _host.Initialize();
+                }
+
+                if (_host.Sessions.HasActiveSession)
+                {
+                    _host.Sessions.Release();
+                }
             }
             catch (Exception exception)
             {
@@ -182,15 +215,12 @@ namespace AIFramework.Adapters.Unity.Battle
                 return false;
             }
 
-            if (host.Sessions.HasActiveSession)
+            int actualSeed = seed != 0 ? seed : Environment.TickCount;
+            if (actualSeed == 0)
             {
-                host.Sessions.Release();
+                actualSeed = 1;
             }
 
-            int actualSeed = seed != 0 ? seed : Environment.TickCount;
-
-            // 能量阈值透传给内核：原版这个值在 Bootstrap 上可调（默认 20），
-            // 内核侧同名常量是默认值，这里若被预制体改成别的数，必须让内核一致。
             var setup = new MineSweeperSetupPayload(
                 rows, cols, targetMines, safeZoneSize, actualSeed, energyThreshold);
             var request = new GameplaySessionRequest(
@@ -200,17 +230,11 @@ namespace AIFramework.Adapters.Unity.Battle
 
             try
             {
-                _session = host.Sessions.Begin(in request);
+                _session = _host.Sessions.Begin(in request);
             }
             catch (Exception exception)
             {
-                Debug.LogError("[MineSweeperBootstrap] 开局失败（内核工厂未注册 MineSweeper？）：" + exception);
-                return false;
-            }
-
-            if (_session == null)
-            {
-                Debug.LogError("[MineSweeperBootstrap] 内核未注册 MineSweeper 卡带。");
+                Debug.LogError("[MineSweeperBootstrap] 开局失败：" + exception);
                 return false;
             }
 
@@ -222,256 +246,417 @@ namespace AIFramework.Adapters.Unity.Battle
                 return false;
             }
 
+            // 开局立即按当前种子生成盘面并展开起手安全区（对齐原版：进局即可看到安全区）。
+            if (!_input.TryInitializeBoard())
+            {
+                Debug.LogError("[MineSweeperBootstrap] 初始化盘面失败，请检查行列与雷数配置。");
+                return false;
+            }
+
             return true;
         }
 
-        /// <summary>
-        /// 计时与超时判定。
-        /// <para>
-        /// <b>为什么时限放在适配层而不是内核</b>：时限是"关卡节奏"而非"盘面规则"——
-        /// 同样的盘面在不同关卡可以有不同时限，把它写死进内核会让内核无法被别的关卡复用。
-        /// 内核只负责盘面与得分，时间属于表现层编排。
-        /// </para>
-        /// </summary>
-        private void Update()
-        {
-            if (_view == null || _view.IsCleared || _timedOut || pasue)
-            {
-                return;
-            }
-
-            _elapsedSeconds += Time.deltaTime;
-            float remaining = Mathf.Max(0f, TimeLimitSeconds - _elapsedSeconds);
-
-            if (gameUIManager != null)
-            {
-                int minutes = (int)(remaining / 60f);
-                int seconds = (int)(remaining % 60f);
-                gameUIManager.SetTimeText(minutes.ToString("00") + ":" + seconds.ToString("00"));
-            }
-
-            if (remaining <= 0f)
-            {
-                _timedOut = true;
-                gamestatus = 2;
-                PlayEffect(TimeOut);
-                PlayEffect(TimeScoreEffect);
-            }
-        }
-
-        /// <summary>格子点击。</summary>
         private void OnCellClicked(int row, int col, MineSweeperClickKind kind)
         {
-            if (_input == null || _view == null)
+            if (_input == null || _view == null || _ended || isReplay || _isActionBusy || gamestatus != 1)
             {
                 return;
             }
 
-            // 超时或回放中：所有操作冻结。回放只播不玩，超时后结算特效期间也不该继续改分。
-            if (_timedOut || isReplay)
+            if (_selectingScanTarget)
+            {
+                StartCoroutine(CoExecuteScanItem(row, col));
+                return;
+            }
+
+            bool ok;
+            if (kind == MineSweeperClickKind.Chord)
+            {
+                ok = _input.TryChord(row, col);
+            }
+            else if (kind == MineSweeperClickKind.Flag)
+            {
+                ok = _input.TryToggleFlag(row, col);
+            }
+            else
+            {
+                ok = _input.TryReveal(row, col);
+            }
+
+            if (!ok)
+            {
+                _audioPlayer?.PlayClickCheck();
+                return;
+            }
+
+            MineSweeperActionFeedback fb = _view.LastFeedback;
+            ApplyActionFeedback(in fb, kind);
+        }
+
+        private void OnItemAClicked()
+        {
+            if (_view == null || _ended || isReplay || _isActionBusy || gamestatus != 1)
             {
                 return;
             }
 
-            // 正在选扫描目标：这一次点击改为使用道具 A。
+            if (!_selectingScanTarget && _view.ItemACount <= 0)
+            {
+                return;
+            }
+
+            _selectingScanTarget = !_selectingScanTarget;
+            gameUIManager?.SetScanSelectionVisual(_selectingScanTarget);
+            _audioPlayer?.PlayPropClick();
+        }
+
+        private void OnItemBClicked()
+        {
+            if (_input == null || _view == null || _ended || isReplay || _isActionBusy || gamestatus != 1)
+            {
+                return;
+            }
+
             if (_selectingScanTarget)
             {
                 _selectingScanTarget = false;
-                if (_input.TryUseScanItem(row, col))
-                {
-                    PlayScanEffect(row, col);
-                    RefreshUI();
-                    CheckFinished();
-                }
+                gameUIManager?.SetScanSelectionVisual(false);
+            }
 
+            if (!_input.TryUseProbeItem())
+            {
+                _audioPlayer?.PlayClickCheck();
                 return;
             }
 
-            int explodedBefore = _view.IsExploded ? 1 : 0;
-
-            if (kind == MineSweeperClickKind.Flag)
-            {
-                if (_input.TryToggleFlag(row, col))
-                {
-                    RefreshUI();
-                }
-
-                return;
-            }
-
-            if (!_input.TryReveal(row, col))
-            {
-                return;
-            }
-
-            // 踩雷特效：用 IsExploded 从 false 变 true 判定"这一下真的踩到了"，
-            // 否则已经踩过一次的盘面每次点击都会重播爆炸。
-            if (explodedBefore == 0 && _view.IsExploded)
-            {
-                PlayMineHitEffect(row, col);
-            }
-
-            RefreshUI();
-            CheckFinished();
+            _audioPlayer?.PlayPropDetect();
+            gameUIManager?.UpdateUI(syncAnimatedBars: false);
+            CheckClearedAndTriggerEnd();
         }
 
-        /// <summary>道具 A：进入选格状态。</summary>
-        private void OnItemAClicked()
-        {
-            if (_view == null || _view.ItemACount <= 0)
-            {
-                return;
-            }
-
-            _selectingScanTarget = true;
-        }
-
-        /// <summary>道具 B：直接使用。</summary>
-        private void OnItemBClicked()
-        {
-            if (_input == null)
-            {
-                return;
-            }
-
-            if (_input.TryUseProbeItem())
-            {
-                RefreshUI();
-                CheckFinished();
-            }
-        }
-
-        /// <summary>模式切换。</summary>
         private void OnToggleMode()
         {
-            if (gameUIManager == null)
+            if (gameUIManager == null || _ended || gamestatus != 1)
             {
                 return;
             }
 
-            gameUIManager.SetFlagMode(!gameUIManager.IsFlagMode);
+            bool nextMode = !gameUIManager.IsFlagMode;
+            gameUIManager.SetFlagMode(nextMode, playTransition: true);
+            _audioPlayer?.PlayModeChange();
         }
 
-        /// <summary>把内核状态推到界面，并处理掉落提示。</summary>
-        private void RefreshUI()
+        private void OnToggleMute()
+        {
+            if (_audioPlayer == null)
+            {
+                return;
+            }
+
+            bool muted = _audioPlayer.ToggleMute();
+            _hudOverlay?.SetMuted(muted);
+        }
+
+        private IEnumerator CoExecuteScanItem(int row, int col)
+        {
+            if (_input == null || _view == null || gameUIManager == null)
+            {
+                yield break;
+            }
+
+            // 扫描仪不能用在已翻开格（支持点未翻开/已插旗格；若无效则保留或取消选中）。
+            MineSweeperCellState state = _view.GetCellState(row, col);
+            if (state == MineSweeperCellState.Revealed || state == MineSweeperCellState.Exploded)
+            {
+                _audioPlayer?.PlayClickCheck();
+                yield break;
+            }
+
+            _isActionBusy = true;
+            _selectingScanTarget = false;
+            gameUIManager.SetScanSelectionVisual(false);
+
+            if (!_input.TryUseScanItem(row, col))
+            {
+                _isActionBusy = false;
+                _audioPlayer?.PlayClickCheck();
+                yield break;
+            }
+
+            _audioPlayer?.PlayPropScan();
+            gameUIManager.PlayScanEffect(row, col);
+
+            yield return new WaitForSeconds(0.2f);
+
+            MineSweeperActionFeedback fb = _view.LastFeedback;
+            gameUIManager.UpdateUI(syncAnimatedBars: false);
+
+            if (fb.ScoreDelta != 0)
+            {
+                gameUIManager.PlayAddScoreFeedback(fb.ScoreDelta, fb.TargetRow, fb.TargetCol);
+            }
+
+            if (fb.EnergyDelta > 0 || _view.LastDropCount > 0)
+            {
+                gameUIManager.EnqueueEnergyGain(fb.EnergyDelta, _view);
+            }
+
+            _isActionBusy = false;
+            CheckClearedAndTriggerEnd();
+        }
+
+        private void ApplyActionFeedback(in MineSweeperActionFeedback fb, MineSweeperClickKind kind)
         {
             if (_view == null || gameUIManager == null)
             {
                 return;
             }
 
-            int itemA = _view.ItemACount;
-            int itemB = _view.ItemBCount;
+            gameUIManager.UpdateUI(syncAnimatedBars: false);
 
-            gameUIManager.UpdateUI();
-
-            if (itemA > _lastItemA)
+            if (kind == MineSweeperClickKind.Flag)
             {
-                PlayEffect(PropScoreEffect);
-            }
-            else if (itemB > _lastItemB)
-            {
-                PlayEffect(PropScoreEffect);
-            }
-            else if (_view.Score - _lastScore >= 500)
-            {
-                PlayEffect(EnergyScoreEffect);
-            }
-
-            _lastItemA = itemA;
-            _lastItemB = itemB;
-            _lastScore = _view.Score;
-        }
-
-        /// <summary>通关判定与全清特效。</summary>
-        private void CheckFinished()
-        {
-            if (_view == null || !_view.IsCleared)
-            {
-                return;
-            }
-
-            gamestatus = 1;
-            PlayEffect(ClearScoreEffect);
-            PlayEffect(AllClear);
-        }
-
-        /// <summary>在指定格子播扫描光效。</summary>
-        private void PlayScanEffect(int row, int col)
-        {
-            if (gameUIManager == null)
-            {
-                return;
-            }
-
-            GameObject? prefab = gameUIManager.ScanEffectPrefab;
-            if (prefab == null)
-            {
-                return;
-            }
-
-            Vector3 position = gameUIManager.GetCellWorldPosition(row, col);
-            GameObject instance = Instantiate(prefab, transform);
-            instance.transform.position = position;
-            Destroy(instance, 1.6f);
-        }
-
-        /// <summary>在指定格子播踩雷特效。</summary>
-        private void PlayMineHitEffect(int row, int col)
-        {
-            if (gameUIManager == null)
-            {
-                return;
-            }
-
-            Vector3 position = gameUIManager.GetCellWorldPosition(row, col);
-
-            // 优先用界面里的 MineHit 容器（原版预制体自带），没有就退化成通用特效。
-            if (MineHit != null)
-            {
-                MineHit.SetActive(true);
-                var animator = MineHit.GetComponentInChildren<Animator>();
-                if (animator != null)
+                if (fb.FlaggedNow)
                 {
-                    animator.Play("MineHit", 0, 0f);
+                    _audioPlayer?.PlayFlag();
+                }
+                else
+                {
+                    _audioPlayer?.PlayClickCheck();
                 }
 
-                StartCoroutine(HideAfter(MineHit, 1.2f));
                 return;
             }
 
-            GameObject? prefab = gameUIManager.GreatEffectPrefab;
-            if (prefab != null)
+            if (fb.NewlyExplodedCount > 0)
             {
-                GameObject instance = Instantiate(prefab, transform);
-                instance.transform.position = position;
-                Destroy(instance, 1.6f);
+                _audioPlayer?.PlayMineHit();
+                if (fb.EnergyCleared || _view.Energy == 0)
+                {
+                    gameUIManager.ClearEnergyVisualImmediate();
+                }
             }
+            else if (kind == MineSweeperClickKind.Chord)
+            {
+                if (fb.NewlyRevealedCount > 0)
+                {
+                    _audioPlayer?.PlayOpenScore(fb.NewlyRevealedCount);
+                }
+            }
+            else
+            {
+                _audioPlayer?.PlayOpenScore(fb.NewlyRevealedCount);
+            }
+
+            if (fb.ScoreDelta != 0)
+            {
+                gameUIManager.PlayAddScoreFeedback(fb.ScoreDelta, fb.TargetRow, fb.TargetCol);
+            }
+
+            if (fb.NewlyExplodedCount == 0 && (fb.EnergyDelta > 0 || _view.LastDropCount > 0))
+            {
+                gameUIManager.EnqueueEnergyGain(fb.EnergyDelta, _view);
+            }
+
+            CheckClearedAndTriggerEnd();
         }
 
-        /// <summary>播一个一次性特效容器（激活 → 播动画 → 延时隐藏）。</summary>
-        private void PlayEffect(GameObject? target)
+        private void CheckClearedAndTriggerEnd()
         {
-            if (target == null)
+            if (_view == null || !_view.IsCleared || _ended)
             {
                 return;
             }
 
-            target.SetActive(true);
-            var animator = target.GetComponentInChildren<Animator>();
-            if (animator != null)
-            {
-                animator.Play("", 0, 0f);
-            }
-
-            StartCoroutine(HideAfter(target, 1.5f));
+            _ended = true;
+            gamestatus = 2;
+            StartCoroutine(CoWinSequence());
         }
 
-        /// <summary>延时把对象隐藏（不是销毁：它们属于预制体自带节点，原作靠显隐复用）。</summary>
-        private IEnumerator HideAfter(GameObject target, float seconds)
+        private void UpdateCountdownWarnings(float remaining)
         {
-            yield return new WaitForSeconds(seconds);
+            if (gameUIManager == null)
+            {
+                return;
+            }
+
+            if (remaining <= 31f && _lastWarnTipStage == 0)
+            {
+                _lastWarnTipStage = 1;
+                gameUIManager.ShowTimeWarning("30 seconds left", replayIdle: false);
+                _audioPlayer?.PlayTimeHint();
+            }
+
+            if (remaining <= 11f)
+            {
+                int sec = (int)remaining;
+                if (sec != _lastSecondShown)
+                {
+                    _lastSecondShown = sec;
+                    string label = sec <= 1 ? (sec + " second left") : (sec + " seconds left");
+                    gameUIManager.ShowTimeWarning(label, replayIdle: true);
+                    _audioPlayer?.PlayTimeHint();
+                }
+            }
+
+            if (remaining < _nextCountdownSecond && _nextCountdownSecond > 0)
+            {
+                _audioPlayer?.PlayCountdownTick();
+                _nextCountdownSecond--;
+            }
+        }
+
+        private IEnumerator CoWinSequence()
+        {
+            _audioPlayer?.StopBgm();
+            _audioPlayer?.PlayAllClear();
+            gameUIManager?.HideTimeWarning();
+
+            if (AllClear != null)
+            {
+                AllClear.SetActive(false);
+                AllClear.SetActive(true);
+            }
+
+            yield return CoFinishSettle(isWin: true, initialDelay: 1.5f);
+        }
+
+        private IEnumerator CoTimeoutSequence()
+        {
+            _audioPlayer?.StopBgm();
+            _audioPlayer?.PlayTimeOut();
+            gameUIManager?.HideTimeWarning();
+
+            if (TimeOut != null)
+            {
+                TimeOut.SetActive(false);
+                TimeOut.SetActive(true);
+            }
+
+            yield return CoFinishSettle(isWin: false, initialDelay: 2.0f);
+        }
+
+        private IEnumerator CoFinishSettle(bool isWin, float initialDelay)
+        {
+            if (_view == null)
+            {
+                yield break;
+            }
+
+            int explodedCount = _view.ExplodedCount;
+            int itemABonus = explodedCount == 0 ? _view.ItemACount * 500 : 0;
+            int itemBBonus = explodedCount == 0 ? _view.ItemBCount * 500 : 0;
+            int unusedBonus = itemABonus + itemBBonus;
+            int energyBonus = (explodedCount == 0 && _view.EnergyThreshold > 0)
+                ? (int)(_view.Energy * (500f / _view.EnergyThreshold))
+                : 0;
+            int completeScore = (isWin && explodedCount == 0) ? 3000 : 0;
+
+            int timeScore = 0;
+            if (isWin)
+            {
+                float remaining = Mathf.Max(0f, TimeLimitSeconds - _elapsedSeconds);
+                double rawTimeScore = explodedCount == 0
+                    ? (remaining / 0.1d * 3d)
+                    : (remaining / 0.5d * 3d);
+                timeScore = (int)rawTimeScore;
+            }
+
+            int rollingScore = _view.Score;
+            int totalScore = rollingScore + completeScore + timeScore + energyBonus + unusedBonus;
+
+            yield return new WaitForSeconds(initialDelay);
+
+            int soundIndex = 1;
+            if (completeScore > 0)
+            {
+                yield return CoPlayBonusItem(ClearScoreEffect, completeScore, soundIndex++, rollingScore);
+                rollingScore += completeScore;
+            }
+
+            if (timeScore > 0)
+            {
+                yield return CoPlayBonusItem(TimeScoreEffect, timeScore, soundIndex++, rollingScore);
+                rollingScore += timeScore;
+            }
+
+            if (energyBonus > 0)
+            {
+                yield return CoPlayBonusItem(EnergyScoreEffect, energyBonus, soundIndex++, rollingScore);
+                rollingScore += energyBonus;
+            }
+
+            if (unusedBonus > 0)
+            {
+                yield return CoPlayBonusItem(PropScoreEffect, unusedBonus, soundIndex++, rollingScore);
+                rollingScore += unusedBonus;
+            }
+
+            if (completeScore > 0 || timeScore > 0 || energyBonus > 0 || unusedBonus > 0)
+            {
+                _audioPlayer?.PlayWinScrollEnd();
+                yield return new WaitForSeconds(0.4f);
+            }
+
+            _hudOverlay?.ShowSettle(
+                isWin,
+                totalScore,
+                _view.RevealScore,
+                completeScore,
+                timeScore,
+                energyBonus,
+                unusedBonus,
+                _view.PenaltyScore);
+        }
+
+        private IEnumerator CoPlayBonusItem(GameObject? target, int bonus, int soundIndex, int currentScore)
+        {
             if (target != null)
+            {
+                target.SetActive(false);
+                target.SetActive(true);
+                TextMeshProUGUI? tmp = target.GetComponentInChildren<TextMeshProUGUI>(true);
+                if (tmp != null)
+                {
+                    tmp.text = FormatSpriteBonus(bonus);
+                }
+            }
+
+            _audioPlayer?.PlayWinScore(soundIndex);
+            yield return new WaitForSeconds(0.5f);
+
+            _audioPlayer?.PlayWinScroll();
+            gameUIManager?.PlayScoreRollAnim(currentScore, currentScore + bonus, 0.5f);
+            yield return new WaitForSeconds(0.5f);
+        }
+
+        private static string FormatSpriteBonus(int amount)
+        {
+            string digits = amount.ToString();
+            var sb = new StringBuilder(16 + digits.Length * 11);
+            sb.Append("<sprite=10>");
+            for (int i = 0; i < digits.Length; i++)
+            {
+                sb.Append("<sprite=").Append(digits[i]).Append('>');
+            }
+
+            return sb.ToString();
+        }
+
+        private void HideAllBannerAndBonusEffects()
+        {
+            SetInactive(AllClear);
+            SetInactive(TimeOut);
+            SetInactive(MineHit);
+            SetInactive(TimeScoreEffect);
+            SetInactive(EnergyScoreEffect);
+            SetInactive(ClearScoreEffect);
+            SetInactive(PropScoreEffect);
+        }
+
+        private static void SetInactive(GameObject? target)
+        {
+            if (target != null && target.activeSelf)
             {
                 target.SetActive(false);
             }

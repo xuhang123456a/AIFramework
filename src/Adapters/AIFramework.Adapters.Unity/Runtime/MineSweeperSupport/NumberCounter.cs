@@ -1,11 +1,9 @@
-#define UNITY_TextMeshPro
+#nullable enable
 using System;
 using System.Collections;
+using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
-#if TMP_PRESENT || UNITY_TextMeshPro
-using TMPro;
-#endif
 
 [AddComponentMenu("UI/Number Counter")]
 public class NumberCounter : MonoBehaviour
@@ -33,7 +31,7 @@ public class NumberCounter : MonoBehaviour
     [Tooltip("速度影响幅度的倍率（变化速度越快，幅度越高）")]
     [SerializeField] private float speedAmplitudeFactor = 1.2f;
     [Tooltip("缩放变化的平滑 (越大响应越迟缓)")]
-    [Range(0f, 1f)][SerializeField] private float scaleSmoothing = 0.25f;
+    [Range(0f, 1f)] [SerializeField] private float scaleSmoothing = 0.25f;
 
     [Header("Formatting")]
     [Tooltip("格式化, 留空=原始数值。示例：N0(千位分隔), N1, 000000, 自定义等")]
@@ -44,23 +42,17 @@ public class NumberCounter : MonoBehaviour
     [Header("Time")]
     [SerializeField] private bool useUnscaledTime = false;
 
-    [Header("Optional Hooks")]
-    public Action<float> OnValueUpdated;
-    public Action OnCompleted;
-    public Func<float, string> CustomFormatter;
+    [NonSerialized] public Action<float>? OnValueUpdated;
+    [NonSerialized] public Action? OnCompleted;
+    [NonSerialized] public Func<float, string>? CustomFormatter;
 
-    // 缓存文本组件
-#if TMP_PRESENT || UNITY_TextMeshPro
-    private TextMeshProUGUI _tmp;
-#endif
-    private Text _uiText;
+    private TextMeshProUGUI? _tmp;
+    private Text? _uiText;
 
-    private Coroutine _routine;
+    private Coroutine? _routine;
     private float _currentDisplayed;
-    private Vector3 _originalScale;
+    private Vector3 _originalScale = Vector3.one;
     private float _smoothedScaleFactor = 1f;
-
-    // 计算用
     private float _maxChangePerSecond;
     private bool _initialized;
 
@@ -77,16 +69,12 @@ public class NumberCounter : MonoBehaviour
         {
             Awake();
         }
-        // 可选：自动开播
-        // Play(fromValue, toValue, duration);
     }
 
     private void CacheComponents()
     {
-#if TMP_PRESENT || UNITY_TextMeshPro
         _tmp = GetComponent<TextMeshProUGUI>();
         if (_tmp == null)
-#endif
         {
             _uiText = GetComponent<Text>();
         }
@@ -99,6 +87,7 @@ public class NumberCounter : MonoBehaviour
             SetValueInstant(to);
             return;
         }
+
         fromValue = from;
         toValue = to;
         duration = Mathf.Max(0.0001f, time);
@@ -122,6 +111,7 @@ public class NumberCounter : MonoBehaviour
             StopCoroutine(_routine);
             _routine = null;
         }
+
         if (applyTarget)
         {
             SetValueInstant(toValue);
@@ -137,7 +127,9 @@ public class NumberCounter : MonoBehaviour
         }
 
         if (_routine != null)
+        {
             StopCoroutine(_routine);
+        }
 
         _routine = StartCoroutine(Co_Count());
     }
@@ -162,40 +154,34 @@ public class NumberCounter : MonoBehaviour
 
             float curveT = valueCurve != null ? valueCurve.Evaluate(t) : t;
             float rawValue = Mathf.LerpUnclamped(start, end, curveT);
-            float displayValue = (float)Math.Round(rawValue,1);
+            float displayValue = (float)Math.Round(rawValue, 1);
             if (clampToZero)
-                displayValue = Mathf.Max(0, displayValue);
+            {
+                displayValue = Mathf.Max(0f, displayValue);
+            }
 
             if (displayValue != _currentDisplayed)
             {
                 SetValueInstant(displayValue);
-                // 钩子：可在此处播放跳动音效
-                // PlayTickSound();
             }
 
-            // 增量速度（当前帧变化量 * 每秒估算）
             float delta = Mathf.Abs(displayValue - lastValue);
             float speedPerSecond = delta / Mathf.Max(dt, 0.00001f);
             float speedNorm = _maxChangePerSecond > 0f ? Mathf.Clamp01(speedPerSecond / _maxChangePerSecond) : 0f;
 
-            // 频率 & 幅度 动态
             float dynamicFreq = basePulseFrequency + speedNorm * speedFrequencyFactor;
             float dynamicAmp = maxPulseAmplitude * (pulseEnvelopeCurve != null ? pulseEnvelopeCurve.Evaluate(t) : 1f) * (1f + speedNorm * speedAmplitudeFactor);
 
-            // 正弦脉冲
             float pulse = Mathf.Sin((useUnscaledTime ? Time.unscaledTime : Time.time) * dynamicFreq * Mathf.PI * 2f);
-            float targetScaleFactor = 1f + Mathf.Max(0f, pulse) * dynamicAmp; // 只在正半周放大，更像“呼吸”
+            float targetScaleFactor = 1f + Mathf.Max(0f, pulse) * dynamicAmp;
 
-            // 平滑
             _smoothedScaleFactor = Mathf.Lerp(_smoothedScaleFactor, targetScaleFactor, 1f - scaleSmoothing);
-
             transform.localScale = _originalScale * _smoothedScaleFactor;
 
             lastValue = displayValue;
             yield return null;
         }
 
-        // 终值校准
         SetValueInstant(end);
         transform.localScale = _originalScale;
         _routine = null;
@@ -218,7 +204,7 @@ public class NumberCounter : MonoBehaviour
             }
             catch
             {
-                txt = v.ToString(); // 防止格式异常
+                txt = v.ToString();
             }
         }
         else
@@ -226,25 +212,24 @@ public class NumberCounter : MonoBehaviour
             txt = v.ToString();
         }
 
-#if TMP_PRESENT || UNITY_TextMeshPro
         if (_tmp != null)
         {
             _tmp.text = txt;
             OnValueUpdated?.Invoke(v);
             return;
         }
-#endif
+
         if (_uiText != null)
         {
             _uiText.text = txt;
         }
+
         OnValueUpdated?.Invoke(v);
     }
-    
-     [ContextMenu("Demo 1000->2500 (1s)")]
+
+    [ContextMenu("Demo 1000->2500 (1s)")]
     private void Demo()
     {
         Play(1000, 2500, 1f);
     }
-  
 }

@@ -1,84 +1,75 @@
-﻿using System;
+﻿#nullable enable
 using UnityEngine;
 using UnityEngine.Rendering;
 
 public enum RenderSortType
 {
     Canvas = 1,
-
     Spine,
-
     Renderer,
 }
 
 public class RenderSortComponent : MonoBehaviour
 {
-    /// <summary>
-    /// 参考目标渲染方式
-    /// </summary>
+    /// <summary>参考目标渲染方式。</summary>
     public RenderSortType targetRenderType = RenderSortType.Canvas;
 
-    public GameObject target;
+    public GameObject? target;
 
-    private Renderer targetRenderer;
-    private Canvas targetCanvas;
+    private Renderer? _targetRenderer;
+    private Canvas? _targetCanvas;
 
     public int offset;
 
-    private SortingGroup m_sortingGroup;
-    private Canvas m_canvas;
-    //        private Renderer own;
+    private SortingGroup? _sortingGroup;
+    private Canvas? _canvas;
 
-    void Start()
+    private void Start()
     {
-        try
+        _canvas = gameObject.GetComponent<Canvas>();
+        _sortingGroup = gameObject.GetComponent<SortingGroup>();
+
+        if (target == null)
         {
-            if (targetRenderType == RenderSortType.Spine || targetRenderType == RenderSortType.Renderer)
-            {
-                targetRenderer = target.GetComponent<Renderer>();
-            }
-            else
-            {
-                targetCanvas = target.GetComponentInParent<Canvas>();
-            }
-            m_canvas = this.gameObject.GetComponent<Canvas>();
-            m_sortingGroup = this.gameObject.GetComponent<SortingGroup>();
-        }
-        catch (Exception e)
-        {
-            Debug.LogError(this.gameObject.name);
-            Console.WriteLine(e);
-            throw;
+            return;
         }
 
+        if (targetRenderType == RenderSortType.Spine || targetRenderType == RenderSortType.Renderer)
+        {
+            _targetRenderer = target.GetComponent<Renderer>();
+        }
+        else
+        {
+            _targetCanvas = target.GetComponentInParent<Canvas>();
+        }
     }
 
-
-    void Update()
+    private void Update()
     {
-        if (m_sortingGroup)
+        if (_sortingGroup != null)
         {
-            if (targetCanvas != null && m_sortingGroup.sortingOrder != targetCanvas.sortingOrder + offset)
+            if (_targetCanvas != null && _sortingGroup.sortingOrder != _targetCanvas.sortingOrder + offset)
             {
-                m_sortingGroup.sortingOrder = targetCanvas.sortingOrder + offset;
+                _sortingGroup.sortingOrder = _targetCanvas.sortingOrder + offset;
             }
 
-            if (targetRenderer != null && m_sortingGroup.sortingOrder != targetRenderer.sortingOrder + offset)
+            if (_targetRenderer != null && _sortingGroup.sortingOrder != _targetRenderer.sortingOrder + offset)
             {
-                m_sortingGroup.sortingOrder = targetRenderer.sortingOrder + offset;
-            }
-        }
-        if (m_canvas)
-        {
-            if (targetCanvas != null && m_canvas.sortingOrder != targetCanvas.sortingOrder + offset)
-            {
-                m_canvas.sortingOrder = targetCanvas.sortingOrder + offset;
-            }
-            if (targetRenderer != null && m_canvas.sortingOrder != targetRenderer.sortingOrder + offset)
-            {
-                m_canvas.sortingOrder = targetRenderer.sortingOrder + offset;
+                _sortingGroup.sortingOrder = _targetRenderer.sortingOrder + offset;
             }
         }
 
+        if (_canvas != null)
+        {
+            if (_targetCanvas != null && _canvas.sortingOrder != _targetCanvas.sortingOrder + offset)
+            {
+                _canvas.sortingOrder = _targetCanvas.sortingOrder + offset;
+            }
+
+            if (_targetRenderer != null && _canvas.sortingOrder != _targetRenderer.sortingOrder + offset)
+            {
+                _canvas.sortingOrder = _targetRenderer.sortingOrder + offset;
+            }
+        }
     }
 }

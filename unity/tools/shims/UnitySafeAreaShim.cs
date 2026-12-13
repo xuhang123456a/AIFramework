@@ -40,6 +40,9 @@ namespace UnityEngine
 
         /// <summary>上边界（= <c>y + height</c>）。</summary>
         public float yMax { get { return y + height; } }
+
+        /// <summary>矩形中心。</summary>
+        public Vector2 center { get { return new Vector2(x + width * 0.5f, y + height * 0.5f); } }
     }
 
     /// <summary>

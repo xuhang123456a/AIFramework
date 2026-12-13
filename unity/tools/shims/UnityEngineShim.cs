@@ -89,6 +89,13 @@ namespace UnityEngine
             get { return _gameObject ?? (_gameObject = new GameObject()); }
         }
 
+        /// <summary>对象标签（形状桩）。</summary>
+        public string tag
+        {
+            get { return "Untagged"; }
+            set { }
+        }
+
         /// <summary>取自身或子节点上的组件（形状桩）。真实 Unity 在 Component 上也有这个名字。</summary>
         public T[] GetComponents<T>() where T : Component
         {
@@ -102,6 +109,12 @@ namespace UnityEngine
 
         /// <summary>取子节点上的组件（形状桩）。</summary>
         public T GetComponentInChildren<T>() where T : Component
+        {
+            return null!;
+        }
+
+        /// <summary>取子节点上的组件（含未激活，形状桩）。</summary>
+        public T GetComponentInChildren<T>(bool includeInactive) where T : Component
         {
             return null!;
         }
@@ -130,6 +143,13 @@ namespace UnityEngine
         public Transform transform = new Transform();
 
         public bool activeSelf { get; private set; } = true;
+
+        /// <summary>对象标签（形状桩）。</summary>
+        public string tag
+        {
+            get { return "Untagged"; }
+            set { }
+        }
 
         public GameObject()
         {
@@ -171,6 +191,12 @@ namespace UnityEngine
             return null!;
         }
 
+        /// <summary>取子节点上的组件（含未激活，形状桩）。</summary>
+        public T GetComponentInChildren<T>(bool includeInactive) where T : Component
+        {
+            return null!;
+        }
+
         /// <summary>向父级查找组件（形状桩）：滚动视图常挂在格子的祖先上，需要往上找。</summary>
         public T GetComponentInParent<T>() where T : Component
         {
@@ -199,6 +225,21 @@ namespace UnityEngine
 
         /// <summary>本地缩放。</summary>
         public Vector3 localScale = new Vector3(1f, 1f, 1f);
+
+        /// <summary>父级 Transform（形状桩）。</summary>
+        public Transform? parent { get; set; }
+
+        /// <summary>本地点转世界点（形状桩）。</summary>
+        public Vector3 TransformPoint(Vector3 pos)
+        {
+            return pos;
+        }
+
+        /// <summary>世界向量转本地向量（形状桩）。</summary>
+        public Vector3 InverseTransformVector(Vector3 vector)
+        {
+            return vector;
+        }
 
         /// <summary>
         /// 世界旋转（<b>追加段</b>，类型见 <c>UnitySceneRigShim.cs</c>）：弹幕射击是俯视玩法，
@@ -267,6 +308,16 @@ namespace UnityEngine
 
         /// <summary>停止本组件上的全部协程（形状桩）。</summary>
         public void StopAllCoroutines()
+        {
+        }
+
+        /// <summary>延时调用方法（形状桩）。</summary>
+        public void Invoke(string methodName, float time)
+        {
+        }
+
+        /// <summary>取消延时调用（形状桩）。</summary>
+        public void CancelInvoke(string methodName)
         {
         }
     }
@@ -375,6 +426,17 @@ namespace UnityEngine
             return value > max ? max : value;
         }
 
+        /// <summary>夹到 [min, max]（浮点重载）。</summary>
+        public static float Clamp(float value, float min, float max)
+        {
+            if (value < min)
+            {
+                return min;
+            }
+
+            return value > max ? max : value;
+        }
+
         /// <summary>夹到 [0, 1]。</summary>
         public static float Clamp01(float value)
         {
@@ -396,6 +458,33 @@ namespace UnityEngine
         public static int Abs(int value)
         {
             return value < 0 ? -value : value;
+        }
+
+        /// <summary>圆周率（形状桩）。</summary>
+        public const float PI = 3.14159274f;
+
+        /// <summary>近似相等（形状桩）。</summary>
+        public static bool Approximately(float a, float b)
+        {
+            return Abs(b - a) < 1e-6f;
+        }
+
+        /// <summary>线性插值（夹到 [0,1]）。</summary>
+        public static float Lerp(float a, float b, float t)
+        {
+            return a + (b - a) * Clamp01(t);
+        }
+
+        /// <summary>无限制线性插值。</summary>
+        public static float LerpUnclamped(float a, float b, float t)
+        {
+            return a + (b - a) * t;
+        }
+
+        /// <summary>正弦（形状桩）。</summary>
+        public static float Sin(float f)
+        {
+            return (float)Math.Sin(f);
         }
     }
 
@@ -453,6 +542,11 @@ namespace UnityEngine
         {
         }
 
+        /// <summary>按时间推进动画机（桩：空实现）。</summary>
+        public void Update(float deltaTime)
+        {
+        }
+
         /// <summary>取指定层的当前状态信息（桩：返回默认值，<c>IsName</c> 主要用于"避免重播同一动画"）。</summary>
         public AnimatorStateInfo GetCurrentAnimatorStateInfo(int layerIndex)
         {
@@ -489,10 +583,28 @@ namespace UnityEngine
     public class Camera : MonoBehaviour
     {
         /// <summary>清屏标志（桩）。</summary>
-        public int clearFlags;
+        public CameraClearFlags clearFlags;
 
         /// <summary>是否正交。</summary>
         public bool orthographic;
+
+        /// <summary>正交尺寸。</summary>
+        public float orthographicSize = 5f;
+
+        /// <summary>近裁面。</summary>
+        public float nearClipPlane = 0.3f;
+
+        /// <summary>远裁面。</summary>
+        public float farClipPlane = 1000f;
+
+        /// <summary>背景色。</summary>
+        public Color backgroundColor;
+
+        /// <summary>渲染深度。</summary>
+        public float depth;
+
+        /// <summary>渲染剔除掩码。</summary>
+        public int cullingMask = -1;
     }
 
     /// <summary>字体资产（形状桩）。</summary>
@@ -525,6 +637,9 @@ namespace UnityEngine
     {
         /// <summary>材质实例。</summary>
         public Material material = new Material();
+
+        /// <summary>排序顺序。</summary>
+        public int sortingOrder;
     }
 
     /// <summary>Resources 异步加载请求（形状桩）。</summary>
@@ -580,6 +695,27 @@ namespace UnityEngine
         {
             get { return new Vector2(1f, 1f); }
         }
+
+        /// <summary>向量长度（形状桩）。</summary>
+        public float magnitude
+        {
+            get { return (float)Math.Sqrt(x * x + y * y); }
+        }
+
+        public static Vector2 operator +(Vector2 a, Vector2 b)
+        {
+            return new Vector2(a.x + b.x, a.y + b.y);
+        }
+
+        public static Vector2 operator -(Vector2 a, Vector2 b)
+        {
+            return new Vector2(a.x - b.x, a.y - b.y);
+        }
+
+        public static Vector2 operator *(Vector2 a, float d)
+        {
+            return new Vector2(a.x * d, a.y * d);
+        }
     }
 
     public struct Vector3
@@ -619,11 +755,25 @@ namespace UnityEngine
         {
             get { return new Vector3(1f, 1f, 1f); }
         }
+
+        public static implicit operator Vector2(Vector3 v)
+        {
+            return new Vector2(v.x, v.y);
+        }
+
+        public static implicit operator Vector3(Vector2 v)
+        {
+            return new Vector3(v.x, v.y, 0f);
+        }
     }
 
     public static class Time
     {
         public static float deltaTime;
+
+        public static float time;
+
+        public static float unscaledTime;
 
         public static double realtimeSinceStartupAsDouble;
 

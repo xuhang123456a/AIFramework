@@ -76,6 +76,16 @@ namespace UnityEngine
         /// </para>
         /// </summary>
         public Rect rect;
+
+        public enum Axis
+        {
+            Horizontal = 0,
+            Vertical = 1
+        }
+
+        public void SetSizeWithCurrentAnchors(Axis axis, float size)
+        {
+        }
     }
 
     /// <summary>
@@ -103,8 +113,31 @@ namespace UnityEngine
         /// <summary>渲染模式。</summary>
         public RenderMode renderMode;
 
+        /// <summary>渲染相机。</summary>
+        public Camera? worldCamera;
+
+        /// <summary>平面距离。</summary>
+        public float planeDistance = 100f;
+
+        /// <summary>是否覆盖排序。</summary>
+        public bool overrideSorting;
+
         /// <summary>排序层。</summary>
         public int sortingOrder;
+
+        /// <summary>附加着色器通道。</summary>
+        public AdditionalCanvasShaderChannels additionalShaderChannels;
+
+        /// <summary>根画布。</summary>
+        public Canvas rootCanvas
+        {
+            get { return this; }
+        }
+
+        /// <summary>强制刷新画布。</summary>
+        public static void ForceUpdateCanvases()
+        {
+        }
     }
 
     /// <summary>
@@ -239,6 +272,33 @@ namespace UnityEngine
 
         /// <summary>惯性衰减率。</summary>
         public float decelerationRate = 0.135f;
+
+        /// <summary>水平滚动条。</summary>
+        public Scrollbar? horizontalScrollbar;
+
+        /// <summary>垂直滚动条。</summary>
+        public Scrollbar? verticalScrollbar;
+
+        /// <summary>垂直归一化滚动位置（0~1）。</summary>
+        public float verticalNormalizedPosition = 1f;
+
+        /// <summary>水平归一化滚动位置（0~1）。</summary>
+        public float horizontalNormalizedPosition = 0f;
+
+        /// <summary>滚动值变更事件。</summary>
+        public UnityEngine.Events.UnityEvent<Vector2> onValueChanged = new UnityEngine.Events.UnityEvent<Vector2>();
+
+        public void OnBeginDrag(UnityEngine.EventSystems.PointerEventData eventData)
+        {
+        }
+
+        public void OnDrag(UnityEngine.EventSystems.PointerEventData eventData)
+        {
+        }
+
+        public void OnEndDrag(UnityEngine.EventSystems.PointerEventData eventData)
+        {
+        }
     }
 
     /// <summary>滚动条（形状桩）。</summary>

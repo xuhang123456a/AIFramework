@@ -960,5 +960,254 @@ namespace AIFramework.Core.Tests.Kernel
                 }
             }
         }
+
+        [Fact]
+        public void TryInitializeBoard_GeneratesBoardAndOpensStartZoneWithZeroScore()
+        {
+            MineSweeperWorld world = MakeWorld(seed: 2026, rows: 14, cols: 14, mines: 45, safeZone: 6);
+
+            Assert.True(world.TryInitializeBoard());
+            Assert.True(world.IsBoardReady);
+            Assert.True(world.RevealedSafeCount >= 6);
+            Assert.Equal(0, world.Score);
+            Assert.Equal(0, world.RevealScore);
+            Assert.Equal(0, world.Energy);
+
+            // 幂等：再次调用返回 true 且不破坏当前状态。
+            int revealedBefore = world.RevealedSafeCount;
+            Assert.True(world.TryInitializeBoard());
+            Assert.Equal(revealedBefore, world.RevealedSafeCount);
+        }
+
+        [Fact]
+        public void TryChord_CountsExplodedNeighborsAsConfirmedMines()
+        {
+            MineSweeperWorld world = MakeWorld(seed: 4242, rows: 9, cols: 9, mines: 10, safeZone: 3);
+            Assert.True(world.TryInitializeBoard());
+
+            // 找一个已翻开的数字格，其邻居里既有未翻开的安全格又有未翻开的雷。
+            (int targetR, int targetC) = FindCell(world, (r, c) =>
+            {
+                if (world.GetCellState(r, c) != MineSweeperCellState.Revealed || world.GetNeighborMines(r, c) <= 0)
+                {
+                    return false;
+                }
+
+                bool hasHiddenMine = false;
+                bool hasHiddenSafe = false;
+                for (int dr = -1; dr <= 1; dr++)
+                {
+                    for (int dc = -1; dc <= 1; dc++)
+                    {
+                        if (dr == 0 && dc == 0) continue;
+                        int nr = r + dr;
+                        int nc = c + dc;
+                        if (nr < 0 || nc < 0 || nr >= world.Rows || nc >= world.Cols) continue;
+                        if (world.GetCellState(nr, nc) == MineSweeperCellState.Hidden)
+                        {
+                            if (world.IsMineAt(nr, nc)) hasHiddenMine = true;
+                            else hasHiddenSafe = true;
+                        }
+                    }
+                }
+
+                return hasHiddenMine && hasHiddenSafe;
+            });
+
+            Assert.True(targetR >= 0, "应存在邻接隐藏雷与隐藏安全格的已翻开数字格。");
+
+            // 把邻近所有雷全部踩爆（不插旗），确认已踩爆的雷也被计入和弦计数。
+            for (int dr = -1; dr <= 1; dr++)
+            {
+                for (int dc = -1; dc <= 1; dc++)
+                {
+                    if (dr == 0 && dc == 0) continue;
+                    int nr = targetR + dr;
+                    int nc = targetC + dc;
+                    if (nr < 0 || nc < 0 || nr >= world.Rows || nc >= world.Cols) continue;
+                    if (world.IsMineAt(nr, nc) && world.GetCellState(nr, nc) == MineSweeperCellState.Hidden)
+                    {
+                        Assert.True(world.TryReveal(nr, nc));
+                    }
+                }
+            }
+
+            Assert.True(world.TryChord(targetR, targetC));
+            Assert.True(world.LastFeedback.NewlyRevealedCount > 0);
+        }
+
+        [Fact]
+        public void TryChord_WithMineHit_ClearsEnergyAndReportsFeedback()
+        {
+            MineSweeperWorld world = MakeWorld(seed: 5150, rows: 14, cols: 14, mines: 45, safeZone: 6);
+            Assert.True(world.TryInitializeBoard());
+
+            // 先攒点分与能量。
+            int revealedMoves = 0;
+            for (int r = 0; r < world.Rows && revealedMoves < 5; r++)
+            {
+                for (int c = 0; c < world.Cols && revealedMoves < 5; c++)
+                {
+                    if (!world.IsMineAt(r, c) && world.GetCellState(r, c) == MineSweeperCellState.Hidden)
+                    {
+                        world.TryReveal(r, c);
+                        revealedMoves++;
+                    }
+                }
+            }
+
+            // 找一个已翻开且 NeighborMines == 1 的格子，并确保它有 1 个隐藏雷 + 1 个隐藏安全格。
+            (int cr, int cc) = FindCell(world, (r, c) =>
+            {
+                if (world.GetCellState(r, c) != MineSweeperCellState.Revealed || world.GetNeighborMines(r, c) != 1)
+                {
+                    return false;
+                }
+
+                int hiddenSafe = 0;
+                int hiddenMine = 0;
+                for (int dr = -1; dr <= 1; dr++)
+                {
+                    for (int dc = -1; dc <= 1; dc++)
+                    {
+                        if (dr == 0 && dc == 0) continue;
+                        int nr = r + dr;
+                        int nc = c + dc;
+                        if (nr < 0 || nc < 0 || nr >= world.Rows || nc >= world.Cols) continue;
+                        if (world.GetCellState(nr, nc) == MineSweeperCellState.Hidden)
+                        {
+                            if (world.IsMineAt(nr, nc)) hiddenMine++;
+                            else hiddenSafe++;
+                        }
+                    }
+                }
+
+                return hiddenMine == 1 && hiddenSafe >= 1;
+            });
+
+            Assert.True(cr >= 0);
+
+            // 故意把旗插在安全格上，再对数字 1 做和弦，必然踩雷。
+            (int wrongR, int wrongC) = (-1, -1);
+            for (int dr = -1; dr <= 1 && wrongR < 0; dr++)
+            {
+                for (int dc = -1; dc <= 1; dc++)
+                {
+                    if (dr == 0 && dc == 0) continue;
+                    int nr = cr + dr;
+                    int nc = cc + dc;
+                    if (nr < 0 || nc < 0 || nr >= world.Rows || nc >= world.Cols) continue;
+                    if (!world.IsMineAt(nr, nc) && world.GetCellState(nr, nc) == MineSweeperCellState.Hidden)
+                    {
+                        wrongR = nr;
+                        wrongC = nc;
+                        break;
+                    }
+                }
+            }
+
+            Assert.True(world.TryToggleFlag(wrongR, wrongC));
+            if (world.Energy == 0)
+            {
+                // 确保踩雷前能量非 0 以便验证清零。
+                (int sr, int sc) = FindCell(world, (r, c) =>
+                    !world.IsMineAt(r, c) && world.GetCellState(r, c) == MineSweeperCellState.Hidden && (r != wrongR || c != wrongC));
+                if (sr >= 0) world.TryReveal(sr, sc);
+            }
+
+            bool hadEnergyBefore = world.Energy > 0;
+            Assert.True(world.TryChord(cr, cc));
+            Assert.Equal(0, world.Energy);
+            Assert.True(world.LastFeedback.NewlyExplodedCount >= 1);
+            if (hadEnergyBefore)
+            {
+                Assert.True(world.LastFeedback.EnergyCleared);
+            }
+        }
+
+        [Fact]
+        public void TryToggleFlag_RejectsUnflaggingProbedMine()
+        {
+            MineSweeperWorld world = MakeWorld(seed: 1212, rows: 14, cols: 14, mines: 45, safeZone: 6);
+            Assert.True(world.TryInitializeBoard());
+
+            int guard = 0;
+            while (world.ItemBCount < 1 && !world.IsFinished && guard++ < 400)
+            {
+                (int r, int c) = FindCell(world, (row, col) =>
+                    !world.IsMineAt(row, col) && world.GetCellState(row, col) == MineSweeperCellState.Hidden);
+                if (r < 0) break;
+                world.TryReveal(r, c);
+            }
+
+            Assert.True(world.ItemBCount >= 1);
+            Assert.True(world.TryUseProbeItem());
+
+            int probedR = world.LastFeedback.TargetRow;
+            int probedC = world.LastFeedback.TargetCol;
+            Assert.True(world.IsProbed(probedR, probedC));
+            Assert.Equal(MineSweeperCellState.Flagged, world.GetCellState(probedR, probedC));
+
+            // 被探测锁定的旗子不允许手动拔掉。
+            Assert.False(world.TryToggleFlag(probedR, probedC));
+            Assert.Equal(MineSweeperCellState.Flagged, world.GetCellState(probedR, probedC));
+        }
+
+        [Fact]
+        public void LastFeedback_AndLastDrops_CaptureMultiOverflowInSingleAction()
+        {
+            // 用能量阈值 = 2 来让单次翻开触发多次满槽掉落（A, B, ...）。
+            GameplayInitData init = MakeInit(seed: 31415);
+            var setup = new MineSweeperSetupPayload(14, 14, 45, 6, 31415, energyThreshold: 2);
+            var world = new MineSweeperWorld(in init, setup);
+            Assert.True(world.TryInitializeBoard());
+
+            // 找一个尽量大的未翻开安全格（最好能一次翻开 >=4 格或至少 1 格）。
+            bool triggeredMulti = false;
+            for (int r = 0; r < world.Rows && !world.IsFinished; r++)
+            {
+                for (int c = 0; c < world.Cols && !world.IsFinished; c++)
+                {
+                    if (world.IsMineAt(r, c) || world.GetCellState(r, c) != MineSweeperCellState.Hidden)
+                    {
+                        continue;
+                    }
+
+                    world.TryReveal(r, c);
+                    if (world.LastDropCount >= 2)
+                    {
+                        triggeredMulti = true;
+                        Assert.Equal(MineSweeperDropKind.None, world.GetLastDrop(-1));
+                        Assert.Equal(MineSweeperDropKind.None, world.GetLastDrop(world.LastDropCount));
+                        break;
+                    }
+                }
+
+                if (triggeredMulti) break;
+            }
+
+            Assert.True(world.EnergyDropCount >= 2);
+        }
+
+        [Fact]
+        public void RevealScore_AndPenaltyScore_TrackAccurately()
+        {
+            MineSweeperWorld world = MakeWorld(seed: 9090, rows: 14, cols: 14, mines: 45, safeZone: 6);
+            Assert.True(world.TryInitializeBoard());
+
+            (int sr, int sc) = FindCell(world, (r, c) =>
+                !world.IsMineAt(r, c) && world.GetCellState(r, c) == MineSweeperCellState.Hidden);
+            Assert.True(world.TryReveal(sr, sc));
+            Assert.Equal(world.LastFeedback.NewlyRevealedCount * 10, world.RevealScore);
+            Assert.Equal(0, world.PenaltyScore);
+
+            (int mr, int mc) = FindCell(world, (r, c) =>
+                world.IsMineAt(r, c) && world.GetCellState(r, c) == MineSweeperCellState.Hidden);
+            int scoreBeforeMine = world.Score;
+            Assert.True(world.TryReveal(mr, mc));
+            int expectedLoss = Math.Min(scoreBeforeMine, 500);
+            Assert.Equal(expectedLoss, world.PenaltyScore);
+            Assert.Equal(-expectedLoss, world.LastFeedback.ScoreDelta);
+        }
     }
 }

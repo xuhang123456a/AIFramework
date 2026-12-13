@@ -156,6 +156,12 @@ namespace AIFramework.Demo.Editor
                     continue;
                 }
 
+                // Unity 永不序列化 C# 委托（运行时回调钩子），不得当作"漏注入"。
+                if (typeof(Delegate).IsAssignableFrom(field.FieldType))
+                {
+                    continue;
+                }
+
                 object? value = field.GetValue(component);
                 string where = scenePath + " → " + GameObjectName(component) + "." + type.Name + "." + field.Name;
 
@@ -200,8 +206,15 @@ namespace AIFramework.Demo.Editor
                     continue;
                 }
 
-                var unityObject = value as UnityEngine.Object;
-                if (unityObject == null)
+                if (typeof(UnityEngine.Object).IsAssignableFrom(field.FieldType))
+                {
+                    var unityObject = value as UnityEngine.Object;
+                    if (unityObject == null)
+                    {
+                        failures.Add(where + "：引用未注入（null）");
+                    }
+                }
+                else if (value == null)
                 {
                     failures.Add(where + "：引用未注入（null）");
                 }
@@ -243,7 +256,9 @@ namespace AIFramework.Demo.Editor
             }
 
             string? ns = declaring.Namespace;
-            return ns != null && (ns == "UnityEngine" || ns.StartsWith("UnityEngine.", StringComparison.Ordinal));
+            return ns != null && (
+                ns == "UnityEngine" || ns.StartsWith("UnityEngine.", StringComparison.Ordinal) ||
+                ns == "TMPro" || ns.StartsWith("TMPro.", StringComparison.Ordinal));
         }
 
         private static string GameObjectName(MonoBehaviour component)

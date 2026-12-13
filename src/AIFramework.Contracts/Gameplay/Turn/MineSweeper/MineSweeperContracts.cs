@@ -46,6 +46,61 @@ namespace AIFramework.Contracts.Gameplay.Turn
     }
 
     /// <summary>
+    /// 单次扫雷操作的精确反馈（纯值类型，零堆分配），供表现层播放飘字、评级、能量逐格推进与音效。
+    /// </summary>
+    public readonly struct MineSweeperActionFeedback
+    {
+        public static MineSweeperActionFeedback Empty
+        {
+            get { return default; }
+        }
+
+        public MineSweeperActionFeedback(
+            int scoreDelta,
+            int energyDelta,
+            bool energyCleared,
+            int newlyRevealedCount,
+            int newlyExplodedCount,
+            bool flaggedNow,
+            int targetRow,
+            int targetCol)
+        {
+            ScoreDelta = scoreDelta;
+            EnergyDelta = energyDelta;
+            EnergyCleared = energyCleared;
+            NewlyRevealedCount = newlyRevealedCount;
+            NewlyExplodedCount = newlyExplodedCount;
+            FlaggedNow = flaggedNow;
+            TargetRow = targetRow;
+            TargetCol = targetCol;
+        }
+
+        /// <summary>本次操作实际生效分差（正=翻开得分，负=踩雷扣分；不含能量溢出 +500）。</summary>
+        public int ScoreDelta { get; }
+
+        /// <summary>本次翻开获得的原始能量点数。</summary>
+        public int EnergyDelta { get; }
+
+        /// <summary>本次是否因踩雷清空了能量槽。</summary>
+        public bool EnergyCleared { get; }
+
+        /// <summary>本次新翻开的安全格数量。</summary>
+        public int NewlyRevealedCount { get; }
+
+        /// <summary>本次新踩中的雷数量。</summary>
+        public int NewlyExplodedCount { get; }
+
+        /// <summary>若本次为插旗切换，true=插旗，false=拔旗。</summary>
+        public bool FlaggedNow { get; }
+
+        /// <summary>本次操作主目标行（如飘字/评级/探测命中格）。</summary>
+        public int TargetRow { get; }
+
+        /// <summary>本次操作主目标列。</summary>
+        public int TargetCol { get; }
+    }
+
+    /// <summary>
     /// 扫雷只读视图：表现层只按它渲染，不得持有内核的棋盘数组。
     /// <para>
     /// <b>零分配约束</b>：所有成员均为属性或值类型返回值，严禁返回数组 / <c>List&lt;T&gt;</c> /
@@ -108,6 +163,24 @@ namespace AIFramework.Contracts.Gameplay.Turn
 
         /// <summary>能量满阈值（表现层画进度条与显示 <c>当前/上限</c> 用）。</summary>
         int EnergyThreshold { get; }
+
+        /// <summary>本局已踩中的雷数量。</summary>
+        int ExplodedCount { get; }
+
+        /// <summary>累计翻开安全格得分（结算面板 Base Score）。</summary>
+        int RevealScore { get; }
+
+        /// <summary>累计实际扣除的踩雷罚分（结算面板 Penalty）。</summary>
+        int PenaltyScore { get; }
+
+        /// <summary>最近一次成功操作的行为反馈。</summary>
+        MineSweeperActionFeedback LastFeedback { get; }
+
+        /// <summary>最近一次操作触发的能量满槽掉落次数。</summary>
+        int LastDropCount { get; }
+
+        /// <summary>读取最近一次操作的第 <paramref name="index"/> 个掉落类型；越界返回 <see cref="MineSweeperDropKind.None"/>。</summary>
+        MineSweeperDropKind GetLastDrop(int index);
     }
 
     /// <summary>
@@ -119,6 +192,11 @@ namespace AIFramework.Contracts.Gameplay.Turn
     /// </summary>
     public interface IMineSweeperInput
     {
+        /// <summary>
+        /// 立即按当前种子生成盘面并翻开起手安全区（0 分 0 能量）。若盘面已就绪直接返回 true。
+        /// </summary>
+        bool TryInitializeBoard();
+
         /// <summary>
         /// 翻开 (row, col)。踩雷<b>不会</b>结束对局，只翻出该雷、扣分并清空能量。
         /// </summary>

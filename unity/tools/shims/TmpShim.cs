@@ -22,6 +22,15 @@ namespace TMPro
         /// <summary>对齐方式。</summary>
         public TextAlignmentOptions alignment;
 
+        /// <summary>字体资产。</summary>
+        public TMP_FontAsset? font;
+
+        /// <summary>共享材质预设。</summary>
+        public UnityEngine.Material? fontSharedMaterial;
+
+        /// <summary>换行模式。</summary>
+        public TextWrappingModes textWrappingMode = TextWrappingModes.Normal;
+
         /// <summary>强制刷新网格（真机用于立即应用 text 改动）。</summary>
         public void ForceMeshUpdate()
         {
@@ -50,6 +59,15 @@ namespace TMPro
         BottomLeft = 1025,
         Bottom = 1026,
         BottomRight = 1028
+    }
+
+    /// <summary>TMP 文本换行模式（形状桩，数值与 Unity 6 ugui 2.0 一致）。</summary>
+    public enum TextWrappingModes
+    {
+        NoWrap = 0,
+        Normal = 1,
+        PreserveWhitespace = 2,
+        PreserveWhitespaceNoWrap = 3
     }
 
     /// <summary>TMP 字体资产（形状桩）。</summary>
