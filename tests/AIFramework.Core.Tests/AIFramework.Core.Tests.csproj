@@ -6,6 +6,15 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!--
+      零分配用例（21 个文件用 GC.GetAllocatedBytesForCurrentThread 断言 0 字节）必须独占线程：
+      xUnit 默认按测试类并行，测量窗口内同线程可能被切去跑别的测试，把别人的分配算进来，
+      表现为"机器忙时随机失败、单独跑必过"。关闭并行让这批用例稳定复现。
+    -->
+    <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.2" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />

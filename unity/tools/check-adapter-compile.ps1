@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     在没有 Unity 的机器上，按真实程序集拓扑对 AOT / 热更 / 编辑器三层做"形状级"编译校验。
 
@@ -127,7 +127,46 @@ $commonProps
         throw "适配层形状级编译失败，退出码 $LASTEXITCODE"
     }
 
+    # 形状桩把 UnityEngine / TMPro 都当成本地符号，因此"形状编译通过"并不能证明
+    # Unity 里真的能编过——程序集引用是由 .asmdef 决定的，漏一个引用就是真机红一片。
+    # 这一段按"源码里用到的 Unity 包命名空间 → 对应 asmdef 是否已引用"做核对。
+    $asmdefRules = @(
+        @{
+            Asmdef = Join-Path $repoRoot 'src\Adapters\AIFramework.Adapters.Unity\AIFramework.Adapters.Unity.asmdef'
+            Source = Join-Path $repoRoot 'src\Adapters\AIFramework.Adapters.Unity'
+            Rules = @(
+                @{ Pattern = '\bTMPro\b|TextMeshProUGUI|TMP_Text'; Need = 'Unity.TextMeshPro'; Why = 'TextMeshPro 文本' }
+            )
+        },
+        @{
+            Asmdef = Join-Path $repoRoot 'unity\Assets\AIFrameworkDemo\Editor\AIFramework.Demo.Editor.asmdef'
+            Source = Join-Path $repoRoot 'unity\Assets\AIFrameworkDemo\Editor'
+            Rules = @(
+                @{ Pattern = '\bTMPro\b|TextMeshProUGUI|TMP_Text'; Need = 'Unity.TextMeshPro'; Why = 'TextMeshPro 文本' }
+            )
+        }
+    )
+
+    foreach ($entry in $asmdefRules) {
+        if (-not (Test-Path $entry.Asmdef)) { continue }
+        $asmdefJson = Get-Content $entry.Asmdef -Raw | ConvertFrom-Json
+        $declared = @($asmdefJson.references)
+
+        $hits = Get-ChildItem $entry.Source -Recurse -File -Filter *.cs -ErrorAction SilentlyContinue |
+            Select-String -Pattern ($entry.Rules | ForEach-Object { $_.Pattern })
+
+        foreach ($rule in $entry.Rules) {
+            $used = $hits | Where-Object { $_.Line -match $rule.Pattern } | Select-Object -First 1
+            if ($null -eq $used) { continue }
+            if ($declared -contains $rule.Need) { continue }
+
+            throw ("asmdef 缺少程序集引用：{0} 用到了 {1}，但 {2} 的 references 里没有 '{3}'（真机/编辑器编译会把 {1} 判为未找到类型）" -f `
+                    $used.Filename, $rule.Why, (Split-Path $entry.Asmdef -Leaf), $rule.Need)
+        }
+    }
+
     Write-Host '通过：Boot.AOT 零引用业务、Adapters.Unity 与 Editor 脚本均与 Unity/YooAsset/HybridCLR API 形状一致。'
+    Write-Host '通过：asmdef 程序集引用与源码实际使用一致（TMP 等 Unity 包）。'
 }
 finally {
     if ($KeepTemp) {

@@ -21,8 +21,32 @@ namespace UnityEngine
         /// <summary>与 UnityEngine.Object.Instantiate(Object, Transform) 同形；派生类的非限定调用靠它解析。</summary>
         public static T Instantiate<T>(T original, Transform parent) where T : Object { return original; }
 
+        /// <summary>
+        /// 按类型找场景内第一个实例（形状桩：恒返回 <c>null</c>）。
+        /// <para>
+        /// <b>为什么补它</b>：玩法场景控制器需要在 <c>Start</c> 里找到宿主的
+        /// <c>AIFrameworkUnityHost</c>；Unity 6 的推荐 API 是 <c>FindFirstObjectByType</c>，
+        /// 桩必须能识别这个调用形状才能做离线编译校验。
+        /// </para>
+        /// </summary>
+        public static T? FindFirstObjectByType<T>() where T : Component { return null; }
+
+        /// <summary>按类型找场景内任意一个实例（形状桩：恒返回 <c>null</c>）。</summary>
+        public static T? FindAnyObjectByType<T>() where T : Component { return null; }
+
+        /// <summary>按类型找场景内第一个实例（旧 API，形状桩：恒返回 <c>null</c>）。</summary>
+        public static T? FindObjectOfType<T>() where T : Component { return null; }
+
         /// <summary>销毁对象（形状桩）：真实 Unity 里是延迟销毁，帧末才真正移除。</summary>
         public static void Destroy(Object target)
+        {
+        }
+
+        /// <summary>
+        /// 延迟销毁（形状桩）：真实 Unity 里 <c>Destroy(obj, seconds)</c> 在若干秒后才销毁。
+        /// 一次性特效（爆炸/扫描/评级横幅）靠它自动回收，否则会一直留在场景里累积。
+        /// </summary>
+        public static void Destroy(Object target, float delay)
         {
         }
 
@@ -93,6 +117,12 @@ namespace UnityEngine
         {
             return Array.Empty<T>();
         }
+
+        /// <summary>向父级查找组件（形状桩）：滚动视图常挂在格子的祖先上，需要往上找。</summary>
+        public T GetComponentInParent<T>() where T : Component
+        {
+            return null!;
+        }
     }
 
     public class GameObject : Object
@@ -137,6 +167,12 @@ namespace UnityEngine
 
         /// <summary>取子节点上的组件（形状桩）。</summary>
         public T GetComponentInChildren<T>() where T : Component
+        {
+            return null!;
+        }
+
+        /// <summary>向父级查找组件（形状桩）：滚动视图常挂在格子的祖先上，需要往上找。</summary>
+        public T GetComponentInParent<T>() where T : Component
         {
             return null!;
         }
@@ -214,6 +250,30 @@ namespace UnityEngine
     public class MonoBehaviour : Component
     {
         public bool enabled = true;
+
+        /// <summary>
+        /// 启动协程（形状桩）。框架已放开表现层协程（<c>AGENTS.md</c> §三.4），
+        /// 编译校验需要能识别 <c>StartCoroutine</c> 的调用形状。
+        /// </summary>
+        public Coroutine StartCoroutine(System.Collections.IEnumerator routine)
+        {
+            return new Coroutine();
+        }
+
+        /// <summary>停止协程（形状桩）。</summary>
+        public void StopCoroutine(Coroutine routine)
+        {
+        }
+
+        /// <summary>停止本组件上的全部协程（形状桩）。</summary>
+        public void StopAllCoroutines()
+        {
+        }
+    }
+
+    /// <summary>协程句柄（形状桩）。</summary>
+    public class Coroutine
+    {
     }
 
     /// <summary>颜色（RGBA 0~1）。</summary>
@@ -245,6 +305,124 @@ namespace UnityEngine
         }
     }
 
+    /// <summary>
+    /// 32 位整数颜色（RGBA 各 0~255）。
+    /// <para>
+    /// <b>为什么需要它</b>：美术给的色值常以十六进制书写（如 <c>#019cc9</c>），
+    /// <see cref="Color32"/> 让"十六进制 → 颜色"能一字不差地落在代码里，
+    /// 比手算 <c>0x01/255f</c> 更不易出错。隐式转换到 <see cref="Color"/>。
+    /// </para>
+    /// </summary>
+    public struct Color32
+    {
+        public byte r;
+        public byte g;
+        public byte b;
+        public byte a;
+
+        public Color32(byte r, byte g, byte b, byte a)
+        {
+            this.r = r;
+            this.g = g;
+            this.b = b;
+            this.a = a;
+        }
+
+        /// <summary>隐式转成浮点颜色（Unity 真实行为：除以 255）。</summary>
+        public static implicit operator Color(Color32 value)
+        {
+            return new Color(value.r / 255f, value.g / 255f, value.b / 255f, value.a / 255f);
+        }
+    }
+
+    /// <summary>
+    /// 数学工具（形状桩）：只覆盖适配层实际用到的成员。
+    /// </summary>
+    public static class Mathf
+    {
+        /// <summary>取较大值。</summary>
+        public static int Max(int a, int b)
+        {
+            return a > b ? a : b;
+        }
+
+        /// <summary>取较大值。</summary>
+        public static float Max(float a, float b)
+        {
+            return a > b ? a : b;
+        }
+
+        /// <summary>取较小值。</summary>
+        public static int Min(int a, int b)
+        {
+            return a < b ? a : b;
+        }
+
+        /// <summary>取较小值。</summary>
+        public static float Min(float a, float b)
+        {
+            return a < b ? a : b;
+        }
+
+        /// <summary>夹到 [min, max]。</summary>
+        public static int Clamp(int value, int min, int max)
+        {
+            if (value < min)
+            {
+                return min;
+            }
+
+            return value > max ? max : value;
+        }
+
+        /// <summary>夹到 [0, 1]。</summary>
+        public static float Clamp01(float value)
+        {
+            if (value < 0f)
+            {
+                return 0f;
+            }
+
+            return value > 1f ? 1f : value;
+        }
+
+        /// <summary>绝对值。</summary>
+        public static float Abs(float value)
+        {
+            return value < 0f ? -value : value;
+        }
+
+        /// <summary>绝对值。</summary>
+        public static int Abs(int value)
+        {
+            return value < 0 ? -value : value;
+        }
+    }
+
+    /// <summary>
+    /// 协程等待指令（形状桩）：框架已放开表现层协程（<c>AGENTS.md</c> §三.4），
+    /// 编译校验需要能识别 <c>yield return new WaitForSeconds(...)</c>。
+    /// </summary>
+    public class YieldInstruction
+    {
+    }
+
+    /// <summary>等待若干秒。</summary>
+    public class WaitForSeconds : YieldInstruction
+    {
+        public WaitForSeconds(float seconds)
+        {
+            this.seconds = seconds;
+        }
+
+        public float seconds { get; private set; }
+    }
+
+    /// <summary>等待一帧。</summary>
+    public class WaitForEndOfFrame : YieldInstruction
+    {
+    }
+
     /// <summary>内置图元类型。</summary>
     public enum PrimitiveType
     {
@@ -254,6 +432,57 @@ namespace UnityEngine
         Cube = 3,
         Plane = 4,
         Quad = 5
+    }
+
+    /// <summary>
+    /// 动画机（形状桩）。
+    /// <para>
+    /// <b>为什么需要它</b>：扫雷的格子动画（Standby/Reveal/Plant/Detect/Explode/Press）
+    /// 是 <c>.anim</c> 片段，必须由 <c>Animator</c> 按状态名播放；桩若不认识
+    /// <c>Animator.Play(string, int, float)</c> 与 <c>GetCurrentAnimatorStateInfo</c>，
+    /// 就无法在离线阶段校验"动画调用点写对了没有"。
+    /// </para>
+    /// </summary>
+    public class Animator : Behaviour
+    {
+        /// <summary>运行时动画控制器（真实 Unity 里可读写，通常由预制体序列化）。</summary>
+        public RuntimeAnimatorController? runtimeAnimatorController;
+
+        /// <summary>播放指定状态（桩：空实现）。</summary>
+        public void Play(string stateName, int layer = -1, float normalizedTime = float.NegativeInfinity)
+        {
+        }
+
+        /// <summary>取指定层的当前状态信息（桩：返回默认值，<c>IsName</c> 主要用于"避免重播同一动画"）。</summary>
+        public AnimatorStateInfo GetCurrentAnimatorStateInfo(int layerIndex)
+        {
+            return default;
+        }
+    }
+
+    /// <summary>运行时动画控制器（形状桩）。</summary>
+    public class RuntimeAnimatorController : Object
+    {
+    }
+
+    /// <summary>
+    /// 动画状态信息（形状桩）。
+    /// <para>
+    /// 真实 Unity 里它是含 <c>shortNameHash</c>/<c>normalizedTime</c> 的结构体；
+    /// 桩只需要支持 <c>IsName(string)</c>——那是"当前是否已在该状态"的判断口，
+    /// 原版扫雷用它避免同一动画被反复从头播放。
+    /// </para>
+    /// </summary>
+    public struct AnimatorStateInfo
+    {
+        /// <summary>当前状态是否叫这个名字（桩：恒 false，表示"需要播放"）。</summary>
+        public bool IsName(string name)
+        {
+            return false;
+        }
+
+        /// <summary>归一化播放进度（桩）。</summary>
+        public float normalizedTime;
     }
 
     /// <summary>相机（形状桩）。</summary>
@@ -360,6 +589,36 @@ namespace UnityEngine
         public float z;
 
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+
+        /// <summary>逐分量相加（形状桩）：抖动/偏移这类表现运算要用到。</summary>
+        public static Vector3 operator +(Vector3 a, Vector3 b)
+        {
+            return new Vector3(a.x + b.x, a.y + b.y, a.z + b.z);
+        }
+
+        /// <summary>逐分量相减（形状桩）。</summary>
+        public static Vector3 operator -(Vector3 a, Vector3 b)
+        {
+            return new Vector3(a.x - b.x, a.y - b.y, a.z - b.z);
+        }
+
+        /// <summary>逐分量乘标量（形状桩）。</summary>
+        public static Vector3 operator *(Vector3 a, float s)
+        {
+            return new Vector3(a.x * s, a.y * s, a.z * s);
+        }
+
+        /// <summary>零向量（形状桩）。</summary>
+        public static Vector3 zero
+        {
+            get { return new Vector3(0f, 0f, 0f); }
+        }
+
+        /// <summary>单位向量（形状桩）。</summary>
+        public static Vector3 one
+        {
+            get { return new Vector3(1f, 1f, 1f); }
+        }
     }
 
     public static class Time
@@ -467,6 +726,86 @@ namespace UnityEngine
     [AttributeUsage(AttributeTargets.Field)]
     public sealed class SerializeField : Attribute
     {
+    }
+
+    /// <summary>Inspector 分组标题（形状桩）：参数是一个字符串。</summary>
+    [AttributeUsage(AttributeTargets.Field)]
+    public sealed class HeaderAttribute : Attribute
+    {
+        /// <summary>标题文本。</summary>
+        public string header;
+
+        public HeaderAttribute(string header)
+        {
+            this.header = header;
+        }
+    }
+
+    /// <summary>添加到组件的菜单路径（形状桩）。</summary>
+    [AttributeUsage(AttributeTargets.Class)]
+    public sealed class AddComponentMenu : Attribute
+    {
+        public AddComponentMenu(string menuName)
+        {
+        }
+    }
+
+    /// <summary>
+    /// 动画曲线（形状桩）：<c>NumberCounter</c> 用它做数字滚动缓动。
+    /// <para>桩只需能构造与赋值，不需要真的求值——形状校验不跑曲线。</para>
+    /// </summary>
+    public class AnimationCurve : Object
+    {
+        public AnimationCurve()
+        {
+        }
+
+        public AnimationCurve(params Keyframe[] keys)
+        {
+        }
+
+        /// <summary>按时间求值（桩：返回 0）。</summary>
+        public float Evaluate(float time)
+        {
+            return 0f;
+        }
+
+        /// <summary>线性曲线（形状桩）。</summary>
+        public static AnimationCurve Linear(float timeStart, float valueStart, float timeEnd, float valueEnd)
+        {
+            return new AnimationCurve();
+        }
+
+        /// <summary>常值曲线（形状桩）。</summary>
+        public static AnimationCurve Constant(float timeStart, float timeEnd, float value)
+        {
+            return new AnimationCurve();
+        }
+
+        /// <summary>缓入缓出曲线（形状桩）。</summary>
+        public static AnimationCurve EaseInOut(float timeStart, float valueStart, float timeEnd, float valueEnd)
+        {
+            return new AnimationCurve();
+        }
+    }
+
+    /// <summary>关键帧（形状桩）。</summary>
+    public struct Keyframe
+    {
+        public float time;
+        public float value;
+
+        public Keyframe(float time, float value)
+        {
+            this.time = time;
+            this.value = value;
+        }
+
+        public Keyframe(float time, float value, float inTangent, float outTangent)
+        {
+            this.time = time;
+            this.value = value;
+        }
     }
 
     [AttributeUsage(AttributeTargets.Class)]

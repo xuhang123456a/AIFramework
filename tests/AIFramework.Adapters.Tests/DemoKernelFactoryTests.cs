@@ -10,14 +10,14 @@ namespace AIFramework.Adapters.Tests
     public sealed class DemoKernelFactoryTests
     {
         [Fact]
-        public void BuiltInCartridges_AllFifteenRegisteredAndCreatable()
+        public void BuiltInCartridges_AllSixteenRegisteredAndCreatable()
         {
             var factory = new DemoKernelFactory(new NoOpSpatialQuery(), DemoKernelFactory.DefaultPhases());
 
             string[] ids =
             {
                 "Turn", "Realtime", "CardBattle", "Match3", "Puzzle",
-                "Tetris", "AutoChess", "BoardGame", "Monopoly", "Platformer",
+                "MineSweeper", "Tetris", "AutoChess", "BoardGame", "Monopoly", "Platformer",
                 "Rhythm", "Roguelike", "Runner", "Tactics", "VisualNovel"
             };
 

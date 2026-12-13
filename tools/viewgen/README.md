@@ -1,6 +1,6 @@
 # tools/viewgen · UI 绑定代码生成器
 
-把「UI 控件语义描述」翻译成左右两半代码，是 `Doc/01` §6.3「AI 永远不碰 `.prefab` YAML」的落地工具。
+把「UI 控件语义描述」翻译成左右两半代码，是 `Doc/01` §6.3「显式标记 → 双向代码生成」的落地工具。手工改 `.prefab` YAML 同样被允许（见 `AGENTS.md` §三.5），但本工具仍是让 View 契约与 Binder 保持同步的推荐路径。
 
 ```
 *.bindings.json  ──viewgen──┬──> I<Panel>View.g.cs          （纯逻辑侧：接口契约，Features 切片内）

@@ -208,6 +208,15 @@ namespace UnityEngine
             get { return default; }
         }
 
+        /// <summary>
+        /// 滚轮增量（形状桩：恒零）。
+        /// <para>扫雷棋盘支持滚轮缩放（原版 <c>HandleZoom</c>），形状校验需要认识这个成员。</para>
+        /// </summary>
+        public static Vector2 mouseScrollDelta
+        {
+            get { return default; }
+        }
+
         /// <summary>当前活跃触摸数（真机才非 0；Editor 里恒 0）。</summary>
         public static int touchCount
         {

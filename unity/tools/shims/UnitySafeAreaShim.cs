@@ -28,6 +28,18 @@ namespace UnityEngine
             this.width = width;
             this.height = height;
         }
+
+        /// <summary>左边界（= <c>x</c>）。</summary>
+        public float xMin { get { return x; } }
+
+        /// <summary>右边界（= <c>x + width</c>）。</summary>
+        public float xMax { get { return x + width; } }
+
+        /// <summary>下边界（= <c>y</c>）。</summary>
+        public float yMin { get { return y; } }
+
+        /// <summary>上边界（= <c>y + height</c>）。</summary>
+        public float yMax { get { return y + height; } }
     }
 
     /// <summary>

@@ -12,6 +12,7 @@ using AIFramework.Kernel.Turn.AutoChess;
 using AIFramework.Kernel.Turn.BoardGame;
 using AIFramework.Kernel.Turn.CardBattle;
 using AIFramework.Kernel.Turn.Match3;
+using AIFramework.Kernel.Turn.MineSweeper;
 using AIFramework.Kernel.Turn.Monopoly;
 using AIFramework.Kernel.Turn.Platformer;
 using AIFramework.Kernel.Turn.Puzzle;
@@ -171,6 +172,18 @@ namespace AIFramework.Adapters.Unity
                 }
 
                 return new PuzzleWorld(in init);
+            });
+
+            _registry.Register(new GameplayCartridgeId("MineSweeper"), (in GameplaySessionRequest request) =>
+            {
+                LastRealtime = null;
+                GameplayInitData init = request.Init;
+                if (request.Payload is MineSweeperSetupPayload setup)
+                {
+                    return new MineSweeperWorld(in init, setup);
+                }
+
+                return new MineSweeperWorld(in init);
             });
 
             _registry.Register(new GameplayCartridgeId("Tetris"), (in GameplaySessionRequest request) =>

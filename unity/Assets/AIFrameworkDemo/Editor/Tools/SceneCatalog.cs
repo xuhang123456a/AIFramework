@@ -14,7 +14,7 @@ namespace AIFramework.Demo.Editor
     /// <para>
     /// <b>为什么必须收敛</b>：在此之前同一份场景清单被抄了四遍——
     /// <list type="bullet">
-    /// <item><c>GenerateAllScenes</c> 逐行调 25 个 <c>XxxSceneBuilder.Create...</c>；</item>
+    /// <item><c>GenerateAllScenes</c> 逐行调 <c>All</c> 里登记的每个 <c>XxxSceneBuilder.Create...</c>（条目数以数组为准）；</item>
     /// <item><c>SceneVerifier</c> 逐行 <c>new SceneExpectation(path, typeof(XxxController))</c>；</item>
     /// <item><c>BootSceneBuilder.AddScenesToBuildSettings</c> 逐行 <c>AddIfSceneExists(scenes, XxxPath)</c>；</item>
     /// <item><c>OneClickTools</c> 硬编码"场景数 ≥ 21"。</item>
@@ -111,6 +111,7 @@ namespace AIFramework.Demo.Editor
             new SceneEntry("IdleScene", typeof(IdlePanelController), IdleSceneBuilder.CreateIdleScene),
             new SceneEntry("GachaScene", typeof(GachaPanelController), GachaSceneBuilder.CreateGachaScene),
             new SceneEntry("PuzzleScene", typeof(PuzzleController), PuzzleSceneBuilder.CreatePuzzleScene),
+            new SceneEntry("MineSweeperScene", typeof(MineSweeperBootstrap), MineSweeperSceneBuilder.CreateMineSweeperScene),
             new SceneEntry("TetrisScene", typeof(TetrisController), TetrisSceneBuilder.CreateTetrisScene),
             new SceneEntry("AutoChessScene", typeof(AutoChessController), AutoChessSceneBuilder.CreateAutoChessScene),
             new SceneEntry("RhythmScene", typeof(RhythmController), RhythmSceneBuilder.CreateRhythmScene),

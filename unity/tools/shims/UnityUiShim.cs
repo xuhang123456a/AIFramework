@@ -66,6 +66,18 @@ namespace UnityEngine.UI
 
         /// <summary>行距倍率（1 = 默认；字符网格用 0.85 让 20 行塞进固定高度的文本控件）。</summary>
         public float lineSpacing = 1f;
+
+        /// <summary>字型（正常/粗体/斜体/粗斜体）。扫雷数字用粗体更醒目。</summary>
+        public FontStyle fontStyle;
+    }
+
+    /// <summary>字型（形状桩）：与 <c>UnityEngine.FontStyle</c> 取值一致。</summary>
+    public enum FontStyle
+    {
+        Normal = 0,
+        Bold = 1,
+        Italic = 2,
+        BoldAndItalic = 3
     }
 
     /// <summary>

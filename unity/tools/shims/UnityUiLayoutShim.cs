@@ -66,6 +66,35 @@ namespace UnityEngine
 
         /// <summary>相对锚点最大偏移。</summary>
         public Vector2 offsetMax;
+
+        /// <summary>
+        /// 自身在父坐标系里的矩形（只读）。
+        /// <para>
+        /// <b>为什么需要它</b>：特效要按"第几行第几列"算屏幕位置，唯一稳妥的算法是拿棋盘矩形的
+        /// <c>rect.xMin/xMax/yMin/yMax</c> 做线性插值——直接读 <c>anchoredPosition</c> 会漏掉
+        /// padding 与 GridLayoutGroup 的排布偏移。
+        /// </para>
+        /// </summary>
+        public Rect rect;
+    }
+
+    /// <summary>
+    /// 画布组（形状桩）：控制一组 UI 的整体透明度与射线拦截。
+    /// <para>
+    /// <b>为什么特效层需要它</b>：特效铺满整屏，若不加 <c>CanvasGroup.blocksRaycasts = false</c>，
+    /// 它会把下面的棋盘点击全部吃掉，表现为"格点点不动"。
+    /// </para>
+    /// </summary>
+    public class CanvasGroup : MonoBehaviour
+    {
+        /// <summary>整体透明度（0~1）。</summary>
+        public float alpha = 1f;
+
+        /// <summary>是否拦截射线。</summary>
+        public bool blocksRaycasts = true;
+
+        /// <summary>是否响应交互。</summary>
+        public bool interactable = true;
     }
 
     /// <summary>画布。</summary>
@@ -152,11 +181,26 @@ namespace UnityEngine
     /// <summary>水平布局组。</summary>
     public class HorizontalLayoutGroup : MonoBehaviour
     {
+        /// <summary>内边距。</summary>
+        public RectOffset padding = new RectOffset(0, 0, 0, 0);
+
         /// <summary>间距。</summary>
         public float spacing;
 
         /// <summary>子项对齐。</summary>
         public TextAnchor childAlignment;
+
+        /// <summary>是否控制子项宽度。</summary>
+        public bool childControlWidth = true;
+
+        /// <summary>是否控制子项高度。</summary>
+        public bool childControlHeight = true;
+
+        /// <summary>是否强制撑开子项宽度。</summary>
+        public bool childForceExpandWidth = true;
+
+        /// <summary>是否强制撑开子项高度。</summary>
+        public bool childForceExpandHeight = false;
     }
 
     /// <summary>内容尺寸适配。</summary>
@@ -167,6 +211,44 @@ namespace UnityEngine
 
         /// <summary>纵向适配模式。</summary>
         public int verticalFit;
+    }
+
+    /// <summary>
+    /// 滚动视图（形状桩）。
+    /// <para>
+    /// <b>为什么需要它</b>：原版扫雷棋盘放在 <c>Scroll View</c> 里，15×15 在手机上装不下，
+    /// 必须靠拖拽/缩放浏览；适配层要能读到 <c>content</c> 并改它的 <c>anchoredPosition</c>。
+    /// </para>
+    /// </summary>
+    public class ScrollRect : MonoBehaviour
+    {
+        /// <summary>内容容器。</summary>
+        public RectTransform content = null!;
+
+        /// <summary>视口。</summary>
+        public RectTransform viewport = null!;
+
+        /// <summary>水平滚动开关。</summary>
+        public bool horizontal = true;
+
+        /// <summary>垂直滚动开关。</summary>
+        public bool vertical = true;
+
+        /// <summary>滚动灵敏度。</summary>
+        public float scrollSensitivity = 1f;
+
+        /// <summary>惯性衰减率。</summary>
+        public float decelerationRate = 0.135f;
+    }
+
+    /// <summary>滚动条（形状桩）。</summary>
+    public class Scrollbar : MonoBehaviour
+    {
+        /// <summary>滚动值（0~1）。</summary>
+        public float value;
+
+        /// <summary>尺寸比例。</summary>
+        public float size = 0.2f;
     }
 
     /// <summary>布局尺寸。</summary>

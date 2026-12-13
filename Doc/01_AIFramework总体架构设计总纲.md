@@ -147,7 +147,7 @@ next_action: 基于本总纲、切片规范与搭建提示词，初始化 AIFram
 
 1. **编译期物理零引擎引用**：纯逻辑侧程序集目标框架锁定 `netstandard2.1`（Unity `.asmdef` 开启 `noEngineReferences: true`），禁止出现 `UnityEngine`、`Debug.Log`、`Time.deltaTime`、`PlayerPrefs`、`DateTime.Now`。
 2. **自有数学与纯数据配置**：逻辑层统一使用 `Contracts` 自带值类型数学库（`Vec2`、`Vec3`、`Quat`），仅在适配器边缘转换；策划配表与技能 `FrameData` 时间轴全部由 Luban 导出为纯 C# 只读数据对象，切断逻辑对 `ScriptableObject` 与动画帧事件的依赖。
-3. **禁用引擎特有控制流**：禁用 `IEnumerator` 协程与 `MonoBehaviour` 回调（`Awake/Start/Update`）；异步流程使用标准 `async/await` 或逻辑帧计时器。
+3. **表现层与逻辑层的控制流边界**：框架只面向 Unity 单一引擎，`Adapters.Unity` 表现层**允许**使用 `IEnumerator` 协程与 `MonoBehaviour` 回调（`Awake/Start/Update`）编排动画、拖拽与特效；但**纯逻辑侧（`Contracts`/`Core`/`Kernels`/`Features`）仍严禁**，异步流程使用标准 `async/await` 或逻辑帧计时器。表现层协程只许"读视图、播表现"，规则判定必须留在内核与切片。
 4. **独立 `.sln` 与统一编译基线**：纯逻辑侧维护为独立标准 `.NET` 解决方案（`AIFramework.Pure.sln`），`Directory.Build.props` 统一锁定 `LangVersion=9.0`（保证源码无缝兼容 Unity 2022/6 与 HybridCLR 编译）、`Nullable=enable` 与 `TreatWarningsAsErrors=true`（豁免非代码缺陷警告 `NU1901;NU1902;NU1903;NU1904;CS8032`）；`netstandard2.1` 需配合 `build/IsExternalInit.cs` 垫片（由 `Directory.Build.targets` 链接）才能使用 C# 9 的 `record` / `init`（垫片缺失时退回 `readonly struct`）；Console 宿主与测试项目统一采用当前 SDK 原生 `net10.0`。日常让 AI 开发切片与跑单元测试时直接在命令行运行 `dotnet test`，不启动游戏编辑器。**每天脱离引擎编译测试，是防止代码悄悄沾染引擎 API 的最硬保障。**
 
 ### 4.2 UI 系统的切分（Presenter 与 View 分离）
@@ -210,7 +210,7 @@ next_action: 基于本总纲、切片规范与搭建提示词，初始化 AIFram
 
 ### 6.3 UI 自动绑定生成工具链
 
-为了确保 AI 永远不触碰上千行的 `.prefab` YAML 序列化文本，建立一条 **"显式标记 → 双向代码生成"** 的编辑器管线：
+为降低 AI 修改 UI 的序列化风险，默认走一条 **"显式标记 → 双向代码生成"** 的编辑器管线（也**允许**直接读取与修改 `.prefab` YAML 做手工布局与批量修正，但改动必须保留 `.meta` GUID 稳定）：
 1. **语义化标记组件（`UIBindNode`）**：美术/程序在 Prefab 关键节点挂上轻量化标记组件并填写语义名（如 `ClaimButton`、`RewardList`），不依赖脆弱的节点层级路径，调整 UI 层级不丢引用。
 2. **自动生成左右两半代码**：
    * **左半边（纯 C#，`I<Panel>View.g.cs`）**：生成至纯逻辑侧，仅含纯 C# 事件与渲染方法（如 `event Action OnClaimClicked; void RenderItems(IReadOnlyList<SignInSlotData> items);`），这是 AI 编写 `Presenter` 时唯一阅读的视图契约。

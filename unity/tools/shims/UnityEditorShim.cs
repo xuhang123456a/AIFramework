@@ -145,6 +145,31 @@ namespace UnityEditor
         }
     }
 
+    /// <summary>
+    /// 预制体工具（形状桩）。
+    /// <para>
+    /// <b>为什么需要它</b>：场景生成器要实例化原版 <c>MineSweeperGame.prefab</c> 来还原界面。
+    /// 用 <c>InstantiatePrefab</c> 而不是 <c>Object.Instantiate</c>，才能在编辑器里保持"预制体实例"
+    /// 关系（后续改预制体可同步到场景），这也是 Unity 场景生成脚本的标准做法。
+    /// </para>
+    /// </summary>
+    public static class PrefabUtility
+    {
+        /// <summary>在指定父节点下实例化预制体（桩：返回空）。</summary>
+        public static UnityEngine.Object InstantiatePrefab(UnityEngine.Object assetComponentOrGameObject)
+        {
+            return assetComponentOrGameObject;
+        }
+
+        /// <summary>在指定父节点下实例化预制体（桩：返回空）。</summary>
+        public static UnityEngine.Object InstantiatePrefab(
+            UnityEngine.Object assetComponentOrGameObject,
+            UnityEngine.Transform parent)
+        {
+            return assetComponentOrGameObject;
+        }
+    }
+
     /// <summary>序列化对象桩：FindProperty 永远返回一个可写的假属性。</summary>
     public sealed class SerializedObject
     {
