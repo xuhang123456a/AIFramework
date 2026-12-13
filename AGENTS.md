@@ -20,7 +20,9 @@
 为兼顾 Unity + HybridCLR 热更新极简程序集粒度与严格的 AI 防越界隔离，工程采用 **"少物理程序集 + Roslyn 编译守卫 + 架构测试兜底"** 方案。核心运行模块全部**平行单向依赖顶层 `Contracts`**，彼此互不可见，最后由适配壳内的唯一装配入口（`ConsoleAppBootstrap` / `UnityBootstrapper`）统一注入：
 
 ```text
-                           [AIFramework.Contracts]  (netstandard2.1)
+                 [AIFramework.Boot.AOT]（极薄 AOT 启动壳：YooAsset 更新 + HybridCLR 加载，零引用 AIFramework.*）
+                                      ┄┄┄（运行时反射调用 HotUpdateEntry.StartAsync，编译期零静态依赖）┄┄┄
+                           [AIFramework.Contracts]  (netstandard2.1, HotUpdate)
                        （CQE/Tag/自有数学/Session/ISpatialQuery/UI接口）
                                       ▲
          ┌────────────────────────────┼────────────────────────────┬────────────────────────┐
@@ -30,7 +32,7 @@
          ▲                            ▲                            ▲                        ▲
          └────────────────────────────┴────────────────────────────┴────────────────────────┘
                                                     │
-                     [AIFramework.Adapters.Unity]（唯一运行适配层，内含 AIFrameworkUnityHost）
+                     [AIFramework.Adapters.Unity]（HotUpdate 表现与装配层，含 HotUpdateEntry / AIFrameworkUnityHost / YooAsset 适配）
                         + [AIFramework.Adapters.Console]（离线无头验收 / CI 冒烟壳）
 
 [编译守卫] AIFramework.Analyzer（netstandard2.0 Roslyn DiagnosticAnalyzer）
@@ -42,6 +44,7 @@
 2. **严禁核心逆向依赖与越级引用（`AIF004`）**：`AIFramework.Features` **只能引用 `AIFramework.Contracts`**，绝对禁止直接引用 `AIFramework.Core`、`AIFramework.Kernel.Turn`、`AIFramework.Kernel.Realtime` 或任何 `Adapters.*`；所有总线、日志、阶段接口与会话服务均通过 `Contracts` 中的接口由装配入口注入。
 3. **严禁跨核引用**：`Kernel.Turn` 与 `Kernel.Realtime` 互相不可见，两者唯一共享的只有 `Contracts` 中的进出门契约（`IGameplaySession`、`GameplayInitData`、`GameplayResult`）。严禁为两套内核强行抽象统一的 `Entity` 基类。
 4. **双边特例隔离**：极少数无法抽象的跨切片专属互动，严禁偷偷写进双方主体代码，必须显式收口至独立的 `AIFramework.Features.Interactions` 目录与命名空间白名单管理。
+5. **严禁 AOT 静态引用热更程序集**：`AIFramework.Boot.AOT`、`BootScene.unity` 与 `AIFrameworkDemo.asmdef` 绝对禁止静态引用或静态挂载任何热更程序集（`Contracts`、`Core`、`Kernel.Turn`、`Kernel.Realtime`、`Features`、`Adapters.Unity`），必须保持单向反射拉起 `HotUpdateEntry`，由 `AIFramework.ArchTests` 与 `check-adapter-compile.ps1` 四工程 DAG 编译自动守卫。
 
 ---
 
@@ -50,7 +53,7 @@
 1. **编译期零引擎引用（`AIF002`）**：`Contracts`、`Core`、`Kernels` 与 `Features` 目标框架锁定 `netstandard2.1`（在 Unity 中 `.asmdef` 必须开启 `noEngineReferences: true`）。**严禁出现 `UnityEngine`、`UnityEditor`、`Godot`、`Debug.Log`、`Time.deltaTime`、`PlayerPrefs`。**
 2. **确定性基础类型与时间随机源（`AIF003`）**：纯逻辑层统一使用 `AIFramework.Contracts` 提供的自有值类型（`Vec2`、`Vec3`、`Quat`），Unity 侧通过 `UnityMathExtensions`（`ToUnity`/`ToFramework`/`ToUnityXZ`/`ToFrameworkXZ`）零开销转换；时间与随机源统一走 `ITimeProvider` 与 `IRandomSource` 接口，**严禁在任何纯逻辑程序集（`Contracts`、`Core`、`Kernels`、`Features`）内直接调用 `DateTime.Now`、`DateTime.UtcNow` 或无参 `new System.Random()`**。
 3. **C# 语言版本与严格编译基线**：纯逻辑库统一在 `Directory.Build.props` 中配置 `<LangVersion>9.0</LangVersion>`（确保源码可直接跨入 Unity 2022/6 与 HybridCLR 编译）、`<Nullable>enable</Nullable>` 与 `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>`；宿主与测试统一采用当前 SDK 原生目标框架（`net10.0`）。`TreatWarningsAsErrors` 的豁免范围固定为 `NU1901;NU1902;NU1903;NU1904;CS8032`，不得以关闭 `TreatWarningsAsErrors` 的方式绕过；同时 `netstandard2.1` 未内置 `IsExternalInit`，使用 `record` / `init` 前必须确认 `build/IsExternalInit.cs` 垫片已由 `Directory.Build.targets` 链接进工程。
-4. **禁用引擎黑魔法控制流**：业务逻辑中**严禁使用协程（`IEnumerator` / `StartCoroutine`）**与 `MonoBehaviour` 生命周期回调；配置表使用 `tools/export-tables.ps1`（Luban `aifw-bin`）统一导出至唯一数据源 `unity/Assets/StreamingAssets/AIFrameworkDemo/`（`Console` 通过 csproj 链接共享），配合 `tablegen --gen-code` / `--check-code` 生成强类型 `Tb*Reader.g.cs`（底层统一经 `BinaryTableReader` 解码），并通过 `IBinaryTableLoader` / `IAsyncBinaryTableLoader` 按切片独立加载，禁止堆入全局大 `Tables` 单例。异步资源加载在纯逻辑端口走 `IAsyncAssetLoader`，Unity 原生资源与预制体实例走 `IUnityAssetProvider`。
+4. **禁用引擎黑魔法控制流**：业务逻辑中**严禁使用协程（`IEnumerator` / `StartCoroutine`）**与 `MonoBehaviour` 生命周期回调；配置表使用 `tools/export-tables.ps1`（Luban `aifw-bin`）统一导出至唯一数据源 `unity/Assets/StreamingAssets/AIFrameworkDemo/`（`Console` 通过 csproj 链接共享），配合 `tablegen --gen-code` / `--check-code` 生成强类型 `Tb*Reader.g.cs`（底层统一经 `BinaryTableReader` 解码），并通过 `IBinaryTableLoader` / `IAsyncBinaryTableLoader` 按切片独立加载，禁止堆入全局大 `Tables` 单例。异步资源加载在纯逻辑端口走 `IAsyncAssetLoader`（Unity 侧优先走 `YooAssetRawFileLoader`，缺失回退 `StreamingAssets`），Unity 原生资源与预制体实例走 `IUnityAssetProvider`（`YooAssetProvider` / `UnityResourcesAssetProvider`）。
 5. **开放式扩展与 UI 分离**：新增玩法通过 `IGameplayCartridgeRegistry`（`GameplayCartridgeId`）与 `IFrameworkModule`（`FrameworkModuleHost`）向宿主开放注册，不再修改核心枚举或宿主主类。每个 UI 切片的 `Presenter` 留在 `AIFramework.Features` 接受无头单测；Unity 侧通过 `UIBindNode` 标记生成 `I<Panel>View.g.cs` 与 `Adapters.Unity` 侧的 `<Panel>ViewBinder.g.cs`。**AI 严禁直接读取或修改 `.prefab` YAML，且严禁在 `ViewBinder` 中编写任何业务条件分支。**
 
 ---

@@ -42,6 +42,38 @@ if (-not (Test-Path $workProject)) {
     throw "副本工程不存在：$WorkDir。请先跑一次 pwsh unity/tools/generate-scenes.ps1 建立副本。"
 }
 
+# 找出"正在占用指定副本工程"的 Unity 编辑器进程。
+# 判定依据是命令行里的 -projectPath（而不是进程名）：本机可能同时开着用户自己的编辑器工程，
+# 那些进程不能算、更不能被等待或强杀。
+# 用 CIM 读命令行需要权限；读不到时退回"按进程名判定"，宁可多等也不误杀。
+function Get-UnityPidsForProject {
+    param([Parameter(Mandatory = $true)][string] $ProjectPath)
+
+    $normalized = [System.IO.Path]::GetFullPath($ProjectPath).TrimEnd('\', '/')
+
+    try {
+        $procs = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='Unity.exe'" -ErrorAction Stop)
+    } catch {
+        return @(Get-Process -Name Unity -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+    }
+
+    $matched = @()
+    foreach ($p in $procs) {
+        $cmd = $p.CommandLine
+        if ([string]::IsNullOrEmpty($cmd)) {
+            # 命令行不可读（权限/已退出）：无法判定归属，保守地按"可能是它"处理。
+            $matched += $p.ProcessId
+            continue
+        }
+
+        if ($cmd.IndexOf($normalized, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            $matched += $p.ProcessId
+        }
+    }
+
+    return $matched
+}
+
 function Sync-Sources {
     $pairs = @(
         @{ Src = 'src'; Dst = Join-Path $WorkDir 'src'; Exclude = @('obj', 'bin', 'artifacts') },
@@ -95,6 +127,9 @@ if (Test-Path $staleLock) {
     Remove-Item -LiteralPath $staleLock -Force -ErrorAction SilentlyContinue
 }
 Write-Host "在副本工程里跑 $TestPlatform 测试…"
+
+# Unity.exe 是"启动器"：`& $UnityPath` 会立刻返回，真正的编辑器进程在后台跑并把日志异步写出。
+# 因此不能靠调用返回值判断结束，只能按"占用副本工程的编辑器进程"跟踪。
 & $UnityPath @unityArgs
 
 $deadline = (Get-Date).AddMinutes(20)
@@ -108,6 +143,31 @@ if (-not (Test-Path $resultsPath)) {
     }
 
     throw "等待测试结果超时。日志：$logPath"
+}
+
+# 结果文件落盘 ≠ 编辑器进程退出：实测关停（Cleanup mono / 释放 Library）还要十几秒。
+# 不等它退干净就返回，下一次 batchmode 会以
+# "It looks like another Unity instance is running with this project open" abort。
+# verify-all.ps1 里 EditMode → PlayMode 是连续两次调用，必然撞上，所以这一步不能省。
+$exitDeadline = (Get-Date).AddMinutes(5)
+while ($true) {
+    $holders = @(Get-UnityPidsForProject $workProject)
+    if ($holders.Count -eq 0) {
+        break
+    }
+
+    if ((Get-Date) -ge $exitDeadline) {
+        $pidList = $holders -join ', '
+        & taskkill /PID ($holders -join ' ') /F 2>&1 | Out-Null
+        throw "Unity 结果已写出但编辑器进程 5 分钟内未退出（PID: $pidList）；已强制结束并放弃本次结果。日志：$logPath"
+    }
+
+    Start-Sleep -Seconds 2
+}
+
+# 进程已干净退出；若 Unity 异常退出留下锁文件，清掉以免污染下一次调用。
+if (Test-Path $staleLock) {
+    Remove-Item -LiteralPath $staleLock -Force -ErrorAction SilentlyContinue
 }
 
 [xml]$results = $null

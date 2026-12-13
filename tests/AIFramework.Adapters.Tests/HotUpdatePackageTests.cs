@@ -1,45 +1,105 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.IO;
-using AIFramework.Adapters.Unity.Scene;
+using AIFramework.Boot.AOT;
 using Xunit;
 
 namespace AIFramework.Adapters.Tests
 {
     public sealed class HotUpdatePackageTests : IDisposable
     {
-        private const string DllFile = HotUpdatePackage.AssemblyName + ".dll.bytes";
         private readonly DirectoryInfo _package = Directory.CreateTempSubdirectory("aifw-hot-update-tests-");
 
         [Fact]
-        public void PackageRoundTripsWithChecksum()
+        public void BundleRoundTripsAllSixHotUpdateAssembliesWithManifest()
         {
-            byte[] assembly = { 1, 2, 3 };
-            HotUpdatePackage.Write(_package.FullName, assembly);
+            var payloads = BuildCanonicalPayloads();
+            var aotAssemblies = new[] { "mscorlib.dll", "System.Core.dll" };
 
-            Assert.Equal(assembly, HotUpdatePackage.Read(_package.FullName));
+            HotUpdateBundleManifest written = HotUpdatePackage.WriteBundle(
+                _package.FullName,
+                "0.2.0",
+                aotAssemblies,
+                payloads);
+
+            Assert.Equal("0.2.0", written.Version);
+            Assert.Equal(aotAssemblies, written.AotAssemblies);
+            Assert.Equal(6, written.HotUpdateAssemblies.Count);
+
+            LoadedHotUpdateBundle loaded = HotUpdatePackage.ReadBundle(_package.FullName);
+            Assert.Equal("0.2.0", loaded.Manifest.Version);
+            Assert.Equal(aotAssemblies, loaded.Manifest.AotAssemblies);
+            Assert.Equal(6, loaded.Assemblies.Count);
+            for (int i = 0; i < payloads.Length; i++)
+            {
+                Assert.Equal(payloads[i].AssemblyName, loaded.Assemblies[i].AssemblyName);
+                Assert.Equal(payloads[i].Bytes, loaded.Assemblies[i].Bytes);
+            }
+
+            string metadataListPath = Path.Combine(_package.FullName, HotUpdatePackage.MetadataList);
+            Assert.True(File.Exists(metadataListPath));
+            Assert.Equal(aotAssemblies, File.ReadAllLines(metadataListPath));
         }
 
         [Fact]
-        public void PackageRejectsTamperedAssembly()
+        public void ReadBundle_RejectsTamperedAssemblyBytes()
         {
-            HotUpdatePackage.Write(_package.FullName, new byte[] { 1, 2, 3 });
-            File.WriteAllBytes(Path.Combine(_package.FullName, DllFile), new byte[] { 1, 2, 4 });
+            var payloads = BuildCanonicalPayloads();
+            HotUpdatePackage.WriteBundle(_package.FullName, "0.2.0", Array.Empty<string>(), payloads);
 
-            Assert.Throws<InvalidDataException>(() => HotUpdatePackage.Read(_package.FullName));
+            string adapterDllPath = Path.Combine(
+                _package.FullName,
+                HotUpdatePackage.GetAssemblyFileName("AIFramework.Adapters.Unity"));
+            byte[] tampered = File.ReadAllBytes(adapterDllPath);
+            tampered[0] ^= 0xFF;
+            File.WriteAllBytes(adapterDllPath, tampered);
+
+            Assert.Throws<InvalidDataException>(() => HotUpdatePackage.ReadBundle(_package.FullName));
         }
 
         [Fact]
-        public void PackageRejectsMissingChecksum()
+        public void ReadBundle_RejectsMissingManifestOrMissingAssembly()
         {
-            File.WriteAllBytes(Path.Combine(_package.FullName, DllFile), new byte[] { 1, 2, 3 });
+            Assert.Throws<FileNotFoundException>(() => HotUpdatePackage.ReadBundle(_package.FullName));
 
-            Assert.Throws<FileNotFoundException>(() => HotUpdatePackage.Read(_package.FullName));
+            var payloads = BuildCanonicalPayloads();
+            HotUpdatePackage.WriteBundle(_package.FullName, "0.2.0", Array.Empty<string>(), payloads);
+            File.Delete(Path.Combine(_package.FullName, HotUpdatePackage.GetAssemblyFileName("AIFramework.Features")));
+
+            Assert.Throws<FileNotFoundException>(() => HotUpdatePackage.ReadBundle(_package.FullName));
+        }
+
+        [Fact]
+        public void WriteBundle_RejectsWrongTopologicalOrderOrEmptyPayload()
+        {
+            var reversed = BuildCanonicalPayloads();
+            Array.Reverse(reversed);
+            Assert.Throws<InvalidDataException>(() =>
+                HotUpdatePackage.WriteBundle(_package.FullName, "0.2.0", Array.Empty<string>(), reversed));
+
+            var emptyPayload = BuildCanonicalPayloads();
+            emptyPayload[0] = new HotUpdateAssemblyPayload(emptyPayload[0].AssemblyName, Array.Empty<byte>());
+            Assert.Throws<InvalidDataException>(() =>
+                HotUpdatePackage.WriteBundle(_package.FullName, "0.2.0", Array.Empty<string>(), emptyPayload));
         }
 
         public void Dispose()
         {
             _package.Delete(recursive: true);
+        }
+
+        private static HotUpdateAssemblyPayload[] BuildCanonicalPayloads()
+        {
+            var list = new List<HotUpdateAssemblyPayload>(HotUpdatePackage.HotUpdateAssemblies.Length);
+            for (int i = 0; i < HotUpdatePackage.HotUpdateAssemblies.Length; i++)
+            {
+                list.Add(new HotUpdateAssemblyPayload(
+                    HotUpdatePackage.HotUpdateAssemblies[i],
+                    new byte[] { (byte)(i + 1), 0x10, 0x20, (byte)(i + 99) }));
+            }
+
+            return list.ToArray();
         }
     }
 }

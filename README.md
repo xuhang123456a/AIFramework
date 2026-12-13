@@ -56,7 +56,8 @@ AIFramework/
 ├── src/                              纯逻辑源码 + 两个适配层（详见 3.3）
 │   ├── Adapters/
 │   │   ├── AIFramework.Adapters.Console/   离线无头验收 / CI 冒烟壳（链接共享 Unity StreamingAssets .bin）
-│   │   └── AIFramework.Adapters.Unity/     Unity 主力运行适配层（端口、Async 资源/数学转换、场景绑定、Binder）
+│   │   ├── AIFramework.Adapters.Unity/     热更表现与装配层（HotUpdateEntry / YooAsset 适配 / 场景绑定 / Binder）
+│   │   └── AIFramework.Boot.AOT/           极薄 AOT 启动壳（BootScene / YooAsset 更新 / HybridCLR 加载）
 │   ├── AIFramework.Analyzer/         编译守卫 AIF001~AIF004
 │   ├── AIFramework.Contracts/        契约：CQE、Tag、数学、Session、端口、回放、服务端口
 │   ├── AIFramework.Core/             CQE 总线、因果环形日志、会话宿主、红点、存档、回放、校验台账
@@ -105,12 +106,15 @@ AIFramework/
 
 ### 3.3 `src/` —— 分层与依赖方向
 
-依赖是**单向平行**的：`Core`、`Kernel.*`、`Features` 都只依赖 `Contracts`，彼此不可见；`Adapters` 是唯一装配入口。越界由 `AIFramework.Analyzer` 在编译期报错拦截（`AIF001`~`AIF004`）。
+依赖是**单向平行**的：`Core`、`Kernel.*`、`Features` 都只依赖 `Contracts`，彼此不可见；`Adapters.Unity` 与上述 5 个纯逻辑程序集整体纳入 HybridCLR 热更，由纯 AOT 壳 `Boot.AOT` 在完成 YooAsset 资源包更新与 HybridCLR DLL 加载后通过反射启动。越界由 `AIFramework.Analyzer` 与 `TopologyTests` 拦截（`AIF001`~`AIF004` + AOT 零反向引用）。
 
 ```text
-[Contracts]  ←  Core / Kernel.Turn / Kernel.Realtime / Features
+[AIFramework.Boot.AOT]（纯 AOT 启动壳 + YooAsset + HybridCLR，零引用以下程序集）
+         ┄┄┄ 反射调用 HotUpdateEntry.StartAsync ┄┄┄
+[Contracts]  ←  Core / Kernel.Turn / Kernel.Realtime / Features   （5 个纯逻辑热更 DLL）
                      ↑
-              [Adapters.Unity]（主力运行装配层） + [Adapters.Console]（离线无头验收壳）
+              [Adapters.Unity]（第 6 个热更 DLL：表现与装配）
+                 (Console 壳仅作离线无头验收)
 ```
 
 `src/` 下 5 个纯逻辑程序集锁 `netstandard2.1` + `LangVersion 9`，零引擎引用，可直接编译进 Unity 与 HybridCLR 热更 DLL；`Adapters.Unity` 以 `file:` 包形式被 `unity/Packages/manifest.json` 引用。
@@ -145,7 +149,8 @@ pwsh tools/verify-all.ps1 -Unity     # 追加真 Unity 层：场景生成 + Edit
 
 | 决策 | 理由 |
 |---|---|
-| 少数物理程序集 + 平行依赖 `Contracts` | 兼容 Unity + HybridCLR 的极简程序集粒度，同时用 analyzer 挡住越界 |
+| **AOT 与全量热更边界** | `Boot.AOT`（含 YooAsset/HybridCLR 壳）零引用业务；`Contracts` 到 `Adapters.Unity` 全部 6 个程序集均支持热更 |
+| **YooAsset 2.3.19 管线** | `YooAssetPatchPipeline` 负责版本/清单/下载；`YooAssetProvider`、`YooAssetRawFileLoader` 与 `UnitySceneDirector.LoadAsync` 驱动热更资源与场景 |
 | **Unity-First + Pure C# 核心保留** | 放弃多引擎同步交付负担，保留 `netstandard2.1` 零引擎引用核心层以换取毫秒级 `dotnet test` 与 AI 零编辑器迭代 |
 | 开放式卡带与模块注册 | 新增玩法通过 `IGameplayCartridgeRegistry`（`GameplayCartridgeId`）注册，外围切片支持 `IFrameworkModule`，无需修改核心枚举或宿主 |
 | 异步端口 + Unity 引擎辅助 | 字节级异步走 `IAsyncAssetLoader` / `IAsyncBinaryTableLoader`，Unity 对象加载/实例化走 `IUnityAssetProvider`，向量转换走 `UnityMathExtensions` |
@@ -170,7 +175,7 @@ pwsh tools/verify-all.ps1 -Unity     # 追加真 Unity 层：场景生成 + Edit
 - **Unity 观感未人眼验收**：字符网格用 `LegacyRuntime.ttf`（比例字体），列宽不严格对齐；中文/符号字形是否缺字需真机确认。
 - **Unity 音频未真机听**：`IAudioService` 与 `AudioSource` 池只过了形状校验。
 - **异步 PVP 的对手池由本地公式生成**（注释标明"真实环境由服务端下发"）；`IMatchValidator` 的 HTTP 未接线，Unity 侧远端一律返回 `Unavailable`。
-- **HybridCLR 的交付入口在 Windows x64**。当前热更程序集为 `AIFramework.HotUpdate`，本地补丁在 Player 启动时加载。其他平台和线上补丁分发仍待接入。见 [Doc/07](Doc/07_HybridCLR接入方案.md)。
+- **HybridCLR + YooAsset 真机打包与资源收集**：`Boot.AOT` 与 6 个热更程序集拆分、`HybridCLRSettings.asset`、YooAsset 初始化/热更管线及 `HotUpdatePackage` 已通过四工程隔离形状编译与纯 .NET 校验；但实际 IL2CPP 出包、YooAsset AssetBundle Collector 收集规则配置与真机热更回滚仍需在已安装 IL2CPP 模块的 Unity 编辑器内执行闭环（见 [Doc/07](Doc/07_HybridCLR接入方案.md)）。
 - **云存档未接真实 HTTP**：`ICloudSaveService` 与合并策略已完成并有覆盖测试，但 Unity 侧是离线模拟（`persistentDataPath/cloudsaves` 文件镜像），远端接口未接线。
 - **帧耗时基线是"整帧间隔"**，不是"本组件耗时"；`GC.GetAllocatedBytesForCurrentThread` 在 IL2CPP 上待真机确认。
 - **跑酷/平台跳跃的自动演示**：跑酷默认 autoPlay 永不撞死（内核只在碰撞时结束），要看结算需关掉 autoPlay 撞一次。

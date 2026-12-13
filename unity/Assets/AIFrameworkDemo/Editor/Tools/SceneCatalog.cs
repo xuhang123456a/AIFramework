@@ -101,8 +101,8 @@ namespace AIFramework.Demo.Editor
         /// </summary>
         public static readonly SceneEntry[] All =
         {
-            // 启动场景必须排第一：Build Settings 索引 0 是"按 Play 后自动加载"的那个。
-            new SceneEntry("BootScene", typeof(AIFramework.Adapters.Unity.Scene.BootController), BootSceneBuilder.CreateBootScene, requiresCanvas: false),
+            // 启动场景必须排第一：Build Settings 索引 0 是"按 Play 后自动加载"的那个，且只挂纯 AOT 组件。
+            new SceneEntry("BootScene", typeof(AIFramework.Boot.AOT.BootController), BootSceneBuilder.CreateBootScene, requiresCanvas: false),
             new SceneEntry("LobbyScene", typeof(LobbyController), LobbySceneBuilder.CreateLobbyScene),
             new SceneEntry("CardBattleScene", typeof(CardBattleController), CardBattleSceneBuilder.CreateCardBattleScene),
             new SceneEntry("Match3Scene", typeof(Match3Controller), Match3SceneBuilder.CreateMatch3Scene),

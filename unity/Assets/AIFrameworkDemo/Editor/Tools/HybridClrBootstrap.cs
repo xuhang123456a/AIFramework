@@ -1,9 +1,11 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Text.RegularExpressions;
-using AIFramework.Adapters.Unity.Scene;
+using AIFramework.Adapters.Unity;
+using AIFramework.Boot.AOT;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEngine;
@@ -63,15 +65,34 @@ namespace AIFramework.Demo.Editor
             object settings = GetSettings();
             Type type = settings.GetType();
             FieldInfo assembliesField = type.GetField("hotUpdateAssemblies")!;
-            var names = (string[]?)assembliesField.GetValue(settings) ?? Array.Empty<string>();
-            if (Array.IndexOf(names, HotUpdatePackage.AssemblyName) < 0)
+            var current = (string[]?)assembliesField.GetValue(settings) ?? Array.Empty<string>();
+            if (!MatchesCanonicalOrder(current))
             {
-                Array.Resize(ref names, names.Length + 1);
-                names[names.Length - 1] = HotUpdatePackage.AssemblyName;
-                assembliesField.SetValue(settings, names);
+                var updated = new string[HotUpdatePackage.HotUpdateAssemblies.Length];
+                Array.Copy(HotUpdatePackage.HotUpdateAssemblies, updated, updated.Length);
+                assembliesField.SetValue(settings, updated);
                 type.GetMethod("Save", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, null);
             }
+
             return 0;
+        }
+
+        private static bool MatchesCanonicalOrder(string[] actual)
+        {
+            if (actual.Length != HotUpdatePackage.HotUpdateAssemblies.Length)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < actual.Length; i++)
+            {
+                if (!string.Equals(actual[i], HotUpdatePackage.HotUpdateAssemblies[i], StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         internal static bool SetBuildEnabled(bool enabled)
@@ -106,6 +127,7 @@ namespace AIFramework.Demo.Editor
         [MenuItem("AIFramework/HybridCLR/导出 Windows 本地补丁", priority = 53)]
         public static void ExportWindowsPatch()
         {
+            ConfigureHotUpdateAssembly();
             ScriptingImplementation previous = PlayerSettings.GetScriptingBackend(NamedBuildTarget.Standalone);
             try
             {
@@ -118,38 +140,96 @@ namespace AIFramework.Demo.Editor
                 PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone, previous);
             }
             string destination = Path.Combine(Application.dataPath, "../Build/HotUpdatePatch");
-            WriteHotUpdateAssembly(destination);
+            WriteWindowsBundle(destination, includeAotMetadata: File.Exists(GetAotReferencesPath()));
             Debug.Log("[HybridCLR] 本地补丁已导出 " + Path.GetFullPath(destination));
         }
 
-        internal static void WriteWindowsBundle(string destination)
+        [MenuItem("AIFramework/HybridCLR/同步热更 DLL 到 YooAsset 目录", priority = 54)]
+        public static void SyncHotUpdateDllsToYooAssetAssets()
         {
-            WriteHotUpdateAssembly(destination);
-            object settings = GetSettings();
-            string references = (string)settings.GetType().GetField("outputAOTGenericReferenceFile")!.GetValue(settings)!;
-            string source = File.ReadAllText(Path.Combine(Application.dataPath, references));
-            Match list = Regex.Match(source, @"PatchedAOTAssemblyList\s*=\s*new List<string>\s*\{([^}]*)\};");
-            if (!list.Success)
+            string patchDir = Path.Combine(Application.dataPath, "../Build/HotUpdatePatch");
+            if (!File.Exists(Path.Combine(patchDir, HotUpdatePackage.ManifestFileName)))
             {
-                throw new InvalidDataException("无法读取 HybridCLR 生成的 AOT 程序集清单。");
+                ExportWindowsPatch();
             }
 
-            string metadata = Path.Combine(destination, "AOT");
-            Directory.CreateDirectory(metadata);
-            string sourceDirectory = GetTargetDirectory("GetAssembliesPostIl2CppStripDir");
-            using var manifest = new StreamWriter(Path.Combine(destination, HotUpdatePackage.MetadataList));
-            foreach (Match match in Regex.Matches(list.Groups[1].Value, @"""([A-Za-z0-9_.-]+\.dll)"""))
-            {
-                string name = match.Groups[1].Value;
-                File.Copy(Path.Combine(sourceDirectory, name), Path.Combine(metadata, name + ".bytes"), overwrite: true);
-                manifest.WriteLine(name);
-            }
+            string targetDir = Path.Combine(Application.dataPath, "HotUpdateBytes");
+            Directory.CreateDirectory(targetDir);
+            CopyDirectoryBytes(patchDir, targetDir);
+            AssetDatabase.Refresh();
+            Debug.Log("[HybridCLR] 已同步热更清单与 DLL 字节至 Assets/HotUpdateBytes。");
         }
 
-        private static void WriteHotUpdateAssembly(string destination)
+        internal static void WriteWindowsBundle(string destination, bool includeAotMetadata = true)
         {
-            string source = Path.Combine(GetTargetDirectory("GetHotUpdateDllsOutputDirByTarget"), HotUpdatePackage.AssemblyName + ".dll");
-            HotUpdatePackage.Write(destination, File.ReadAllBytes(source));
+            string sourceDir = GetTargetDirectory("GetHotUpdateDllsOutputDirByTarget");
+            var payloads = new List<HotUpdateAssemblyPayload>(HotUpdatePackage.HotUpdateAssemblies.Length);
+            for (int i = 0; i < HotUpdatePackage.HotUpdateAssemblies.Length; i++)
+            {
+                string assemblyName = HotUpdatePackage.HotUpdateAssemblies[i];
+                string dllPath = Path.Combine(sourceDir, assemblyName + ".dll");
+                if (!File.Exists(dllPath))
+                {
+                    throw new FileNotFoundException("找不到已编译的热更程序集：" + dllPath, dllPath);
+                }
+
+                payloads.Add(new HotUpdateAssemblyPayload(assemblyName, File.ReadAllBytes(dllPath)));
+            }
+
+            var aotAssemblies = new List<string>();
+            if (includeAotMetadata)
+            {
+                string source = File.ReadAllText(GetAotReferencesPath());
+                Match list = Regex.Match(source, @"PatchedAOTAssemblyList\s*=\s*new List<string>\s*\{([^}]*)\};");
+                if (!list.Success)
+                {
+                    throw new InvalidDataException("无法读取 HybridCLR 生成的 AOT 程序集清单。");
+                }
+
+                string metadata = Path.Combine(destination, HotUpdatePackage.AotDirectoryName);
+                Directory.CreateDirectory(metadata);
+                string aotSourceDir = GetTargetDirectory("GetAssembliesPostIl2CppStripDir");
+                foreach (Match match in Regex.Matches(list.Groups[1].Value, @"""([A-Za-z0-9_.-]+\.dll)"""))
+                {
+                    string name = match.Groups[1].Value;
+                    File.Copy(Path.Combine(aotSourceDir, name), Path.Combine(metadata, name + ".bytes"), overwrite: true);
+                    aotAssemblies.Add(name);
+                }
+            }
+
+            HotUpdatePackage.WriteBundle(destination, HotUpdateEntry.Version, aotAssemblies, payloads);
+        }
+
+        private static string GetAotReferencesPath()
+        {
+            object settings = GetSettings();
+            string references = (string)settings.GetType().GetField("outputAOTGenericReferenceFile")!.GetValue(settings)!;
+            return Path.Combine(Application.dataPath, references);
+        }
+
+        private static void CopyDirectoryBytes(string sourceDir, string destinationDir)
+        {
+            Directory.CreateDirectory(destinationDir);
+            string[] files = Directory.GetFiles(sourceDir);
+            for (int i = 0; i < files.Length; i++)
+            {
+                string file = files[i];
+                string name = Path.GetFileName(file);
+                File.Copy(file, Path.Combine(destinationDir, name), overwrite: true);
+            }
+
+            string aotSrc = Path.Combine(sourceDir, HotUpdatePackage.AotDirectoryName);
+            if (Directory.Exists(aotSrc))
+            {
+                string aotDst = Path.Combine(destinationDir, HotUpdatePackage.AotDirectoryName);
+                Directory.CreateDirectory(aotDst);
+                string[] aotFiles = Directory.GetFiles(aotSrc);
+                for (int i = 0; i < aotFiles.Length; i++)
+                {
+                    string file = aotFiles[i];
+                    File.Copy(file, Path.Combine(aotDst, Path.GetFileName(file)), overwrite: true);
+                }
+            }
         }
 
         private static string GetTargetDirectory(string method)

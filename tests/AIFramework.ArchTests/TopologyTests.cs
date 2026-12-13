@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using AIFramework.Contracts.Cqe;
 using AIFramework.Core.Cqe;
 using AIFramework.Features.DailySignIn;
@@ -94,6 +97,113 @@ namespace AIFramework.ArchTests
             {
                 Assert.Equal(expected[i], actual[i]);
             }
+        }
+
+        [Fact]
+        public void BootAotAsmdef_MustNotReferenceAnyHotUpdateAssembly()
+        {
+            string repoRoot = FindRepoRoot();
+            string path = Path.Combine(repoRoot, "src", "Adapters", "AIFramework.Boot.AOT", "AIFramework.Boot.AOT.asmdef");
+            string[] references = ReadAsmdefReferences(path);
+
+            foreach (string reference in references)
+            {
+                Assert.False(
+                    reference.StartsWith("AIFramework.", StringComparison.Ordinal),
+                    "AIFramework.Boot.AOT 不允许引用任何框架/热更程序集，发现：" + reference);
+            }
+
+            Assert.Contains("YooAsset", references);
+            Assert.Contains("HybridCLR.Runtime", references);
+        }
+
+        [Fact]
+        public void DemoAsmdef_MustNotReferenceAnyHotUpdateAssembly()
+        {
+            string repoRoot = FindRepoRoot();
+            string path = Path.Combine(repoRoot, "unity", "Assets", "AIFrameworkDemo", "AIFrameworkDemo.asmdef");
+            string[] references = ReadAsmdefReferences(path);
+
+            foreach (string reference in references)
+            {
+                Assert.False(
+                    reference.StartsWith("AIFramework.", StringComparison.Ordinal),
+                    "AIFrameworkDemo 不允许静态引用热更程序集，发现：" + reference);
+            }
+        }
+
+        [Fact]
+        public void AdaptersUnityAsmdef_MustReferenceYooAssetAndNotHybridClr()
+        {
+            string repoRoot = FindRepoRoot();
+            string path = Path.Combine(repoRoot, "src", "Adapters", "AIFramework.Adapters.Unity", "AIFramework.Adapters.Unity.asmdef");
+            string[] references = ReadAsmdefReferences(path);
+
+            Assert.Contains("YooAsset", references);
+            Assert.DoesNotContain("HybridCLR.Runtime", references);
+            Assert.DoesNotContain("AIFramework.Boot.AOT", references);
+        }
+
+        [Fact]
+        public void HybridClrSettings_MustDeclareAllSixHotUpdateAssembliesInOrder()
+        {
+            string repoRoot = FindRepoRoot();
+            string path = Path.Combine(repoRoot, "unity", "ProjectSettings", "HybridCLRSettings.asset");
+            string content = File.ReadAllText(path);
+
+            Match section = Regex.Match(content, @"hotUpdateAssemblies:\s*(?<items>(?:\r?\n\s*-\s*[^\r\n]+)+)");
+            Assert.True(section.Success, "HybridCLRSettings.asset 缺少 hotUpdateAssemblies 列表。");
+
+            var actual = new List<string>();
+            foreach (Match item in Regex.Matches(section.Groups["items"].Value, @"^\s*-\s*(?<name>[^\r\n]+)", RegexOptions.Multiline))
+            {
+                actual.Add(item.Groups["name"].Value.Trim());
+            }
+
+            string[] expected =
+            {
+                "AIFramework.Contracts",
+                "AIFramework.Core",
+                "AIFramework.Kernel.Turn",
+                "AIFramework.Kernel.Realtime",
+                "AIFramework.Features",
+                "AIFramework.Adapters.Unity"
+            };
+
+            Assert.Equal(expected, actual);
+        }
+
+        private static string[] ReadAsmdefReferences(string path)
+        {
+            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path));
+            JsonElement refs = doc.RootElement.GetProperty("references");
+            var list = new List<string>();
+            foreach (JsonElement item in refs.EnumerateArray())
+            {
+                string? value = item.GetString();
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    list.Add(value);
+                }
+            }
+
+            return list.ToArray();
+        }
+
+        private static string FindRepoRoot()
+        {
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir != null)
+            {
+                if (File.Exists(Path.Combine(dir.FullName, "AIFramework.Pure.sln")))
+                {
+                    return dir.FullName;
+                }
+
+                dir = dir.Parent;
+            }
+
+            throw new DirectoryNotFoundException("无法定位仓库根目录 AIFramework.Pure.sln。");
         }
     }
 }

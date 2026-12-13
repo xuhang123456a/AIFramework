@@ -1,5 +1,7 @@
 #nullable enable
 using System;
+using System.Threading.Tasks;
+using AIFramework.Adapters.Unity.Assets;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 // 注意：Unity 自己有一个 UnityEngine.ILogger（形状桩里特意保留了同名接口），
@@ -111,6 +113,33 @@ namespace AIFramework.Adapters.Unity.Scene
             LogInfo("已切换到场景：" + sceneName + "（原场景："
                 + (activeSceneName.Length == 0 ? "<未命名>" : activeSceneName) + "）");
             return true;
+        }
+
+        /// <summary>异步加载场景：启用 YooAsset 时优先从热更资源包加载，未启用或未打入清单时回退到同步内置场景加载。</summary>
+        public async Task<bool> LoadAsync(string sceneName)
+        {
+            if (string.IsNullOrEmpty(sceneName))
+            {
+                LogError("场景名为空，已跳过加载。");
+                return false;
+            }
+
+            string activeSceneName = SceneManager.GetActiveScene().name;
+            if (string.Equals(activeSceneName, sceneName, StringComparison.Ordinal))
+            {
+                LogInfo("目标场景就是当前场景，跳过重复加载：" + sceneName);
+                return false;
+            }
+
+            if (await UnityAssetRuntime.TryLoadSceneViaYooAssetAsync(sceneName, LoadSceneMode.Single))
+            {
+                _currentSceneName = sceneName;
+                LogInfo("已通过 YooAsset 切换到场景：" + sceneName + "（原场景："
+                    + (activeSceneName.Length == 0 ? "<未命名>" : activeSceneName) + "）");
+                return true;
+            }
+
+            return Load(sceneName);
         }
 
         /// <summary>

@@ -1,7 +1,7 @@
 #nullable enable
 using System;
 using System.IO;
-using AIFramework.Adapters.Unity.Scene;
+using AIFramework.Boot.AOT;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
@@ -121,14 +121,22 @@ namespace AIFramework.Demo.Editor
 
         private static string[] CollectEnabledScenes()
         {
+            bool motherOnly = string.Equals(Environment.GetEnvironmentVariable("AIFW_HOTUPDATE_MOTHER"), "1", StringComparison.Ordinal);
             EditorBuildSettingsScene[] scenes = EditorBuildSettings.scenes;
             var enabled = new System.Collections.Generic.List<string>(scenes.Length);
             for (int i = 0; i < scenes.Length; i++)
             {
-                if (scenes[i].enabled && File.Exists(scenes[i].path))
+                if (!scenes[i].enabled || !File.Exists(scenes[i].path))
                 {
-                    enabled.Add(scenes[i].path);
+                    continue;
                 }
+
+                if (motherOnly && !string.Equals(Path.GetFileName(scenes[i].path), "BootScene.unity", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                enabled.Add(scenes[i].path);
             }
 
             return enabled.ToArray();

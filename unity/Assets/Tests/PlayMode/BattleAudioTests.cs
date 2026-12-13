@@ -31,8 +31,18 @@ namespace AIFramework.Tests.PlayMode
         /// <summary>热身帧数：开局第一波布场当帧就有敌方齐射，1.5 秒足够走完"发射 → 命中/反射"。</summary>
         private const int WarmupFrames = 90;
 
-        /// <summary>卸载用例的观察帧数：够触发若干次发射与受击，又不用等整局打完。</summary>
-        private const int UnloadWarmupFrames = 30;
+        /// <summary>
+        /// 卸载用例等待 cue 的上限秒数（墙钟）。
+        /// <para>
+        /// <b>为什么不数渲染帧</b>：<c>AudioCueCount</c> 增长的前提是"至少推进过 2 个逻辑步"——
+        /// <c>BattleAudioFrameSampler</c> 第一帧只建立基线不出 cue，而逻辑步由
+        /// <c>ArenaStepClock.Consume(Time.deltaTime)</c> 按 <c>1/60</c> 秒累积。
+        /// batchmode 无渲染节流时，30 个渲染帧的墙钟时间可能只有 20 毫秒，累积不足一个步长，
+        /// 于是"帧数够"与"逻辑步够"完全脱钩：本用例曾在整套 PlayMode 中稳定失败（duration≈0.02s），
+        /// 单独跑却通过（宿主更闲、单帧更长）。改成按墙钟上限轮询，才能只断言真正要验的事实。
+        /// </para>
+        /// </summary>
+        private const float UnloadCueWaitSeconds = 5f;
 
         [UnityTest]
         public IEnumerator ArenaScene_RunFrames_RequestsBattleAudioCues()
@@ -173,13 +183,20 @@ namespace AIFramework.Tests.PlayMode
                 ArenaController controller = FindController(scene);
                 Assert.IsNotNull(controller, SceneName + " 里找不到 ArenaController");
 
-                for (int i = 0; i < UnloadWarmupFrames; i++)
+                // 卸载前必须先有 cue：没有 cue 就无法证明"卸载期音源释放顺序正确"。
+                // 等待条件用墙钟而不是渲染帧数，原因见 UnloadCueWaitSeconds 的注释。
+                float cueWaitStart = Time.realtimeSinceStartup;
+                while (controller.AudioCueCount == 0 && Time.realtimeSinceStartup - cueWaitStart < UnloadCueWaitSeconds)
                 {
                     yield return null;
                 }
 
                 cueCount = controller.AudioCueCount;
-                Assert.Greater(cueCount, 0, "卸载用例的前置条件不成立：桥一条 cue 都没请求。");
+                Assert.Greater(
+                    cueCount,
+                    0,
+                    "卸载用例的前置条件不成立：跑了 " + UnloadCueWaitSeconds.ToString("0.#") + " 秒，桥一条 cue 都没请求。"
+                    + "（波次=" + controller.CurrentWave + "；若不是 0，说明桥或采样器没接上）");
 
                 // 卸载会走 OnDestroy：音效桥摘引用 + Dispose 音源节点。任何顺序错误/重复销毁都会在这里变成错误日志。
                 AsyncOperation unload = SceneManager.UnloadSceneAsync(scene);

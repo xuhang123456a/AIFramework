@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using AIFramework.Adapters.Unity.Assets;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -51,7 +52,7 @@ namespace AIFramework.Adapters.Unity.Scene
         }
 
         /// <summary>跳转；失败只记日志，不抛异常（场景配置问题不该让玩家崩）。</summary>
-        public void Load()
+        public async void Load()
         {
             if (string.IsNullOrWhiteSpace(targetScene))
             {
@@ -60,10 +61,14 @@ namespace AIFramework.Adapters.Unity.Scene
             }
 
             _director ??= new UnitySceneDirector(new UnityLogger("[AIFramework/Nav] "));
-            if (!_director.Load(targetScene))
+            bool ok = UnityAssetRuntime.UseYooAsset
+                ? await _director.LoadAsync(targetScene)
+                : _director.Load(targetScene);
+
+            if (!ok)
             {
                 Debug.LogError("[AIFramework/Nav] 场景加载失败：" + targetScene
-                    + "（请确认 AIFramework/把场景加入 Build Settings 已执行）");
+                    + "（请确认场景已加入 YooAsset 资源收集或已执行 AIFramework/把场景加入 Build Settings）");
             }
         }
     }

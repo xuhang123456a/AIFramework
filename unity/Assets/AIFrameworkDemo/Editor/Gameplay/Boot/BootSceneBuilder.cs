@@ -1,6 +1,6 @@
 #nullable enable
 using System.Collections.Generic;
-using AIFramework.Adapters.Unity.Scene;
+using AIFramework.Boot.AOT;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -65,9 +65,7 @@ namespace AIFramework.Demo.Editor
             CreateCamera();
 
             var bootGo = new GameObject(BootObjectName);
-            // 画质自适应：按帧耗时滑动窗口自动升降档（不阻塞、不影响玩法内核）。
-            bootGo.AddComponent<AIFramework.Adapters.Unity.QualityTierAutoAdapter>();
-
+            // BootScene 保持 100% 纯 AOT：QualityTierAutoAdapter 等热更组件由 HotUpdateEntry 在进入热更域后动态挂载。
             var controller = bootGo.AddComponent<BootController>();
             SetStringField(controller, NextSceneFieldName, NextSceneName);
 

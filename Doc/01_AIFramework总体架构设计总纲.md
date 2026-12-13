@@ -9,7 +9,9 @@ next_action: 基于本总纲、切片规范与搭建提示词，初始化 AIFram
 
 # AIFramework 总体架构设计总纲
 
-> **核心结论（TL;DR）**：`AIFramework` 不追求"单一玩法大一统"的伪命题，而是采用 **"70% 跨品类通用商业主板 + 30% 按品类可插拔的双玩法卡带 + 15% 极薄引擎适配壳"** 的模块化分层架构。通过将 85% 核心代码锁死在零引擎引用的纯 C#（`netstandard2.1`）层，既实现了同语言生态（Unity C# / Godot C# / .NET 服务端）的近乎零改动迁移，又通过 **"少数物理程序集 + 自定义 Roslyn 编译守卫 + Luban 独立子表 + UI 绑定代码生成"**，在适配 Unity + HybridCLR 商业热更的同时，将 AI Agent 的每次修改牢牢锁死在单一自治切片内。
+> **核心结论（TL;DR）**：`AIFramework` 不追求"单一玩法大一统"的伪命题，而是采用 **"70% 跨品类通用商业主板 + 30% 按品类可插拔的双玩法卡带 + 15% 极薄引擎适配壳"** 的模块化分层架构。
+>
+> **运行目标引擎锁定 Unity + HybridCLR 一个，不做多引擎同步交付。** 将 85% 核心代码锁死在零引擎引用的纯 C#（`netstandard2.1`）层，目的不是适配其他引擎，而是换取三件当下就要用的事：**毫秒级无头自动化验收**、**Roslyn 编译期架构隔离**、**AI Agent 脱离 Unity Editor 的快速闭环**。再配合 **"少数物理程序集 + 自定义 Roslyn 编译守卫 + Luban 独立子表 + UI 绑定代码生成"**，在适配 Unity + HybridCLR 商业热更的同时，将 AI Agent 的每次修改牢牢锁死在单一自治切片内。
 
 ---
 
@@ -25,11 +27,11 @@ next_action: 基于本总纲、切片规范与搭建提示词，初始化 AIFram
   - [3.1 为什么同一项目经常需要共存多套内核](#31-为什么同一项目经常需要共存多套内核)
   - [3.2 极窄的进出门契约（Session 沙盒模型）](#32-极窄的进出门契约session-沙盒模型)
   - [3.3 一条禁止触碰的抽象红线](#33-一条禁止触碰的抽象红线)
-- [四、 引擎解耦四条铁律与迁移边界](#四-引擎解耦四条铁律与迁移边界)
+- [四、 引擎解耦四条铁律与切换边界](#四-引擎解耦四条铁律与切换边界)
   - [4.1 四条防沾染铁律](#41-四条防沾染铁律)
-  - [4.2 UI 系统的跨引擎切分（Presenter 与 View 分离）](#42-ui-系统的跨引擎切分presenter-与-view-分离)
-  - [4.3 实际移植成本与跨语言边界](#43-实际移植成本与跨语言边界)
-- [五、 实战验收：架构防线与跨引擎基线检查标准](#五-实战验收架构防线与跨引擎基线检查标准)
+  - [4.2 UI 系统的切分（Presenter 与 View 分离）](#42-ui-系统的切分presenter-与-view-分离)
+  - [4.3 引擎切换成本（明确不在交付范围内）](#43-引擎切换成本明确不在交付范围内)
+- [五、 实战验收：架构防线与离线基线检查标准](#五-实战验收架构防线与离线基线检查标准)
 - [六、 商业化基建拍板方案（热更、导表与 UI 生成）](#六-商业化基建拍板方案热更导表与-ui-生成)
   - [6.1 热更新 DLL 粒度与 Roslyn 编译守卫（方案 B）](#61-热更新-dll-粒度与-roslyn-编译守卫方案-b)
   - [6.2 Luban 纯 C# 二进制导表与切片独立子表](#62-luban-纯-c-二进制导表与切片独立子表)
@@ -137,48 +139,51 @@ next_action: 基于本总纲、切片规范与搭建提示词，初始化 AIFram
 
 ---
 
-## 四、 引擎解耦四条铁律与迁移边界
+## 四、 引擎解耦四条铁律与切换边界
 
 ### 4.1 四条防沾染铁律
 
-要保证 `AIFramework` 既能让 AI 在无引擎环境下毫秒级验证，又能轻松迁移到同语言的其他引擎，必须从第一天起执行以下四条硬约束（详见 [AGENTS.md](../AGENTS.md)）：
+要保证 `AIFramework` 能让 AI 在无引擎环境下毫秒级验证，并把业务逻辑与 Unity 的生命周期、渲染、物理彻底隔开，必须从第一天起执行以下四条硬约束（详见 [AGENTS.md](../AGENTS.md)）：
 
 1. **编译期物理零引擎引用**：纯逻辑侧程序集目标框架锁定 `netstandard2.1`（Unity `.asmdef` 开启 `noEngineReferences: true`），禁止出现 `UnityEngine`、`Debug.Log`、`Time.deltaTime`、`PlayerPrefs`、`DateTime.Now`。
 2. **自有数学与纯数据配置**：逻辑层统一使用 `Contracts` 自带值类型数学库（`Vec2`、`Vec3`、`Quat`），仅在适配器边缘转换；策划配表与技能 `FrameData` 时间轴全部由 Luban 导出为纯 C# 只读数据对象，切断逻辑对 `ScriptableObject` 与动画帧事件的依赖。
 3. **禁用引擎特有控制流**：禁用 `IEnumerator` 协程与 `MonoBehaviour` 回调（`Awake/Start/Update`）；异步流程使用标准 `async/await` 或逻辑帧计时器。
 4. **独立 `.sln` 与统一编译基线**：纯逻辑侧维护为独立标准 `.NET` 解决方案（`AIFramework.Pure.sln`），`Directory.Build.props` 统一锁定 `LangVersion=9.0`（保证源码无缝兼容 Unity 2022/6 与 HybridCLR 编译）、`Nullable=enable` 与 `TreatWarningsAsErrors=true`（豁免非代码缺陷警告 `NU1901;NU1902;NU1903;NU1904;CS8032`）；`netstandard2.1` 需配合 `build/IsExternalInit.cs` 垫片（由 `Directory.Build.targets` 链接）才能使用 C# 9 的 `record` / `init`（垫片缺失时退回 `readonly struct`）；Console 宿主与测试项目统一采用当前 SDK 原生 `net10.0`。日常让 AI 开发切片与跑单元测试时直接在命令行运行 `dotnet test`，不启动游戏编辑器。**每天脱离引擎编译测试，是防止代码悄悄沾染引擎 API 的最硬保障。**
 
-### 4.2 UI 系统的跨引擎切分（Presenter 与 View 分离）
+### 4.2 UI 系统的切分（Presenter 与 View 分离）
 
-为确保换引擎时只重写皮肤而不重写 UI 交互逻辑，同时保留"单个 UI 可安全让 AI 推倒重构"的优势，每个 UI 切片拆成职责严格切开的两半：
+为确保换皮肤时只重写 ViewBinder 而不重写 UI 交互逻辑，同时保留"单个 UI 可安全让 AI 推倒重构"的优势，每个 UI 切片拆成职责严格切开的两半：
 
 * **Presenter（逻辑大脑，留在纯 C# 切片内）**：负责列表排序、按钮可点校验、红点状态计算、发送业务 `Command`、组装纯数据展示视图模型（ViewModel）。完全支持脱离引擎运行自动化单测。
-* **ViewBinder（控件皮肤，留在引擎 Adapter 侧）**：由编辑器绑定工具自动生成，仅把引擎控件点击事件透传给 Presenter，并将 Presenter 输出的文字/图标 Key/显隐状态赋给 UGUI、FairyGUI 或 Godot `Control`。
+* **ViewBinder（控件皮肤，留在 `Adapters.Unity` 侧）**：由 `tools/viewgen` 从 `*.bindings.json` 自动生成，仅把 UGUI 控件点击事件透传给 Presenter，并将 Presenter 输出的文字/图标 Key/显隐状态赋给控件。**禁止在 ViewBinder 里写业务条件分支。**
 
-### 4.3 实际移植成本与跨语言边界
+### 4.3 引擎切换成本（明确不在交付范围内）
 
-必须客观区分"同语言换引擎"与"跨语言换引擎"两类迁移场景的真实工作量：
+本框架**不承诺跨引擎交付**。保留纯 C# 核心层的收益是"无头验收 + 与引擎解耦的架构纪律"，不是"换引擎成本摊销"。
 
-| 迁移场景 | 可直接复用的资产比例 | 迁移时的实际工作内容 |
-|---|---|---|
-| **同语言跨引擎**（Unity C# ↔ Godot C# ↔ 纯 .NET 服务端校验） | **85% ~ 90% 代码零修改直接复用** | 仅重写 `Adapters.<NewEngine>`（约千行左右的端口实现：时间心跳、资源加载、空间查询、本地存储）以及新引擎下的 UI `View` 绑定皮肤。 |
-| **跨语言跨引擎**（Unity C# → Unreal C++ / Cocos TS） | **0% 源码直接编译复用；100% 架构与契约可迁移** | 代码需按目标语言重新翻译，但因为无协程、`MonoBehaviour` 等引擎黑魔法缠绕，AI 可直接以现有纯 C# 切片 + `FrameData` 配置 + 单元测试集作为唯一真源，逐模块翻译并做等价行为验收。 |
+| 场景 | 实际状况 |
+|---|---|
+| **同语言换引擎**（换 Unity 以外的 C# 引擎） | 并非设计目标。若真发生，`Contracts`/`Core`/`Kernels`/`Features` 四层可复用，但仍需重写整个 `Adapters.<NewEngine>` 与全部 UI 皮肤，属于未验证的路径，不得写进任何排期。 |
+| **跨语言跨引擎**（→ Unreal C++ / Cocos TS） | 同语言换引擎都不做，跨语言更不在范围内。仅作为"架构与契约可作为翻译真源"的参考价值存在。 |
+
+> 口径依据：[AGENTS.md](../AGENTS.md) 第一节已明确 `AIFramework` 是 **Unity-First（Unity + HybridCLR 为唯一运行目标引擎）**。本文曾以"多引擎同步交付"作为卖点，与宪法冲突，现按宪收敛。
+
 
 ---
 
-## 五、 实战验收：架构防线与跨引擎基线检查标准
+## 五、 实战验收：架构防线与离线基线检查标准
 
 在框架骨架搭建完成或每次重大底座改动后，必须按以下可检验步骤执行基线验收：
 
 1. **纯 `.NET` 独立编译与测试验收**
-   * **操作步骤**：在不安装或完全关闭 Unity/Godot 编辑器的环境中，在框架根目录执行 `dotnet build AIFramework.Pure.sln` 与 `dotnet test`。
+   * **操作步骤**：在**不启动 Unity 编辑器**的环境下，在框架根目录执行 `dotnet build AIFramework.Pure.sln` 与 `dotnet test`。
    * **验收标准**：纯逻辑侧全部工程（`Contracts`、`Core`、`Kernels`、`Features`、`Tests`）编译 0 Error，全部单元测试快速通过。
 2. **Roslyn 编译守卫与架构测试验收**
    * **操作步骤**：运行 `AIFramework.ArchTests` 与 `AIFramework.Analyzer` 负向诊断用例（故意构造跨切片 `using`、引入 `UnityEngine` 或 `DateTime.Now`）。
    * **验收标准**：负向用例必须触发对应的编译器 Error 诊断码；正常代码库中 `Contracts`、`Core`、`Kernels` 与 `Features` 对引擎 API 引用数为 0，任意两个 `Feature.*` 命名空间交叉引用数为 0。
-3. **跨引擎最小适配验证（Smoke Test）**
-   * **操作步骤**：编写控制台极简 `ConsoleAdapter`（实现 `ITimeSource`、`ILogger`、`IBinaryTableLoader` 与 `MockSpatialQuery`），接入 `ConsoleAppBootstrap` 启动完整业务流程（登录 → 商店购买 → 拉起 `Realtime` 战斗沙盒推进 60 帧 → 返回 `GameplayResult` 发奖）。
-   * **验收标准**：在纯黑框命令行下完整跑通"进局前 → 局内结算 → 局外背包入账"全链路且断言数据一致，证明框架真正独立于任何游戏渲染引擎运行。
+3. **离线无头适配验证（Smoke Test）**
+   * **操作步骤**：用 `AIFramework.Adapters.Console`（实现 `ITimeProvider`、`ILogger`、`IBinaryTableLoader` 与空间查询端口），走 `ConsoleAppBootstrap` 启动完整业务流程（登录 → 商店购买 → 拉起 `Realtime` 战斗沙盒推进若干帧 → 返回 `GameplayResult` 发奖）。
+   * **验收标准**：在纯命令行下完整跑通"进局前 → 局内结算 → 局外背包入账"全链路且断言数据一致，证明业务逻辑不依赖任何渲染或编辑器即可验收。
 
 ---
 
@@ -192,7 +197,7 @@ next_action: 基于本总纲、切片规范与搭建提示词，初始化 AIFram
 * **物理程序集收敛为少数大包**：全工程仅保留 `AIFramework.Contracts`、`AIFramework.Core`、`AIFramework.Kernel.Turn`、`AIFramework.Kernel.Realtime`、`AIFramework.Features` 与 `Adapters` 等少量程序集，Pure `.sln` 与 Unity 热更程序集一一对应，零同步脚本、零裁剪调试冲突。
 * **编译期红线门禁（`AIFramework.Analyzer`）**：自研基于 `netstandard2.0` 的 **Roslyn DiagnosticAnalyzer**，直接挂入各 `.csproj` 与 Unity 工程中，在 IDE、命令行和 Unity 内部三端实时拦截以下行为并直接报为编译 Error：
   1. `AIF001`：`AIFramework.Features.<SliceA>` 命名空间下引用或 `using` 任何 `AIFramework.Features.<SliceB>`（除非属于 `Interactions` 隔离目录）；
-  2. `AIF002`：纯逻辑程序集中出现 `UnityEngine`、`UnityEditor`、`Godot` 等引擎命名空间；
+  2. `AIF002`：纯逻辑程序集中出现 `UnityEngine`、`UnityEditor` 等引擎命名空间（守卫按命名空间根判定，当前根清单为 `UnityEngine`、`UnityEditor`、`Godot`，实际只服务 Unity-First 场景）；
   3. `AIF003`：所有纯逻辑程序集（`Contracts`、`Core`、`Kernels`、`Features`）内直接调用 `DateTime.Now`、`DateTime.UtcNow` 或无参 `new Random()`；
   4. `AIF004`：`AIFramework.Features` 直接引用 `AIFramework.Core`、`AIFramework.Kernel.Turn`、`AIFramework.Kernel.Realtime` 或 `Adapters.*`（所有跨层能力必须经由 `Contracts` 接口注入）。
 * **热路径因果日志零分配约束**：无论是宏观 `Core` 的 `ICausalLog` 还是强实时核内的帧追踪，热路径禁止拼接字符串或调用 `GetType()` 产生堆分配，统一使用**数值 Tag / 消息类型 ID + 固定结构体 + 定长环形缓冲（Ring Buffer）**，仅在日志导出或测试断言阶段按数值 ID 查表映射为字符串。

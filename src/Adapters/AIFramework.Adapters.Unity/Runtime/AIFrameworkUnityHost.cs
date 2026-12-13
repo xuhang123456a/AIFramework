@@ -145,7 +145,9 @@ namespace AIFramework.Adapters.Unity
         /// <summary>背包切片（真实业务账本，已替换 Phase 1 的适配层占位实现）。</summary>
         private readonly InventoryHandler _inventory;
 
-        private IUnityAssetProvider _unityAssets = new UnityResourcesAssetProvider();
+        private readonly IAsyncAssetLoader _asyncAssets;
+
+        private IUnityAssetProvider _unityAssets;
 
         /// <summary>红点树（主板底座）：各切片只发增量/设定值指令，不互相引用。</summary>
         private readonly RedDotTree _redDots;
@@ -280,12 +282,15 @@ namespace AIFramework.Adapters.Unity
             _random = new UnityRandomSource(randomSeed);
             _storage = new UnityStoragePort(storageSubDirectory);
             _assets = new UnityAssetLoader();
+            _asyncAssets = UnityAssetRuntime.CreateAsyncAssetLoader(_assets);
+            _unityAssets = UnityAssetRuntime.CreateUnityAssetProvider();
             _spatial = new UnitySpatialQuery(spatialBufferCapacity, spatialLayerMask);
             _vfx = new UnityVfxService(_logger);
             _iap = new UnityIapService(storage: _storage, storeId: "purchases");
             _audio = new UnityAudioService(_assets, _logger);
             _ads = new UnityAdService(_time, available: false);
-            _tableLoader = tableLoader ?? new UnityStreamingAssetsTableLoader(_assets, TableRelativeDirectory);
+            _tableLoader = tableLoader ?? UnityAssetRuntime.CreateTableLoader(
+                new UnityStreamingAssetsTableLoader(_assets, TableRelativeDirectory));
 
 
             // 工厂要拿表加载器组卡牌，所以它必须在表加载器之后构造。
@@ -301,7 +306,7 @@ namespace AIFramework.Adapters.Unity
                 _tableLoader,
                 _storage,
                 _assets,
-                _assets,
+                _asyncAssets,
                 _factory);
             try
             {
@@ -618,7 +623,7 @@ namespace AIFramework.Adapters.Unity
         /// <summary>异步资源端口。</summary>
         public IAsyncAssetLoader AsyncAssets
         {
-            get { return _assets; }
+            get { return _asyncAssets; }
         }
 
         /// <summary>开放式玩法卡带注册表。</summary>

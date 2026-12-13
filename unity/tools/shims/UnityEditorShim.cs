@@ -314,6 +314,19 @@ namespace UnityEditor.SceneManagement
 
 namespace UnityEngine.SceneManagement
 {
+    public enum LoadSceneMode
+    {
+        Single = 0,
+        Additive = 1
+    }
+
+    public enum LocalPhysicsMode
+    {
+        None = 0,
+        Physics2D = 1,
+        Physics3D = 2
+    }
+
     /// <summary>场景句柄桩。</summary>
     public struct Scene
     {

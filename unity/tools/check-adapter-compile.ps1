@@ -1,15 +1,13 @@
-<#
+﻿<#
 .SYNOPSIS
-    在没有 Unity 的机器上，对 Unity 适配层做"形状级"编译校验。
+    在没有 Unity 的机器上，按真实程序集拓扑对 AOT / 热更 / 编辑器三层做"形状级"编译校验。
 
 .DESCRIPTION
-    本机不装 Unity 也能拦住 80% 的适配层回归：语法错、用法错、接口实现缺成员、调用了不存在的 API 形状。
-    做法是：把 src/Adapters/AIFramework.Adapters.Unity/Runtime 下的源码，连同 unity/tools/shims 里的
-    UnityEngine 形状桩，编译成一个 netstandard2.1 程序集。
-
-    注意它不是"Unity 能跑"的证明：
-    - 桩里的 Physics / Debug / Time 全是空实现，物理命中与运行时行为仍需真机验证；
-    - 桩只覆盖适配层实际用到的 API 形状，新增 Unity API 时要同步补桩。
+    按四工程隔离 DAG 编译，验证 AOT 与热更边界零反向引用：
+      1. UnityShims                  （unity/tools/shims/*.cs）
+      2. AIFramework.Boot.AOT        （零引用任何 AIFramework.* 核心或热更程序集）
+      3. AIFramework.Adapters.Unity  （热更表现层，零引用 Boot.AOT）
+      4. AIFramework.Demo.Editor     （编辑器构建与场景脚本）
 
 .EXAMPLE
     pwsh unity/tools/check-adapter-compile.ps1
@@ -22,8 +20,13 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$bootAotRuntime = Join-Path $repoRoot 'src/Adapters/AIFramework.Boot.AOT/Runtime'
 $adapterRuntime = Join-Path $repoRoot 'src/Adapters/AIFramework.Adapters.Unity/Runtime'
 $shimDir = Join-Path $PSScriptRoot 'shims'
+
+if (-not (Test-Path $bootAotRuntime)) {
+    throw "找不到 Boot.AOT 源码目录：$bootAotRuntime"
+}
 
 if (-not (Test-Path $adapterRuntime)) {
     throw "找不到适配层源码目录：$adapterRuntime"
@@ -37,15 +40,19 @@ $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('aifw-unity-check-' + [
 New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
 
 try {
-    $projectPath = Join-Path $tempRoot 'adapter-shape-check.csproj'
-    $runtimeGlob = ($adapterRuntime -replace '\\', '/') + '/**/*.cs'
-    $editorRoot = Join-Path $repoRoot 'unity/Assets'
-    $editorRootGlob = ($editorRoot -replace '\\', '/') + '/**/Editor/**/*.cs'
-    $shimGlob = ($shimDir -replace '\\', '/') + '/*.cs'
     $srcRoot = (Join-Path $repoRoot 'src') -replace '\\', '/'
+    $shimGlob = ($shimDir -replace '\\', '/') + '/*.cs'
+    $bootGlob = ($bootAotRuntime -replace '\\', '/') + '/**/*.cs'
+    $runtimeGlob = ($adapterRuntime -replace '\\', '/') + '/**/*.cs'
+    $editorRootGlob = ((Join-Path $repoRoot 'unity/Assets') -replace '\\', '/') + '/**/Editor/**/*.cs'
+    $installerPath = ((Join-Path $repoRoot 'unity/Assets/Editor/AnalyzerLabelInstaller.cs') -replace '\\', '/')
 
-    $project = @"
-<Project Sdk="Microsoft.NET.Sdk">
+    $shimsProj = Join-Path $tempRoot 'UnityShims.csproj'
+    $bootProj = Join-Path $tempRoot 'AIFramework.Boot.AOT.csproj'
+    $adapterProj = Join-Path $tempRoot 'AIFramework.Adapters.Unity.csproj'
+    $editorProj = Join-Path $tempRoot 'AIFramework.Demo.Editor.csproj'
+
+    $commonProps = @'
   <PropertyGroup>
     <TargetFramework>netstandard2.1</TargetFramework>
     <LangVersion>9.0</LangVersion>
@@ -55,12 +62,37 @@ try {
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
+'@
+
+    Set-Content -LiteralPath $shimsProj -Encoding utf8NoBOM -Value @"
+<Project Sdk="Microsoft.NET.Sdk">
+$commonProps
   <ItemGroup>
     <Compile Include="$shimGlob" />
-    <Compile Include="$runtimeGlob" />
-    <Compile Include="$editorRootGlob" Exclude="$repoRoot/unity/Assets/Editor/AnalyzerLabelInstaller.cs" />
+  </ItemGroup>
+</Project>
+"@
+
+    Set-Content -LiteralPath $bootProj -Encoding utf8NoBOM -Value @"
+<Project Sdk="Microsoft.NET.Sdk">
+$commonProps
+  <ItemGroup>
+    <Compile Include="$bootGlob" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="$shimsProj" />
+  </ItemGroup>
+</Project>
+"@
+
+    Set-Content -LiteralPath $adapterProj -Encoding utf8NoBOM -Value @"
+<Project Sdk="Microsoft.NET.Sdk">
+$commonProps
+  <ItemGroup>
+    <Compile Include="$runtimeGlob" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="$shimsProj" />
     <ProjectReference Include="$srcRoot/AIFramework.Contracts/AIFramework.Contracts.csproj" />
     <ProjectReference Include="$srcRoot/AIFramework.Core/AIFramework.Core.csproj" />
     <ProjectReference Include="$srcRoot/AIFramework.Kernel.Turn/AIFramework.Kernel.Turn.csproj" />
@@ -70,15 +102,32 @@ try {
 </Project>
 "@
 
-    Set-Content -LiteralPath $projectPath -Value $project -Encoding utf8NoBOM
+    Set-Content -LiteralPath $editorProj -Encoding utf8NoBOM -Value @"
+<Project Sdk="Microsoft.NET.Sdk">
+$commonProps
+  <ItemGroup>
+    <Compile Include="$editorRootGlob" Exclude="$installerPath" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="$shimsProj" />
+    <ProjectReference Include="$bootProj" />
+    <ProjectReference Include="$adapterProj" />
+    <ProjectReference Include="$srcRoot/AIFramework.Contracts/AIFramework.Contracts.csproj" />
+    <ProjectReference Include="$srcRoot/AIFramework.Core/AIFramework.Core.csproj" />
+    <ProjectReference Include="$srcRoot/AIFramework.Kernel.Turn/AIFramework.Kernel.Turn.csproj" />
+    <ProjectReference Include="$srcRoot/AIFramework.Kernel.Realtime/AIFramework.Kernel.Realtime.csproj" />
+    <ProjectReference Include="$srcRoot/AIFramework.Features/AIFramework.Features.csproj" />
+  </ItemGroup>
+</Project>
+"@
 
-    Write-Host '校验 Unity 适配层能否编译（形状级）…'
-    dotnet build $projectPath -v q --nologo
+    Write-Host '校验 Unity AOT / 热更 / 编辑器分层编译（形状级）…'
+    dotnet build $editorProj -v q --nologo
     if ($LASTEXITCODE -ne 0) {
         throw "适配层形状级编译失败，退出码 $LASTEXITCODE"
     }
 
-    Write-Host '通过：适配层语法/类型/接口实现与 UnityEngine API 形状一致（运行时行为仍需真机验证）。'
+    Write-Host '通过：Boot.AOT 零引用业务、Adapters.Unity 与 Editor 脚本均与 Unity/YooAsset/HybridCLR API 形状一致。'
 }
 finally {
     if ($KeepTemp) {
@@ -88,5 +137,3 @@ finally {
         Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
-
-

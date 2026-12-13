@@ -25,6 +25,11 @@ namespace UnityEngine
         public static void Destroy(Object target)
         {
         }
+
+        /// <summary>跨场景保留对象（形状桩）。</summary>
+        public static void DontDestroyOnLoad(Object target)
+        {
+        }
     }
 
     /// <summary>可序列化资源基类（形状桩）：HybridCLR 设置资产用到 CreateInstance(Type)。</summary>
@@ -371,8 +376,19 @@ namespace UnityEngine
         public static float unscaledDeltaTime;
     }
 
+    /// <summary>运行平台（形状桩）。</summary>
+    public enum RuntimePlatform
+    {
+        WindowsPlayer = 2,
+        IPhonePlayer = 8,
+        Android = 11,
+        WebGLPlayer = 17
+    }
+
     public static class Application
     {
+        public static RuntimePlatform platform = RuntimePlatform.WindowsPlayer;
+
         public static string streamingAssetsPath = string.Empty;
 
         public static string persistentDataPath = string.Empty;

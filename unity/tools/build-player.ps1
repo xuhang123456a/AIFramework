@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     在副本工程中构建 Windows Player 或导出热更补丁。
 
@@ -58,7 +58,7 @@ foreach ($relative in @('src', 'unity/Assets', 'unity/Packages', 'unity/ProjectS
 
 if ($PatchOnly) {
     $entry = 'AIFramework.Demo.Editor.HybridClrBootstrap.ExportWindowsPatch'
-    $output = Join-Path $workProject 'Build/HotUpdatePatch/AIFramework.HotUpdate.dll.bytes'
+    $output = Join-Path $workProject 'Build/HotUpdatePatch/hotupdate-manifest.json'
     $logPath = Join-Path $WorkDir 'build-hot-update-patch.log'
     $expectedLog = '本地补丁已导出'
 } elseif ($Il2Cpp -or $env:AIFW_IL2CPP -eq '1') {
