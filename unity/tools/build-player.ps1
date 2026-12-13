@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     在副本工程中构建 Windows Player 或导出热更补丁。
 
@@ -18,6 +18,31 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+
+# 找出"正在占用指定副本工程"的 Unity 编辑器进程。
+# 判定依据是命令行里的 -projectPath：本机可能同时开着用户自己的编辑器工程，那些进程不能算、
+# 更不能被等待或强杀。读不到命令行时保守按"可能是它"处理。
+function Get-UnityPidsForProject {
+    param([Parameter(Mandatory = $true)][string] $ProjectPath)
+
+    $normalized = [IO.Path]::GetFullPath($ProjectPath).TrimEnd('\', '/')
+
+    try {
+        $procs = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='Unity.exe'" -ErrorAction Stop)
+    } catch {
+        return @(Get-Process -Name Unity -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+    }
+
+    $matched = @()
+    foreach ($p in $procs) {
+        $cmd = $p.CommandLine
+        if ([string]::IsNullOrEmpty($cmd)) { $matched += $p.ProcessId; continue }
+        if ($cmd.IndexOf($normalized, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $matched += $p.ProcessId }
+    }
+
+    return $matched
+}
+
 if (-not (Test-Path -LiteralPath (Join-Path $repoRoot 'AIFramework.Pure.sln'))) {
     throw '找不到 AIFramework.Pure.sln。'
 }
@@ -43,8 +68,18 @@ Assert-LocalDirectory $WorkDir
 New-Item -ItemType Directory -Path $WorkDir -Force | Out-Null
 $workProject = Join-Path $WorkDir 'unity'
 Assert-LocalDirectory $workProject
-if (Test-Path -LiteralPath (Join-Path $workProject 'Temp/UnityLockfile')) {
-    throw "副本工程正在使用或上次未正常退出：$workProject"
+
+# 只有"真有编辑器进程占用该副本工程"才算冲突。
+# 单看 Temp/UnityLockfile 存在会误判：编译失败 / Ctrl+C / 掉电之后 Unity 不会删这个文件，
+# 它留在那里是垃圾而不是锁——此时进程数为 0，直接清掉继续构建。
+$lockFile = Join-Path $workProject 'Temp/UnityLockfile'
+$holders = @(Get-UnityPidsForProject $workProject)
+if ($holders.Count -gt 0) {
+    throw "副本工程正被 Unity 进程占用（PID: $($holders -join ', ')）：$workProject。请关闭该编辑器后重试。"
+}
+if (Test-Path -LiteralPath $lockFile) {
+    Remove-Item -LiteralPath $lockFile -Force -ErrorAction SilentlyContinue
+    Write-Host "已清理上次异常退出残留的工程锁：$lockFile"
 }
 
 foreach ($relative in @('src', 'unity/Assets', 'unity/Packages', 'unity/ProjectSettings')) {
@@ -88,6 +123,33 @@ if ($editor.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $output -PathType Le
     }
 
     throw "Unity 构建失败（进程退出码 $($editor.ExitCode)）。日志 $logPath"
+}
+
+# 资源包与收集规则必须回写仓库：构建跑在副本工程里，不回写的话每次出包都要从零重建，
+# 而且别人 clone 下来会得到"代码是新的、资源产物缺失"的不一致状态。
+# 与 StreamingAssets/AIFrameworkDemo/*.bin 同一口径——数据产物本身就是版本控制对象。
+if (-not $PatchOnly) {
+    $settingDir = Join-Path $workProject 'Assets/AIFrameworkDemo'
+    $settingTarget = Join-Path $repoRoot 'unity/Assets/AIFrameworkDemo'
+    New-Item -ItemType Directory -Path $settingTarget -Force | Out-Null
+
+    foreach ($name in @('AssetBundleCollectorSetting.asset', 'AssetBundleCollectorSetting.asset.meta')) {
+        $from = Join-Path $settingDir $name
+        if (Test-Path -LiteralPath $from) {
+            Copy-Item -LiteralPath $from -Destination (Join-Path $settingTarget $name) -Force
+        }
+    }
+
+    $yooSource = Join-Path $workProject 'Assets/StreamingAssets/yoo'
+    if (Test-Path -LiteralPath $yooSource) {
+        & robocopy $yooSource (Join-Path $repoRoot 'unity/Assets/StreamingAssets/yoo') /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+        if ($LASTEXITCODE -ge 8) {
+            throw "回写资源包产物失败（robocopy 退出码 $LASTEXITCODE）：$yooSource"
+        }
+    }
+
+    $global:LASTEXITCODE = 0
+    Write-Host "资源包与收集规则已回写仓库。"
 }
 
 Write-Host "构建成功 $output"

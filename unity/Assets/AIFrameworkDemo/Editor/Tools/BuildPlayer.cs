@@ -44,6 +44,14 @@ namespace AIFramework.Demo.Editor
 
             string projectRoot = Directory.GetParent(Application.dataPath)!.FullName;
 
+            // 资源包必须在出包【之前】构建并拷入 StreamingAssets：
+            // Player 的 OfflinePlayMode 只认 StreamingAssets/yoo/<Package>/，
+            // 顺序反了就会打出"程序集齐全但资源 404"的半成品包。
+            if (!YooAssetBuildPipeline.BuildAllPackages("0.1.0"))
+            {
+                throw new InvalidOperationException("YooAsset 资源包构建失败，已中止出包（避免产出资源 404 的包）。");
+            }
+
             if (useIl2cpp)
             {
                 HybridClrBootstrap.ConfigureHotUpdateAssembly();

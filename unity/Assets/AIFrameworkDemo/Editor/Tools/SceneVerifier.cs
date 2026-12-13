@@ -161,7 +161,9 @@ namespace AIFramework.Demo.Editor
 
                 if (field.FieldType == typeof(string))
                 {
-                    if (string.IsNullOrEmpty((string?)value))
+                    // 少数字符串字段"空"是合法配置而不是漏注入，按类型名+字段名显式豁免。
+                    // 用豁免清单而不是放宽整条规则：规则仍然严格，豁免项一眼可审计。
+                    if (!IsOptionalEmptyString(type, field) && string.IsNullOrEmpty((string?)value))
                     {
                         failures.Add(where + "：字符串为空");
                     }
@@ -204,6 +206,26 @@ namespace AIFramework.Demo.Editor
                     failures.Add(where + "：引用未注入（null）");
                 }
             }
+        }
+
+        /// <summary>
+        /// 允许为空的字符串字段清单。
+        /// <para>
+        /// <b>为什么需要它</b>：旧规则把所有字符串一律判非空，但 YooAsset 的 CDN 地址在
+        /// <c>OfflinePlayMode</c> 下本来就该留空——那不是漏注入，是正确配置。
+        /// 把这类字段放进豁免清单，既保住"引用漏注入必须报错"，又不制造假阳性。
+        /// </para>
+        /// </summary>
+        private static bool IsOptionalEmptyString(Type componentType, FieldInfo field)
+        {
+            if (componentType.Name != "BootController")
+            {
+                return false;
+            }
+
+            return field.Name == "packageName"
+                || field.Name == "hostServerUrl"
+                || field.Name == "fallbackHostServerUrl";
         }
 
         /// <summary>字段是否由 Unity 自己的程序集声明（UnityEngine / UnityEngine.UI 等）。</summary>

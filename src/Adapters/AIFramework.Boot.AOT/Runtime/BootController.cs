@@ -101,21 +101,17 @@ namespace AIFramework.Boot.AOT
                         cancellationToken);
                     yooAssetActive = true;
                 }
-                catch (Exception
-#if UNITY_EDITOR
-                    exception
-#endif
-                )
+                catch (Exception exception)
                 {
-#if UNITY_EDITOR
+                    // YooAsset 资源管线与 HybridCLR 代码热更是两条独立链路：
+                    // 资源包缺失/清单 404 只该降级成"用随包资源"，不该连带把热更代码也拦在门外。
+                    // 早期版本在 Player 侧直接 throw，结果是"资源没构建"被误报成"热更坏了"——
+                    // 热更 DLL 根本没机会加载。现在两侧统一降级，由后续 HotUpdateEntry 决定能否启动。
                     Debug.LogWarning(
-                        LogPrefix + "YooAsset 初始化降级（未配置收集规则时在 Editor 允许回退内置/SceneManager）："
+                        LogPrefix + "YooAsset 初始化失败，降级为随包资源（热更代码仍会加载）："
                         + exception.Message);
                     package = null;
                     yooAssetActive = false;
-#else
-                    throw;
-#endif
                 }
             }
 

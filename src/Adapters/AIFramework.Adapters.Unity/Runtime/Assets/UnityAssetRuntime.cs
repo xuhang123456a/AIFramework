@@ -5,6 +5,12 @@ using AIFramework.Contracts.Ports;
 using UnityEngine.SceneManagement;
 using YooAsset;
 
+// UnityEngine.SceneManagement 与 YooAsset 都定义了 SceneHandle：
+// 真 Unity 编译时 CS0104 二义性（形状桩只有单侧定义，离线闸门查不出来）。
+// 本文件里既要用 SceneManager 的 LoadSceneMode，又要用 YooAsset 的场景句柄，
+// 所以给 YooAsset 那个起别名，而不是把某个 using 删掉。
+using YooSceneHandle = YooAsset.SceneHandle;
+
 namespace AIFramework.Adapters.Unity.Assets
 {
     /// <summary>
@@ -100,7 +106,7 @@ namespace AIFramework.Adapters.Unity.Assets
                 return false;
             }
 
-            SceneHandle handle = package.LoadSceneAsync(sceneName, mode);
+            YooSceneHandle handle = package.LoadSceneAsync(sceneName, mode);
             await handle.Task;
             return handle.Status == EOperationStatus.Succeed;
         }
