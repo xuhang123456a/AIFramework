@@ -87,11 +87,11 @@ next_action: 基于本总纲、切片规范与搭建提示词，初始化 AIFram
      │                             │                             │
      └──────────────────────┐      │      ┌──────────────────────┘
                             │      │      │  (各自仅依赖 Contracts 端口)
-              [AIFramework.Adapters.<Engine>]（装配职责内嵌，不单独建程序集）
-               ├── EngineBootstrapper（驱动核心 Step + 唯一允许装配注入层）
+              [AIFramework.Adapters.Unity]（Unity 表现与装配层；Console 仅作离线无头验收壳）
+               ├── AIFrameworkUnityHost / HotUpdateEntry（驱动核心 Step + 唯一允许装配注入层）
                ├── UnitySpatialQuery （NonAlloc 写入 Span<UnitHandle>）
-               ├── UnityAssetLoader  （实现 IAssetLoader / IBinaryTableLoader）
-               └── 自动生成 ViewBinder（纯展示皮肤：透传点击、播动画特效）
+               ├── YooAssetProvider / UnityAssetLoader（实现资源与配置表端口）
+               └── ViewBinder / Prefab 表现脚本（纯展示皮肤：透传点击、播动画特效）
 
   [编译守卫] AIFramework.Analyzer (netstandard2.0 Roslyn DiagnosticAnalyzer)
              ──> 编译期挂接 Contracts / Core / Kernels / Features 拦截越界
@@ -105,8 +105,8 @@ next_action: 基于本总纲、切片规范与搭建提示词，初始化 AIFram
 | `AIFramework.Core` | 纯逻辑侧 | 仅 `Contracts` | 禁止知晓具体游戏有哪些商店、活动或玩法内核 |
 | `AIFramework.Kernel.*` | 纯逻辑侧 | 仅 `Contracts` | 两个内核之间禁止互引，禁止直接读取全局玩家存档 |
 | `AIFramework.Features` | 纯逻辑侧 | **仅 `Contracts`** | **禁止引用 `Core` / `Kernel.*`（`AIF004`），禁止 `Feature.<A>` 互引 `Feature.<B>`（`AIF001`）** |
-| `AIFramework.Adapters.*` | 引擎适配侧 | `Contracts` + 对应引擎 SDK | 严禁在适配器与 `ViewBinder` 中编写任何业务条件分支 `if-else` |
-| `Adapters.<Engine>` 内的 `EngineBootstrapper` | 装配启动职责（非独立程序集） | 全部模块（仅在初始化阶段） | 禁止在装配脚本里编写游戏业务规则；`Features` 永远看不到内核与总线实现 |
+| `AIFramework.Adapters.Unity` | Unity 适配侧 | `Contracts` + Unity / YooAsset SDK | 严禁在 `ViewBinder` 与适配器中承载玩法业务规则判定 |
+| `AIFrameworkUnityHost` / `ConsoleAppBootstrap` | 装配启动职责（非独立程序集） | 全部模块（仅在初始化阶段） | 禁止在装配脚本里编写游戏业务规则；`Features` 永远看不到内核与总线实现 |
 | `AIFramework.Analyzer` | 编译守卫 | Roslyn API (`netstandard2.0`) | 仅在编译期执行静态语法与语义校验，不打入运行包体 |
 
 ---
@@ -157,16 +157,9 @@ next_action: 基于本总纲、切片规范与搭建提示词，初始化 AIFram
 * **Presenter（逻辑大脑，留在纯 C# 切片内）**：负责列表排序、按钮可点校验、红点状态计算、发送业务 `Command`、组装纯数据展示视图模型（ViewModel）。完全支持脱离引擎运行自动化单测。
 * **ViewBinder（控件皮肤，留在 `Adapters.Unity` 侧）**：由 `tools/viewgen` 从 `*.bindings.json` 自动生成，仅把 UGUI 控件点击事件透传给 Presenter，并将 Presenter 输出的文字/图标 Key/显隐状态赋给控件。**禁止在 ViewBinder 里写业务条件分支。**
 
-### 4.3 引擎切换成本（明确不在交付范围内）
+### 4.3 单一引擎边界（Unity-First）
 
-本框架**不承诺跨引擎交付**。保留纯 C# 核心层的收益是"无头验收 + 与引擎解耦的架构纪律"，不是"换引擎成本摊销"。
-
-| 场景 | 实际状况 |
-|---|---|
-| **同语言换引擎**（换 Unity 以外的 C# 引擎） | 并非设计目标。若真发生，`Contracts`/`Core`/`Kernels`/`Features` 四层可复用，但仍需重写整个 `Adapters.<NewEngine>` 与全部 UI 皮肤，属于未验证的路径，不得写进任何排期。 |
-| **跨语言跨引擎**（→ Unreal C++ / Cocos TS） | 同语言换引擎都不做，跨语言更不在范围内。仅作为"架构与契约可作为翻译真源"的参考价值存在。 |
-
-> 口径依据：[AGENTS.md](../AGENTS.md) 第一节已明确 `AIFramework` 是 **Unity-First（Unity + HybridCLR 为唯一运行目标引擎）**。本文曾以"多引擎同步交付"作为卖点，与宪法冲突，现按宪收敛。
+本框架**专为 Unity（Unity + HybridCLR + YooAsset）设计，不兼容也不考虑其他游戏引擎**。保留纯 C# 核心层（`netstandard2.1` + `noEngineReferences: true`）的唯一目的是支撑**毫秒级无头单元测试、Roslyn 编译期切片隔离与 AI 脱离 Unity Editor 快速迭代**；所有表现层、资源管线、热更与编辑器工具均直接面向 Unity 最优实践，不得为了假想的“其他引擎兼容”增加抽象成本。
 
 
 ---
@@ -197,7 +190,7 @@ next_action: 基于本总纲、切片规范与搭建提示词，初始化 AIFram
 * **物理程序集收敛为少数大包**：全工程仅保留 `AIFramework.Contracts`、`AIFramework.Core`、`AIFramework.Kernel.Turn`、`AIFramework.Kernel.Realtime`、`AIFramework.Features` 与 `Adapters` 等少量程序集，Pure `.sln` 与 Unity 热更程序集一一对应，零同步脚本、零裁剪调试冲突。
 * **编译期红线门禁（`AIFramework.Analyzer`）**：自研基于 `netstandard2.0` 的 **Roslyn DiagnosticAnalyzer**，直接挂入各 `.csproj` 与 Unity 工程中，在 IDE、命令行和 Unity 内部三端实时拦截以下行为并直接报为编译 Error：
   1. `AIF001`：`AIFramework.Features.<SliceA>` 命名空间下引用或 `using` 任何 `AIFramework.Features.<SliceB>`（除非属于 `Interactions` 隔离目录）；
-  2. `AIF002`：纯逻辑程序集中出现 `UnityEngine`、`UnityEditor` 等引擎命名空间（守卫按命名空间根判定，当前根清单为 `UnityEngine`、`UnityEditor`、`Godot`，实际只服务 Unity-First 场景）；
+  2. `AIF002`：纯逻辑程序集中出现 `UnityEngine`、`UnityEditor` 命名空间（守卫按命名空间根判定，确保纯逻辑可脱离 Unity 无头编译测试）；
   3. `AIF003`：所有纯逻辑程序集（`Contracts`、`Core`、`Kernels`、`Features`）内直接调用 `DateTime.Now`、`DateTime.UtcNow` 或无参 `new Random()`；
   4. `AIF004`：`AIFramework.Features` 直接引用 `AIFramework.Core`、`AIFramework.Kernel.Turn`、`AIFramework.Kernel.Realtime` 或 `Adapters.*`（所有跨层能力必须经由 `Contracts` 接口注入）。
 * **热路径因果日志零分配约束**：无论是宏观 `Core` 的 `ICausalLog` 还是强实时核内的帧追踪，热路径禁止拼接字符串或调用 `GetType()` 产生堆分配，统一使用**数值 Tag / 消息类型 ID + 固定结构体 + 定长环形缓冲（Ring Buffer）**，仅在日志导出或测试断言阶段按数值 ID 查表映射为字符串。
@@ -222,8 +215,8 @@ next_action: 基于本总纲、切片规范与搭建提示词，初始化 AIFram
 
 | 标准术语 | 英文 / 代码对应 | 禁混淆别名 | 简明释义 |
 |---|---|---|---|
-| **纯逻辑侧** | `Pure C# Side` | 业务层/脚本层 | 脱离任何特定游戏引擎 API 的标准 `.NET` 代码层（目标 `netstandard2.1`），占约 85% 代码量，可在命令行直接编译测试。 |
-| **引擎适配侧** | `Engine Adapter` | 引擎工具类 | 专门负责实现纯逻辑端口接口、对接具体引擎物理/渲染/资源/UI 控件的薄胶水层，换引擎时只重写此层。 |
+| **纯逻辑侧** | `Pure C# Side` | 业务层/脚本层 | 零 `UnityEngine` / `UnityEditor` 引用的标准 `.NET` 代码层（目标 `netstandard2.1`），可在命令行脱离 Unity 直接编译与无头测试。 |
+| **Unity 适配侧** | `Unity Adapter` | 引擎工具类 | 专门负责实现纯逻辑端口接口、对接 Unity 物理/渲染/YooAsset 资源/UGUI 控件与动画演出的薄表现层。 |
 | **主板** | `AIFramework.Core` | 全局大管家 | 跨品类通用的宏观业务底座，负责 CQE 总线调度、日志与生命周期宿主管理。 |
 | **玩法卡带** | `Gameplay Kernel` | 战斗管理器 | 可按需引入甚至同项目共存的独立玩法引擎沙盒（如 `Kernel.Turn` 回合核与 `Kernel.Realtime` 强实时核）。 |
 | **进出门契约** | `GameplayInitData` / `GameplayResult` | 共享全局上下文 | 主板与玩法沙盒之间唯一允许的数据通道，进入时传只读快照，退出时吐出纯数据结算单并销毁沙盒。 |

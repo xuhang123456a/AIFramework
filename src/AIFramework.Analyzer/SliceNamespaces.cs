@@ -64,11 +64,10 @@ namespace AIFramework.Analyzer
             "AIFramework.Kernel.Realtime",
             "AIFramework.Features");
 
-        /// <summary>引擎命名空间根：命中根本身或 "根." 前缀都算引擎泄漏。</summary>
+        /// <summary>Unity 引擎命名空间根：命中根本身或 "根." 前缀都算引擎泄漏。</summary>
         private static readonly ImmutableArray<string> EngineNamespaceRoots = ImmutableArray.Create(
             "UnityEngine",
-            "UnityEditor",
-            "Godot");
+            "UnityEditor");
 
         private const string GlobalAliasPrefix = "global::";
 
@@ -78,7 +77,7 @@ namespace AIFramework.Analyzer
             return assemblyName is { Length: > 0 } && PureLogicAssemblyNames.Contains(assemblyName);
         }
 
-        /// <summary>目标命名空间是否是 UnityEngine / UnityEditor / Godot（含其子命名空间）。</summary>
+        /// <summary>目标命名空间是否是 UnityEngine / UnityEditor（含其子命名空间）。</summary>
         internal static bool IsEngineNamespace(string namespaceName)
         {
             foreach (string engineRoot in EngineNamespaceRoots)

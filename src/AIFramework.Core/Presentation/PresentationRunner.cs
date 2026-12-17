@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 namespace AIFramework.Core.Presentation
 {
     /// <summary>
-    /// 可取消的异步演出编排器（引擎无关纯 C#）：替代表现层散落的协程、<c>_isActionBusy</c> 手动锁
+    /// 可取消的异步演出编排器（纯 C# 无头可测）：替代表现层散落的协程、<c>_isActionBusy</c> 手动锁
     /// 与 <c>StopAllCoroutines()</c>。
     /// <para>
     /// 支持两种常用节奏模式：
