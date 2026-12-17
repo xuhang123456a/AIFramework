@@ -194,6 +194,41 @@ namespace AIFramework.Adapters.Tests.Services
             Assert.Equal(3, audio.VoiceSlotCount);
         }
 
+        [Fact]
+        public void SetMuted_PreservesVolume_AndMasterMuteAffectsAllChannels()
+        {
+            var audio = new ConsoleAudioService();
+            audio.SetVolume(AudioChannel.Bgm, 0.45f);
+            audio.SetVolume(AudioChannel.Sfx, 0.8f);
+
+            audio.SetMuted(AudioChannel.Bgm, true);
+            Assert.True(audio.IsMuted(AudioChannel.Bgm));
+            Assert.False(audio.IsMuted(AudioChannel.Sfx));
+            Assert.Equal(0.45f, audio.GetVolume(AudioChannel.Bgm), precision: 3);
+
+            audio.SetMuted(AudioChannel.Bgm, false);
+            Assert.False(audio.IsMuted(AudioChannel.Bgm));
+
+            audio.SetMuted(AudioChannel.Master, true);
+            Assert.True(audio.IsMuted(AudioChannel.Master));
+            Assert.True(audio.IsMuted(AudioChannel.Bgm));
+            Assert.True(audio.IsMuted(AudioChannel.Sfx));
+            Assert.True(audio.IsMuted(AudioChannel.Voice));
+
+            audio.SetMuted(AudioChannel.Master, false);
+            Assert.False(audio.IsMuted(AudioChannel.Sfx));
+        }
+
+        [Fact]
+        public void SetMuted_OutOfRangeChannel_IsSafeNoOp()
+        {
+            var audio = new ConsoleAudioService();
+            var invalid = (AudioChannel)99;
+
+            audio.SetMuted(invalid, true);
+            Assert.False(audio.IsMuted(invalid));
+        }
+
         /// <summary>可快进的假时间源：无头测试的唯一时间入口（逻辑层禁止直接读系统时钟）。</summary>
         private sealed class FakeTimeProvider : ITimeProvider
         {

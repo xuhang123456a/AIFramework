@@ -52,6 +52,9 @@ namespace AIFramework.Adapters.Console
         /// <summary>四通道音量（<c>[0,1]</c>），下标即 <see cref="AudioChannel"/> 数值。</summary>
         private readonly float[] _volumes;
 
+        /// <summary>四通道静音开关，下标即 <see cref="AudioChannel"/> 数值。</summary>
+        private readonly bool[] _muted;
+
         /// <summary>音效音源槽（定长 <see cref="MaxConcurrentSfx"/>，环形淘汰最旧）。</summary>
         private readonly SfxVoice[] _voices;
 
@@ -82,6 +85,7 @@ namespace AIFramework.Adapters.Console
         {
             _time = timeProvider;
             _volumes = new float[ChannelCount];
+            _muted = new bool[ChannelCount];
             _voices = new SfxVoice[MaxConcurrentSfx];
             _playLog = new string[LogCapacity];
 
@@ -213,6 +217,30 @@ namespace AIFramework.Adapters.Console
             }
 
             return _volumes[index];
+        }
+
+        /// <inheritdoc />
+        public void SetMuted(AudioChannel channel, bool muted)
+        {
+            int index = (int)channel;
+            if (index < 0 || index >= ChannelCount)
+            {
+                return;
+            }
+
+            _muted[index] = muted;
+        }
+
+        /// <inheritdoc />
+        public bool IsMuted(AudioChannel channel)
+        {
+            int index = (int)channel;
+            if (index < 0 || index >= ChannelCount)
+            {
+                return false;
+            }
+
+            return _muted[(int)AudioChannel.Master] || _muted[index];
         }
 
         /// <summary>

@@ -57,6 +57,18 @@ namespace AIFramework.Contracts.Services
         /// <returns>线性音量。</returns>
         float GetVolume(AudioChannel channel);
 
+        /// <summary>
+        /// 设置通道静音开关。静音不得覆盖 <see cref="GetVolume"/> 保存的用户音量，
+        /// 取消静音后自动按原音量恢复；<see cref="AudioChannel.Master"/> 静音等价于全局静音。
+        /// </summary>
+        /// <param name="channel">目标通道；越界枚举值静默忽略。</param>
+        /// <param name="muted"><c>true</c> 为静音，<c>false</c> 恢复。</param>
+        void SetMuted(AudioChannel channel, bool muted);
+
+        /// <summary>查询通道是否处于静音状态（受 <see cref="AudioChannel.Master"/> 全局静音联动影响）。</summary>
+        /// <param name="channel">目标通道；越界枚举值返回 <c>false</c>。</param>
+        bool IsMuted(AudioChannel channel);
+
         /// <summary>当前"正在发声"的音效数量，用于诊断与并发上限验收（不是历史播放次数）。</summary>
         int ActiveVoiceCount { get; }
     }

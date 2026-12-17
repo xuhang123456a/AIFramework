@@ -64,7 +64,7 @@ AIFramework/
 │   ├── AIFramework.Features/         业务切片：每个切片一个 Feature.<Name>/ + 60 行 CONTRACT.md
 │   ├── AIFramework.Kernel.Realtime/  实时固定帧管线（6 阶段、零 GC、护盾反射、出界回收）
 │   └── AIFramework.Kernel.Turn/      回合卡带：卡牌 / 三消 / 战棋 / 推箱子 / 俄罗斯方块 / 自走棋 /
-│                                     跑酷 / 音游 / 平台跳跃 / 肉鸽卡牌 / 黑白棋 / 大富翁 / 视觉小说
+│                                     跑酷 / 音游 / 平台跳跃 / 肉鸽卡牌 / 黑白棋 / 大富翁 / 视觉小说 / 扫雷
 ├── tables/                           配置表源 JSON，经 Luban 导出为 .bin
 ├── tests/                            纯逻辑测试 + ArchTests 架构守卫 + Unity EditMode/PlayMode 测试
 ├── tools/                            验证与生成工具（详见 3.4）
@@ -156,7 +156,7 @@ pwsh tools/verify-all.ps1 -Unity     # 追加真 Unity 层：场景生成 + Edit
 | 异步端口 + Unity 引擎辅助 | 字节级异步走 `IAsyncAssetLoader` / `IAsyncBinaryTableLoader`，Unity 对象加载/实例化走 `IUnityAssetProvider`，向量转换走 `UnityMathExtensions` |
 | 零 GC 实时管线 & CQE 退订 | `Span<T>` 端口 + 预分配槽位 + 零分配 `ICqeBus.Unsubscribe` / `CqeEventSubscription<TEvent>`；连续 `Step()` 零堆增量 |
 | 视图与配置表双生成链 | `*.bindings.json` → View 代码生成；`tables/*.json` → Luban `.bin` + `tablegen --gen-code` 生成 `Tb*Reader.g.cs`（共用 `BinaryTableReader`） |
-| 场景全部脚本生成 | 场景 YAML 不进人工编辑，`generate-scenes.ps1` 离屏生成 + `SceneVerifier` 反射校验注入 |
+| 演示场景脚本化 + 真实玩法兼容 Prefab | 早期多品类演示场景通过 `generate-scenes.ps1` 自动化生成以便无人值守验证；真实商业玩法（如扫雷）直接使用美术 Prefab 与正常 Unity 场景工作流，不强制代码拼场景 |
 
 ## 五、文档索引
 

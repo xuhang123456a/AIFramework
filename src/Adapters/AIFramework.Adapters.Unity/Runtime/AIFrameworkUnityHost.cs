@@ -287,7 +287,7 @@ namespace AIFramework.Adapters.Unity
             _spatial = new UnitySpatialQuery(spatialBufferCapacity, spatialLayerMask);
             _vfx = new UnityVfxService(_logger);
             _iap = new UnityIapService(storage: _storage, storeId: "purchases");
-            _audio = new UnityAudioService(_assets, _logger);
+            _audio = new UnityAudioService(_assets, _logger, assetProvider: _unityAssets);
             _ads = new UnityAdService(_time, available: false);
             _tableLoader = tableLoader ?? UnityAssetRuntime.CreateTableLoader(
                 new UnityStreamingAssetsTableLoader(_assets, TableRelativeDirectory));

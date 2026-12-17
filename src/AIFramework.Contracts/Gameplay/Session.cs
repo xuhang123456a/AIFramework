@@ -154,4 +154,49 @@ namespace AIFramework.Contracts.Gameplay
             int damage,
             GameplayTagMask tags);
     }
+
+    /// <summary>
+    /// 局内确定性计时能力（可选扩展）：供"离散动作 + 局内倒计时/限时窗口"混合玩法实现
+    /// （如扫雷 180s 限时、三消限时关、自走棋备战倒计时）。
+    /// <para>
+    /// <b>为什么留在内核而不是写在 MonoBehaviour.Update 里</b>：
+    /// 倒计时归零触发超时结算属于玩法规则。通过 <see cref="IGameplaySession.Step"/> 确定性推进时间，
+    /// 才能让纯 C# 无头测试与确定性回放完整覆盖超时分支，避免规则泄露到表现层。
+    /// </para>
+    /// </summary>
+    public interface ITimedGameplaySession : IGameplaySession
+    {
+        /// <summary>本局已流逝的逻辑时间（秒）。</summary>
+        float ElapsedSeconds { get; }
+
+        /// <summary>本局时间上限（秒）；小于等于 0 表示无时间限制。</summary>
+        float TimeLimitSeconds { get; }
+
+        /// <summary>本局剩余时间（秒），无时间限制时返回 0。</summary>
+        float RemainingSeconds { get; }
+
+        /// <summary>是否已因倒计时归零触发超时。</summary>
+        bool IsTimedOut { get; }
+
+        /// <summary>是否暂停计时；暂停期间 <see cref="IGameplaySession.Step"/> 不累加 <see cref="ElapsedSeconds"/>。</summary>
+        bool IsPaused { get; set; }
+    }
+
+    /// <summary>
+    /// 零分配动作反馈源（可选扩展）：内核在执行一次操作或逻辑步后写入纯值结构体反馈，
+    /// 表现层按 FIFO 拉取并驱动飘字、评级、音效与演出队列，无需靠轮询 <c>ReadView</c> 反推帧差。
+    /// </summary>
+    /// <typeparam name="TFeedback">单次反馈的值类型载荷。</typeparam>
+    public interface IPresentationFeedbackSource<TFeedback>
+        where TFeedback : struct
+    {
+        /// <summary>当前尚未被表现层消费的反馈条数。</summary>
+        int PendingFeedbackCount { get; }
+
+        /// <summary>拉取最早一条尚未消费的反馈；队列为空返回 <c>false</c>。</summary>
+        bool TryDequeueFeedback(out TFeedback feedback);
+
+        /// <summary>清空尚未消费的反馈（如重开或切场景时调用）。</summary>
+        void ClearFeedback();
+    }
 }

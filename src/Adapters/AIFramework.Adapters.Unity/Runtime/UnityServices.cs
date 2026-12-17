@@ -1,6 +1,9 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using AIFramework.Adapters.Unity.Assets;
 using AIFramework.Contracts.Ports;
 using AIFramework.Contracts.Services;
 using AIFramework.Core.Services;
@@ -53,6 +56,9 @@ namespace AIFramework.Adapters.Unity
         /// <summary>资源端口：只在缺失诊断时使用，见类注释。</summary>
         private readonly IAssetLoader _assets;
 
+        /// <summary>可选 Unity 原生资源提供器（如 YooAsset），支持按路径异步预加载热更音效。</summary>
+        private readonly IUnityAssetProvider? _assetProvider;
+
         /// <summary>日志端口（已别名，避免与 <c>UnityEngine.ILogger</c> 撞名）。</summary>
         private readonly ILogger _logger;
 
@@ -61,6 +67,9 @@ namespace AIFramework.Adapters.Unity
 
         /// <summary>四通道音量（<c>[0,1]</c>），下标即 <see cref="AudioChannel"/> 数值。</summary>
         private readonly float[] _volumes;
+
+        /// <summary>四通道静音开关，下标即 <see cref="AudioChannel"/> 数值。</summary>
+        private readonly bool[] _muted;
 
         /// <summary>SFX 音源池。</summary>
         private readonly AudioSource[] _sfxPool;
@@ -71,8 +80,11 @@ namespace AIFramework.Adapters.Unity
         /// <summary>语音专用音源（单条，新语音打断旧语音）。</summary>
         private readonly AudioSource _voiceSource;
 
-        /// <summary>已成功解析的剪辑缓存（<c>Resources.Load</c> 自身有缓存，这里省掉每次的字符串拼接与查表）。</summary>
+        /// <summary>已成功解析或外部注册的剪辑缓存。</summary>
         private readonly Dictionary<int, AudioClip> _clipCache;
+
+        /// <summary>逻辑 ID 到自定义资源键（如 YooAsset 路径）的映射。</summary>
+        private readonly Dictionary<int, string> _clipPaths;
 
         /// <summary>已诊断过缺失的剪辑 ID，用于"同一 ID 只 Warn 一次"。</summary>
         private readonly HashSet<int> _missingClipIds;
@@ -91,19 +103,26 @@ namespace AIFramework.Adapters.Unity
         /// <param name="logger">日志端口。</param>
         /// <param name="transform">音源节点的父节点；<c>null</c> 时放场景根。</param>
         /// <exception cref="ArgumentNullException"><paramref name="assets"/> 或 <paramref name="logger"/> 为 <c>null</c>。</exception>
-        public UnityAudioService(IAssetLoader assets, ILogger logger, Transform? transform = null)
+        public UnityAudioService(
+            IAssetLoader assets,
+            ILogger logger,
+            Transform? transform = null,
+            IUnityAssetProvider? assetProvider = null)
         {
             _assets = assets ?? throw new ArgumentNullException(nameof(assets));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
             _root = transform;
+            _assetProvider = assetProvider;
 
             _volumes = new float[ChannelCount];
+            _muted = new bool[ChannelCount];
             for (int i = 0; i < ChannelCount; i++)
             {
                 _volumes[i] = 1f;
             }
 
             _clipCache = new Dictionary<int, AudioClip>();
+            _clipPaths = new Dictionary<int, string>();
             _missingClipIds = new HashSet<int>();
 
             _sfxPool = new AudioSource[SfxPoolSize];
@@ -116,6 +135,7 @@ namespace AIFramework.Adapters.Unity
             _voiceSource = CreateSource("Voice", loop: false);
 
             ApplyMasterVolume();
+            ApplyMuteStates();
         }
 
         /// <summary>当前 BGM ID；没有播放时返回 -1。</summary>
@@ -174,6 +194,7 @@ namespace AIFramework.Adapters.Unity
             AudioSource source = RentSfxSource();
             source.clip = clip;
             source.volume = _volumes[(int)AudioChannel.Sfx];
+            source.mute = IsMuted(AudioChannel.Sfx);
             source.Play();
         }
 
@@ -207,6 +228,7 @@ namespace AIFramework.Adapters.Unity
 
             _bgmSource.clip = clip;
             _bgmSource.volume = _volumes[(int)AudioChannel.Bgm];
+            _bgmSource.mute = IsMuted(AudioChannel.Bgm);
             _bgmSource.Play();
             _currentBgmId = requested;
         }
@@ -270,6 +292,122 @@ namespace AIFramework.Adapters.Unity
             return _volumes[index];
         }
 
+        /// <inheritdoc />
+        public void SetMuted(AudioChannel channel, bool muted)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            int index = (int)channel;
+            if (index < 0 || index >= ChannelCount)
+            {
+                return;
+            }
+
+            _muted[index] = muted;
+            ApplyMuteStates();
+        }
+
+        /// <inheritdoc />
+        public bool IsMuted(AudioChannel channel)
+        {
+            int index = (int)channel;
+            if (index < 0 || index >= ChannelCount)
+            {
+                return false;
+            }
+
+            return _muted[(int)AudioChannel.Master] || _muted[index];
+        }
+
+        /// <summary>
+        /// 直接向指定逻辑 ID 注册场景/Prefab 自带的 <see cref="AudioClip"/>，
+        /// 让业务玩法复用宿主音源池与静音/音量控制，而无需强迫所有剪辑放入 <c>Resources/Audio/</c>。
+        /// </summary>
+        public void RegisterClip(int clipId, AudioClip clip)
+        {
+            if (_disposed || clip == null)
+            {
+                return;
+            }
+
+            _clipCache[clipId] = clip;
+            _missingClipIds.Remove(clipId);
+        }
+
+        /// <summary>取消指定逻辑 ID 的剪辑缓存注册（不销毁外部持有的 AudioClip）。</summary>
+        public void UnregisterClip(int clipId)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _clipCache.Remove(clipId);
+        }
+
+        /// <summary>绑定逻辑 ID 到热更资源键（供 <see cref="PreloadClipAsync"/> 通过 YooAsset / AssetProvider 预加载）。</summary>
+        public void RegisterClipPath(int clipId, string assetKey)
+        {
+            if (_disposed || string.IsNullOrWhiteSpace(assetKey))
+            {
+                return;
+            }
+
+            _clipPaths[clipId] = assetKey.Trim();
+            _missingClipIds.Remove(clipId);
+        }
+
+        /// <summary>
+        /// 通过注入的 <see cref="IUnityAssetProvider"/>（如 YooAsset）异步预加载指定逻辑 ID 的音效剪辑并写入缓存。
+        /// 失败时只记录警告并返回 <c>false</c>，绝不上抛打断玩法。
+        /// </summary>
+        public async Task<bool> PreloadClipAsync(int clipId, CancellationToken cancellationToken = default)
+        {
+            if (_disposed)
+            {
+                return false;
+            }
+
+            if (_clipCache.ContainsKey(clipId))
+            {
+                return true;
+            }
+
+            IUnityAssetProvider? provider = _assetProvider;
+            if (provider == null)
+            {
+                return ResolveClip(clipId) != null;
+            }
+
+            string key = _clipPaths.TryGetValue(clipId, out string? mapped) && !string.IsNullOrEmpty(mapped)
+                ? mapped
+                : ClipKeyPrefix + clipId;
+
+            try
+            {
+                AudioClip loaded = await provider.LoadAsync<AudioClip>(key, cancellationToken);
+                if (loaded != null && !_disposed)
+                {
+                    _clipCache[clipId] = loaded;
+                    _missingClipIds.Remove(clipId);
+                    return true;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn("预加载音频失败：" + key + " -> " + ex.Message);
+            }
+
+            return false;
+        }
+
         /// <summary>
         /// 播放一条语音/对白（<see cref="IAudioService"/> 之外的扩展口，供剧情/教程使用）。
         /// 语义：独占语音音源，新语音直接打断上一条。
@@ -291,6 +429,7 @@ namespace AIFramework.Adapters.Unity
 
             _voiceSource.clip = clip;
             _voiceSource.volume = _volumes[(int)AudioChannel.Voice];
+            _voiceSource.mute = IsMuted(AudioChannel.Voice);
             _voiceSource.Play();
             return true;
         }
@@ -314,6 +453,7 @@ namespace AIFramework.Adapters.Unity
             DestroySource(_voiceSource);
 
             _clipCache.Clear();
+            _clipPaths.Clear();
             _missingClipIds.Clear();
             _currentBgmId = NoBgm;
         }
@@ -335,7 +475,10 @@ namespace AIFramework.Adapters.Unity
                 return null;
             }
 
-            string key = ClipKeyPrefix + clipId;
+            string key = _clipPaths.TryGetValue(clipId, out string? mapped) && !string.IsNullOrEmpty(mapped)
+                ? mapped
+                : ClipKeyPrefix + clipId;
+
             AudioClip? clip = Resources.Load<AudioClip>(key);
             if (clip != null)
             {
@@ -424,6 +567,21 @@ namespace AIFramework.Adapters.Unity
 
             AudioSource target = source;
             UnityEngine.Object.Destroy(target.gameObject);
+        }
+
+        /// <summary>同步各音源的静音状态（Master 静音联动所有通道）。</summary>
+        private void ApplyMuteStates()
+        {
+            bool bgmMuted = IsMuted(AudioChannel.Bgm);
+            bool sfxMuted = IsMuted(AudioChannel.Sfx);
+            bool voiceMuted = IsMuted(AudioChannel.Voice);
+
+            _bgmSource.mute = bgmMuted;
+            _voiceSource.mute = voiceMuted;
+            for (int i = 0; i < _sfxPool.Length; i++)
+            {
+                _sfxPool[i].mute = sfxMuted;
+            }
         }
 
         /// <summary>Master 通道走全局监听器音量，避免每条音源各乘一次造成"改总音量不生效"。</summary>
