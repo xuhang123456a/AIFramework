@@ -5,6 +5,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using AIFramework.Adapters.Unity.Assets;
+using AIFramework.Adapters.Unity.Ui;
 using AIFramework.Contracts.Cqe;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Localization;
@@ -116,7 +117,7 @@ namespace AIFramework.Adapters.Unity
 
         private readonly FriendService _friends;
 
-        private readonly LimitedOfferHandler? _limitedOffers;
+        private LimitedOfferHandler? _limitedOffers;
 
         private readonly UnityPushService _push;
 
@@ -124,11 +125,11 @@ namespace AIFramework.Adapters.Unity
 
         private readonly ErrorReportAggregator _errorReporter;
 
-        private readonly VoiceOverHandler? _voiceOver;
+        private VoiceOverHandler? _voiceOver;
 
         private readonly SaveMigrationService _saveMigration;
 
-        private readonly ExperimentHandler? _experiment;
+        private ExperimentHandler? _experiment;
 
         private readonly UnityAdService _ads;
 
@@ -249,6 +250,9 @@ namespace AIFramework.Adapters.Unity
         /// <summary>签到 UI 大脑；与 <see cref="_signIn"/> 同生共死。</summary>
         private SignInPresenter? _presenter;
 
+        /// <summary>轻量 UI 窗口栈管理器。</summary>
+        private readonly UIManager _ui;
+
         /// <summary>背包处理器是否已注册。<b>为什么需要这个标记</b>：<see cref="Initialize"/> 允许重试
         /// （比如先补上子表再调一次），而总线的重复注册会抛异常，所以注册步骤必须只做一次。</summary>
         private bool _busWired;
@@ -308,51 +312,9 @@ namespace AIFramework.Adapters.Unity
                 _assets,
                 _asyncAssets,
                 _factory);
-            try
-            {
-                var experiment = new ExperimentHandler(_bus, _tableLoader);
-                experiment.Register(_bus);
-                _experiment = experiment;
-            }
-            catch (Exception exception) when (exception is InvalidOperationException
-                || exception is InvalidDataException
-                || exception is IOException
-                || exception is ArgumentException)
-            {
-                _experiment = null;
-                _logger.Error("A/B 实验装配失败（TbExperiment.bin 缺失或损坏），已跳过：" + exception.Message);
-            }
-            // 语音字幕：表缺失降级（不影响启动；UI 隐藏字幕即可）。
-            try
-            {
-                var voice = new VoiceOverHandler(_bus, _tableLoader);
-                voice.Register(_bus);
-                _voiceOver = voice;
-            }
-            catch (Exception exception) when (exception is InvalidOperationException
-                || exception is InvalidDataException
-                || exception is IOException
-                || exception is ArgumentException)
-            {
-                _voiceOver = null;
-                _logger.Error("语音字幕装配失败（TbVoiceLine.bin 缺失或损坏），已跳过：" + exception.Message);
-            }
-
-            // 限时礼包：表缺失时同样降级（不让一个礼包表把整个宿主启动搞崩）。
-            try
-            {
-                var offers = new LimitedOfferHandler(_bus, _time, _tableLoader);
-                offers.Register(_bus);
-                _limitedOffers = offers;
-            }
-            catch (Exception exception) when (exception is InvalidOperationException
-                || exception is InvalidDataException
-                || exception is IOException
-                || exception is ArgumentException)
-            {
-                _limitedOffers = null;
-                _logger.Error("限时礼包装配失败（TbLimitedOffer.bin 缺失或损坏），已跳过：" + exception.Message);
-            }            _toastPresenter = new UnityToastPresenter(_logger);
+            _ui = new UIManager(_unityAssets);
+            RegisterBuiltInFeatureModules();
+            _toastPresenter = new UnityToastPresenter(_logger);
             _toastRouter = new ErrorToastRouter(_bus, _toastPresenter);
             _accountSession = new AccountSessionManager(new UnityAccountService(_storage, _time, available: true), _time);
             _social = new UnitySocialService(new UnityStoragePort("social"), _time, available: true);
@@ -383,6 +345,12 @@ namespace AIFramework.Adapters.Unity
         public IUnityAssetProvider UnityAssets
         {
             get { return _unityAssets; }
+        }
+
+        /// <summary>轻量 UI 窗口栈管理器。</summary>
+        public UIManager Ui
+        {
+            get { return _ui; }
         }
 
         /// <summary>替换 Unity 原生资源提供器（例如接入 Addressables 或 YooAsset 适配器）。</summary>
@@ -710,12 +678,14 @@ namespace AIFramework.Adapters.Unity
                 _presenter = null;
             }
 
+            _ui.Dispose();
+            _audio.Dispose();
+            _vfx.Dispose();
+
             // 场景卸载时未结算的对局直接丢弃引用：BattleWorld 是纯内存对象，没有原生资源需要释放。
             if (_sessions.HasActiveSession)
             {
-                _audio.Dispose();
-            _vfx.Dispose();
-            _sessions.Release();
+                _sessions.Release();
             }
         }
 
@@ -741,140 +711,82 @@ namespace AIFramework.Adapters.Unity
         }
 
         /// <summary>
-        /// 装配大厅 Meta 切片（商店 / 任务 / 邮件）。任一切片因缺表失败只关掉它自己，
-        /// 不牵连总线与其它切片——缺数据是部署问题，不该让整个场景停摆。
+        /// 将内置业务切片统一以 <see cref="IFrameworkModule"/> 注册到 <see cref="FrameworkModuleHost"/>，
+        /// 与外部扩展模块使用同一套装配与缺表降级机制。
         /// </summary>
+        private void RegisterBuiltInFeatureModules()
+        {
+            _modules.Register(new OptionalFeatureModule<ExperimentHandler>(
+                "Feature.Experiment",
+                ctx => { var h = new ExperimentHandler(ctx.Bus, ctx.Tables); h.Register(ctx.Bus); return h; },
+                h => _experiment = h,
+                _ => _experiment = null));
+
+            _modules.Register(new OptionalFeatureModule<VoiceOverHandler>(
+                "Feature.VoiceOver",
+                ctx => { var h = new VoiceOverHandler(ctx.Bus, ctx.Tables); h.Register(ctx.Bus); return h; },
+                h => _voiceOver = h,
+                _ => _voiceOver = null));
+
+            _modules.Register(new OptionalFeatureModule<LimitedOfferHandler>(
+                "Feature.LimitedOffer",
+                ctx => { var h = new LimitedOfferHandler(ctx.Bus, ctx.Time, ctx.Tables); h.Register(ctx.Bus); return h; },
+                h => _limitedOffers = h,
+                _ => _limitedOffers = null));
+
+            _modules.Register(new OptionalFeatureModule<ShopHandler>(
+                "Feature.Shop",
+                ctx => { var h = new ShopHandler(ctx.Bus, ctx.Tables); h.Register(ctx.Bus); return h; },
+                h => _shop = h,
+                _ => _shop = null));
+
+            _modules.Register(new OptionalFeatureModule<QuestHandler>(
+                "Feature.Quest",
+                ctx => { var h = new QuestHandler(ctx.Bus, ctx.Tables); h.Register(ctx.Bus); return h; },
+                h => _quests = h,
+                _ => _quests = null));
+
+            _modules.Register(new OptionalFeatureModule<AchievementHandler>(
+                "Feature.Achievement",
+                ctx => { var h = new AchievementHandler(ctx.Bus, ctx.Tables); h.Register(ctx.Bus); return h; },
+                h => _achievements = h,
+                _ => _achievements = null));
+
+            _modules.Register(new OptionalFeatureModule<SeasonPassHandler>(
+                "Feature.SeasonPass",
+                ctx =>
+                {
+                    long seasonEndUnix = new DateTimeOffset(new DateTime(2026, 12, 31, 23, 59, 59, DateTimeKind.Utc)).ToUnixTimeSeconds();
+                    var h = new SeasonPassHandler(ctx.Bus, ctx.Time, ctx.Tables, seasonEndUnix);
+                    h.Register(ctx.Bus);
+                    return h;
+                },
+                h => _seasonPass = h,
+                _ => _seasonPass = null));
+
+            _modules.Register(new OptionalFeatureModule<GuideHandler>(
+                "Feature.Guide",
+                ctx => { var h = new GuideHandler(ctx.Bus, ctx.Tables); h.Register(ctx.Bus); return h; },
+                h => _guide = h,
+                _ => _guide = null));
+
+            _modules.Register(new OptionalFeatureModule<MailHandler>(
+                "Feature.Mail",
+                ctx => { var h = new MailHandler(ctx.Bus, ctx.Time, ctx.Tables); h.Register(ctx.Bus); h.SeedRedDot(ctx.Bus); return h; },
+                h => _mails = h,
+                _ => _mails = null));
+
+            _modules.Register(new OptionalFeatureModule<LocalizationHandler>(
+                "Feature.Localization",
+                ctx => { var h = new LocalizationHandler(ctx.Bus, ctx.Tables); h.Register(ctx.Bus); return h; },
+                h => _localization = h,
+                _ => _localization = null));
+        }
+
+        /// <summary>准备大厅存档服务；各 Meta 切片已统一收口至 <see cref="RegisterBuiltInFeatureModules"/>。</summary>
         private void TryWireMeta()
         {
             _lobbySave = new SaveService(_storage, "lobby");
-
-            if (_shop == null)
-            {
-                try
-                {
-                    var shop = new ShopHandler(_bus, _tableLoader);
-                    shop.Register(_bus);
-                    _shop = shop;
-                }
-                catch (Exception exception) when (exception is InvalidOperationException
-                    || exception is InvalidDataException
-                    || exception is IOException
-                    || exception is ArgumentException)
-                {
-                    _shop = null;
-                    _logger.Error("商店切片装配失败（子表缺失或损坏），已跳过：" + exception.Message);
-                }
-            }
-
-            if (_quests == null)
-            {
-                try
-                {
-                    var quests = new QuestHandler(_bus, _tableLoader);
-                    quests.Register(_bus);
-                    _quests = quests;
-                }
-                catch (Exception exception) when (exception is InvalidOperationException
-                    || exception is InvalidDataException
-                    || exception is IOException
-                    || exception is ArgumentException)
-                {
-                    _quests = null;
-                    _logger.Error("任务切片装配失败（子表缺失或损坏），已跳过：" + exception.Message);
-                }
-            }
-
-            // 成就：与 Quest/Mail 同样的"表缺失就降级"策略——外围系统不该拖垮整局启动。
-        if (_achievements == null)
-        {
-            try
-            {
-                var achievements = new AchievementHandler(_bus, _tableLoader);
-                achievements.Register(_bus);
-                _achievements = achievements;
-            }
-            catch (Exception exception) when (exception is InvalidOperationException
-                || exception is InvalidDataException
-                || exception is IOException
-                || exception is ArgumentException)
-            {
-                _achievements = null;
-                _logger.Error("成就切片装配失败（TbAchievement.bin 缺失或损坏），已跳过：" + exception.Message);
-            }
-        }
-        // 赛季通行证：与成就同样的"表缺失降级"策略；赛季终点暂时固定（真实项目由服务端下发）。
-        if (_seasonPass == null)
-        {
-            try
-            {
-                long seasonEndUnix = new DateTimeOffset(new DateTime(2026, 12, 31, 23, 59, 59, DateTimeKind.Utc)).ToUnixTimeSeconds();
-                var seasonPass = new SeasonPassHandler(_bus, _time, _tableLoader, seasonEndUnix);
-                seasonPass.Register(_bus);
-                _seasonPass = seasonPass;
-            }
-            catch (Exception exception) when (exception is InvalidOperationException
-                || exception is InvalidDataException
-                || exception is IOException
-                || exception is ArgumentException)
-            {
-                _seasonPass = null;
-                _logger.Error("赛季通行证装配失败（TbSeasonPass.bin 缺失或损坏），已跳过：" + exception.Message);
-            }
-        }
-        // 新手引导：表缺失降级；触发/推进由 UI 层发命令（切片间不互相引用）。
-        if (_guide == null)
-        {
-            try
-            {
-                var guide = new GuideHandler(_bus, _tableLoader);
-                guide.Register(_bus);
-                _guide = guide;
-            }
-            catch (Exception exception) when (exception is InvalidOperationException
-                || exception is InvalidDataException
-                || exception is IOException
-                || exception is ArgumentException)
-            {
-                _guide = null;
-                _logger.Error("新手引导装配失败（TbGuideStep.bin 缺失或损坏），已跳过：" + exception.Message);
-            }
-        }
-        if (_mails == null)
-            {
-                try
-                {
-                    var mails = new MailHandler(_bus, _time, _tableLoader);
-                    mails.Register(_bus);
-                    mails.SeedRedDot(_bus);
-                    _mails = mails;
-                }
-                catch (Exception exception) when (exception is InvalidOperationException
-                    || exception is InvalidDataException
-                    || exception is IOException
-                    || exception is ArgumentException)
-                {
-                    _mails = null;
-                    _logger.Error("邮件切片装配失败（子表缺失或损坏），已跳过：" + exception.Message);
-                }
-            }
-
-            if (_localization == null)
-            {
-                try
-                {
-                    var localization = new LocalizationHandler(_bus, _tableLoader);
-                    localization.Register(_bus);
-                    _localization = localization;
-                }
-                catch (Exception exception) when (exception is InvalidOperationException
-                    || exception is InvalidDataException
-                    || exception is IOException
-                    || exception is ArgumentException)
-                {
-                    _localization = null;
-                    _logger.Error("本地化切片装配失败（子表缺失或损坏），已跳过：" + exception.Message);
-                }
-            }
         }
 
         /// <summary>

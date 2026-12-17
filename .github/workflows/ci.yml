@@ -18,44 +18,5 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: 还原依赖
-        run: dotnet restore AIFramework.Pure.sln
-
-      - name: 构建（0 警告 0 错误是硬性要求）
-        run: dotnet build AIFramework.Pure.sln --no-restore -v m
-
-      - name: 单元测试 + 架构守卫
-        run: dotnet test AIFramework.Pure.sln --no-build -v m
-
-      - name: 生成物一致性（.g.cs 禁止手改，全仓扫描）
-        run: dotnet run --project tools/viewgen/ViewGen.csproj --no-build -- --all
-
-      - name: 配置表读取器一致性（Tb*Reader.g.cs 禁止手改）
-        run: dotnet run --project tools/tablegen/TableGen.csproj --no-build -- --check-code
-
-      - name: Luban 表导出与已提交的 .bin 一致
-        run: pwsh -NoProfile -File tools/export-tables.ps1 -Check
-
-      - name: 埋点契约校验（事件号/引用/构造参数）
-        run: dotnet run --project tools/analyticscheck/AnalyticsCheck.csproj --no-build -- --repo . --check
-
-      - name: 技能表体检（成长/冷却/效果一致性）
-        run: dotnet run --project tools/skillcheck/SkillCheck.csproj --no-build -- --tables tables --check
-
-      - name: 波次节奏体检（难度曲线/奖励节奏）
-        run: dotnet run --project tools/wavecheck/WaveCheck.csproj --no-build -- --tables tables --check
-
-      - name: 本地化 CSV/JSON 一致性
-        run: dotnet run --project tools/locconvert/LocConvert.csproj --no-build -- --tables tables --check
-
-      - name: 运营排期体检（活动/礼包跨表冲突）
-        run: dotnet run --project tools/opcheck/OpCheck.csproj --no-build -- --tables tables
-
-      - name: 本地化完整性（缺 key 报错、未引用只提示）
-        run: dotnet run --project tools/loccheck/LocCheck.csproj --no-build -- --tables tables
-
-      - name: Unity 适配层形状级编译校验（无需 Unity）
-        run: pwsh -NoProfile -File unity/tools/check-adapter-compile.ps1
-
-      - name: 数值体检（价格/主键/经验单调/权重等不变量）
-        run: dotnet run --project tools/tablecheck/TableCheck.csproj --no-build -- --tables tables
+      - name: 运行全部离线验证闸门（与本地 verify-all.ps1 保持单一真源）
+        run: pwsh -NoProfile -File tools/verify-all.ps1
