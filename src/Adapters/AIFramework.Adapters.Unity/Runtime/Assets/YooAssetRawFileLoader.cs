@@ -4,14 +4,16 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using AIFramework.Contracts.Ports;
+using UnityEngine;
 using YooAsset;
 
 namespace AIFramework.Adapters.Unity.Assets
 {
     /// <summary>
-    /// 基于 YooAsset 原生文件管线（RawFile）的字节资源与配置表加载器。
-    /// 若包未就绪或指定键未打包进 YooAsset 清单，可配合 <see cref="FallbackBinaryTableLoader"/> /
-    /// <see cref="FallbackAssetLoader"/> 自动回退到底层 <c>StreamingAssets</c> 通道。
+    /// 基于 YooAsset 的字节资源与配置表加载器：
+    /// 优先按 <see cref="TextAsset"/> 读取（兼容 <c>ScriptableBuildPipeline</c> 主包），
+    /// 失败时回退 <c>RawFile</c>（兼容 <c>RawFileBuildPipeline</c>）；若包未就绪或键未收录，
+    /// 可配合 <see cref="FallbackBinaryTableLoader"/> / <see cref="FallbackAsyncAssetLoader"/> 自动回退到 <c>StreamingAssets</c>。
     /// </summary>
     public sealed class YooAssetRawFileLoader : IAssetLoader, IAsyncAssetLoader, IBinaryTableLoader, IAsyncBinaryTableLoader
     {
@@ -38,35 +40,27 @@ namespace AIFramework.Adapters.Unity.Assets
             }
 
             ResourcePackage? package = YooAssets.TryGetPackage(_packageName);
-            return package != null && package.PackageValid && package.CheckLocationValid(NormalizeLocation(key));
+            return package != null && package.PackageValid && ResolveLocation(package, NormalizeLocation(key)) != null;
         }
 
         /// <inheritdoc />
         public byte[] LoadBytes(string key)
         {
-            string location = NormalizeLocation(key);
+            string normalized = NormalizeLocation(key);
             ResourcePackage package = RequireValidPackage();
-            if (!package.CheckLocationValid(location))
+            string? location = ResolveLocation(package, normalized);
+            if (location == null)
             {
-                throw new FileNotFoundException("YooAsset 原生文件不存在：" + location, location);
+                throw new FileNotFoundException("YooAsset 字节资源不存在：" + normalized, normalized);
             }
 
-            RawFileHandle handle = package.LoadRawFileSync(location);
-            try
+            byte[]? bytes = TryLoadBytesSync(package, location);
+            if (bytes == null)
             {
-                if (handle.Status != EOperationStatus.Succeed)
-                {
-                    throw new FileNotFoundException(
-                        "YooAsset 原生文件读取失败 '" + location + "'：" + handle.LastError,
-                        location);
-                }
+                throw new FileNotFoundException("YooAsset 字节资源读取失败：" + location, location);
+            }
 
-                return CopyBytes(handle.GetRawFileData());
-            }
-            finally
-            {
-                handle.Release();
-            }
+            return bytes;
         }
 
         /// <inheritdoc />
@@ -80,90 +74,146 @@ namespace AIFramework.Adapters.Unity.Assets
         public async Task<byte[]> LoadBytesAsync(string key, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            string location = NormalizeLocation(key);
+            string normalized = NormalizeLocation(key);
             ResourcePackage package = RequireValidPackage();
-            if (!package.CheckLocationValid(location))
+            string? location = ResolveLocation(package, normalized);
+            if (location == null)
             {
-                throw new FileNotFoundException("YooAsset 原生文件不存在：" + location, location);
+                throw new FileNotFoundException("YooAsset 字节资源不存在：" + normalized, normalized);
             }
 
-            RawFileHandle handle = package.LoadRawFileAsync(location);
-            try
+            byte[]? bytes = await TryLoadBytesAsync(package, location, cancellationToken);
+            if (bytes == null)
             {
-                await handle.Task;
-                cancellationToken.ThrowIfCancellationRequested();
-
-                if (handle.Status != EOperationStatus.Succeed)
-                {
-                    throw new FileNotFoundException(
-                        "YooAsset 原生文件异步读取失败 '" + location + "'：" + handle.LastError,
-                        location);
-                }
-
-                return CopyBytes(handle.GetRawFileData());
+                throw new FileNotFoundException("YooAsset 字节资源异步读取失败：" + location, location);
             }
-            finally
-            {
-                handle.Release();
-            }
+
+            return bytes;
         }
 
         /// <inheritdoc />
         public byte[]? Load(string tableName)
         {
-            string? location = TryResolveTableLocation(tableName);
-            if (location == null)
+            string? normalized = TryResolveTableLocation(tableName);
+            if (normalized == null)
             {
                 return null;
             }
 
             ResourcePackage? package = YooAssets.TryGetPackage(_packageName);
-            if (package == null || !package.PackageValid || !package.CheckLocationValid(location))
+            if (package == null || !package.PackageValid)
             {
                 return null;
             }
 
-            RawFileHandle handle = package.LoadRawFileSync(location);
-            try
-            {
-                return handle.Status == EOperationStatus.Succeed
-                    ? CopyBytes(handle.GetRawFileData())
-                    : null;
-            }
-            finally
-            {
-                handle.Release();
-            }
+            string? location = ResolveLocation(package, normalized);
+            return location == null ? null : TryLoadBytesSync(package, location);
         }
 
         /// <inheritdoc />
         public async Task<byte[]?> LoadAsync(string tableName, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            string? location = TryResolveTableLocation(tableName);
-            if (location == null)
+            string? normalized = TryResolveTableLocation(tableName);
+            if (normalized == null)
             {
                 return null;
             }
 
             ResourcePackage? package = YooAssets.TryGetPackage(_packageName);
-            if (package == null || !package.PackageValid || !package.CheckLocationValid(location))
+            if (package == null || !package.PackageValid)
             {
                 return null;
             }
 
-            RawFileHandle handle = package.LoadRawFileAsync(location);
+            string? location = ResolveLocation(package, normalized);
+            return location == null ? null : await TryLoadBytesAsync(package, location, cancellationToken);
+        }
+
+        private static string? ResolveLocation(ResourcePackage package, string normalized)
+        {
+            if (package.CheckLocationValid(normalized))
+            {
+                return normalized;
+            }
+
+            string shortAddress = Path.GetFileNameWithoutExtension(normalized);
+            if (!string.IsNullOrEmpty(shortAddress) && package.CheckLocationValid(shortAddress))
+            {
+                return shortAddress;
+            }
+
+            return null;
+        }
+
+        private static byte[]? TryLoadBytesSync(ResourcePackage package, string location)
+        {
+            AssetHandle assetHandle = package.LoadAssetSync<TextAsset>(location);
             try
             {
-                await handle.Task;
-                cancellationToken.ThrowIfCancellationRequested();
-                return handle.Status == EOperationStatus.Succeed
-                    ? CopyBytes(handle.GetRawFileData())
+                if (assetHandle.Status == EOperationStatus.Succeed)
+                {
+                    TextAsset? textAsset = assetHandle.GetAssetObject<TextAsset>();
+                    if (textAsset != null)
+                    {
+                        return CopyBytes(textAsset.bytes);
+                    }
+                }
+            }
+            finally
+            {
+                assetHandle.Release();
+            }
+
+            RawFileHandle rawHandle = package.LoadRawFileSync(location);
+            try
+            {
+                return rawHandle.Status == EOperationStatus.Succeed
+                    ? CopyBytes(rawHandle.GetRawFileData())
                     : null;
             }
             finally
             {
-                handle.Release();
+                rawHandle.Release();
+            }
+        }
+
+        private static async Task<byte[]?> TryLoadBytesAsync(
+            ResourcePackage package,
+            string location,
+            CancellationToken cancellationToken)
+        {
+            AssetHandle assetHandle = package.LoadAssetAsync<TextAsset>(location);
+            try
+            {
+                await assetHandle.Task;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (assetHandle.Status == EOperationStatus.Succeed)
+                {
+                    TextAsset? textAsset = assetHandle.GetAssetObject<TextAsset>();
+                    if (textAsset != null)
+                    {
+                        return CopyBytes(textAsset.bytes);
+                    }
+                }
+            }
+            finally
+            {
+                assetHandle.Release();
+            }
+
+            RawFileHandle rawHandle = package.LoadRawFileAsync(location);
+            try
+            {
+                await rawHandle.Task;
+                cancellationToken.ThrowIfCancellationRequested();
+                return rawHandle.Status == EOperationStatus.Succeed
+                    ? CopyBytes(rawHandle.GetRawFileData())
+                    : null;
+            }
+            finally
+            {
+                rawHandle.Release();
             }
         }
 

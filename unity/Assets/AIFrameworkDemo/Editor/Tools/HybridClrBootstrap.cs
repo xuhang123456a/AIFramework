@@ -154,10 +154,30 @@ namespace AIFramework.Demo.Editor
             }
 
             string targetDir = Path.Combine(Application.dataPath, "HotUpdateBytes");
-            Directory.CreateDirectory(targetDir);
+            ResetHotUpdateBytesDirectory(targetDir);
             CopyDirectoryBytes(patchDir, targetDir);
             AssetDatabase.Refresh();
             Debug.Log("[HybridCLR] 已同步热更清单与 DLL 字节至 Assets/HotUpdateBytes。");
+        }
+
+        /// <summary>在 IL2CPP 出包前直接把已编译的热更 DLL 与 AOT 补充元数据写入 <c>Assets/HotUpdateBytes</c> 供 YooAsset 打进主包。</summary>
+        internal static void SyncHotUpdateBytesToAssets(bool includeAotMetadata = true)
+        {
+            string targetDir = Path.Combine(Application.dataPath, "HotUpdateBytes");
+            ResetHotUpdateBytesDirectory(targetDir);
+            WriteWindowsBundle(targetDir, includeAotMetadata);
+            AssetDatabase.Refresh();
+            Debug.Log("[HybridCLR] 已直接同步本次构建的热更字节至 Assets/HotUpdateBytes。");
+        }
+
+        private static void ResetHotUpdateBytesDirectory(string targetDir)
+        {
+            if (Directory.Exists(targetDir))
+            {
+                Directory.Delete(targetDir, recursive: true);
+            }
+
+            Directory.CreateDirectory(targetDir);
         }
 
         internal static void WriteWindowsBundle(string destination, bool includeAotMetadata = true)

@@ -156,24 +156,12 @@ namespace AIFramework.Boot.AOT
                 }
             }
 
-            if (package != null && package.PackageValid && package.CheckLocationValid(relativePath))
+            if (package != null && package.PackageValid)
             {
-                RawFileHandle handle = package.LoadRawFileAsync(relativePath);
-                try
+                byte[]? yooBytes = await TryLoadFromYooAssetAsync(package, relativePath, cancellationToken);
+                if (yooBytes != null && yooBytes.Length > 0)
                 {
-                    await handle.Task;
-                    if (handle.Status == EOperationStatus.Succeed)
-                    {
-                        byte[] data = handle.GetRawFileData();
-                        if (data != null && data.Length > 0)
-                        {
-                            return data;
-                        }
-                    }
-                }
-                finally
-                {
-                    handle.Release();
+                    return yooBytes;
                 }
             }
 
@@ -215,6 +203,76 @@ namespace AIFramework.Boot.AOT
             }
 
             return File.ReadAllBytes(streamingPath);
+        }
+
+        private static async Task<byte[]?> TryLoadFromYooAssetAsync(
+            ResourcePackage package,
+            string relativePath,
+            CancellationToken cancellationToken)
+        {
+            string? location = ResolveYooAssetLocation(package, relativePath);
+            if (location == null)
+            {
+                return null;
+            }
+
+            // DefaultPackage 使用 ScriptableBuildPipeline（AssetBundle），.json / .bytes 以 TextAsset 打包；
+            // 若调用方使用 RawFileBuildPipeline，则自动回退到 LoadRawFileAsync。
+            AssetHandle assetHandle = package.LoadAssetAsync<TextAsset>(location);
+            try
+            {
+                await assetHandle.Task;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (assetHandle.Status == EOperationStatus.Succeed)
+                {
+                    TextAsset? textAsset = assetHandle.GetAssetObject<TextAsset>();
+                    if (textAsset != null && textAsset.bytes != null && textAsset.bytes.Length > 0)
+                    {
+                        return textAsset.bytes;
+                    }
+                }
+            }
+            finally
+            {
+                assetHandle.Release();
+            }
+
+            RawFileHandle rawHandle = package.LoadRawFileAsync(location);
+            try
+            {
+                await rawHandle.Task;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (rawHandle.Status == EOperationStatus.Succeed)
+                {
+                    byte[] data = rawHandle.GetRawFileData();
+                    if (data != null && data.Length > 0)
+                    {
+                        return data;
+                    }
+                }
+            }
+            finally
+            {
+                rawHandle.Release();
+            }
+
+            return null;
+        }
+
+        private static string? ResolveYooAssetLocation(ResourcePackage package, string relativePath)
+        {
+            string shortAddress = Path.GetFileNameWithoutExtension(relativePath);
+            if (!string.IsNullOrEmpty(shortAddress) && package.CheckLocationValid(shortAddress))
+            {
+                return shortAddress;
+            }
+
+            if (package.CheckLocationValid(relativePath))
+            {
+                return relativePath;
+            }
+
+            return null;
         }
 #endif
 

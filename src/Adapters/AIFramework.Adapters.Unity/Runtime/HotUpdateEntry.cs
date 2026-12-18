@@ -79,7 +79,8 @@ namespace AIFramework.Adapters.Unity
                 }
             }
 
-            Debug.Log("[HotUpdate] 启动完成 " + Describe() + " → " + target + "（YooAsset=" + useYooAsset + "）");
+            Debug.Log("[HotUpdate] 启动完成 " + Describe() + " → " + target
+                + "（YooAsset=" + useYooAsset + ", SceneViaYoo=" + loadedByYoo + "）");
         }
 
         private static void EnsureQualityTierAdapter()

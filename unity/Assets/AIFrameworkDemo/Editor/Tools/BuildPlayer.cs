@@ -44,14 +44,6 @@ namespace AIFramework.Demo.Editor
 
             string projectRoot = Directory.GetParent(Application.dataPath)!.FullName;
 
-            // 资源包必须在出包【之前】构建并拷入 StreamingAssets：
-            // Player 的 OfflinePlayMode 只认 StreamingAssets/yoo/<Package>/，
-            // 顺序反了就会打出"程序集齐全但资源 404"的半成品包。
-            if (!YooAssetBuildPipeline.BuildAllPackages("0.1.0"))
-            {
-                throw new InvalidOperationException("YooAsset 资源包构建失败，已中止出包（避免产出资源 404 的包）。");
-            }
-
             if (useIl2cpp)
             {
                 HybridClrBootstrap.ConfigureHotUpdateAssembly();
@@ -90,7 +82,17 @@ namespace AIFramework.Demo.Editor
 
             if (useIl2cpp)
             {
+                // 正确顺序：先由 HybridCLR 生成 AOT 裁剪元数据并编译 6 个热更 DLL，
+                // 再同步到 Assets/HotUpdateBytes，最后由 YooAsset 把热更场景与热更字节一并打进 DefaultPackage。
                 HybridClrBootstrap.GenerateWindowsPlayerFiles();
+                HybridClrBootstrap.SyncHotUpdateBytesToAssets(includeAotMetadata: true);
+            }
+
+            // 资源包必须在 BuildPipeline.BuildPlayer 之前构建并拷入 StreamingAssets：
+            // Player 的 OfflinePlayMode 只认 StreamingAssets/yoo/<Package>/。
+            if (!YooAssetBuildPipeline.BuildAllPackages(AIFramework.Adapters.Unity.HotUpdateEntry.Version))
+            {
+                throw new InvalidOperationException("YooAsset 资源包构建失败，已中止出包（避免产出资源 404 的包）。");
             }
 
             string outputDir = useIl2cpp ? OutputDirectory + "-IL2CPP" : OutputDirectory;
