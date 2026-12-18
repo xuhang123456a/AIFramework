@@ -280,10 +280,34 @@ namespace AIFramework.Tests.PlayMode
             {
             }
 
+            private readonly bool[] _muted = new bool[4];
+
             /// <inheritdoc />
             public float GetVolume(AudioChannel channel)
             {
                 return 1f;
+            }
+
+            /// <inheritdoc />
+            public void SetMuted(AudioChannel channel, bool muted)
+            {
+                int index = (int)channel;
+                if (index >= 0 && index < _muted.Length)
+                {
+                    _muted[index] = muted;
+                }
+            }
+
+            /// <inheritdoc />
+            public bool IsMuted(AudioChannel channel)
+            {
+                int index = (int)channel;
+                if (index < 0 || index >= _muted.Length)
+                {
+                    return false;
+                }
+
+                return _muted[(int)AudioChannel.Master] || _muted[index];
             }
 
             /// <summary>拼一条便于定位的失败信息。</summary>
