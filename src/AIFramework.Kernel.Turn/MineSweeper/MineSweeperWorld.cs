@@ -31,7 +31,7 @@ namespace AIFramework.Kernel.Turn.MineSweeper
     /// 随机源为内核私有的 xorshift32，不依赖宿主 <c>System.Random</c> 的实现差异。
     /// </para>
     /// </summary>
-    public sealed class MineSweeperWorld : IGameplaySession, IMineSweeperReadView, IMineSweeperInput
+    public sealed class MineSweeperWorld : ITimedGameplaySession, IMineSweeperReadView, IMineSweeperInput
     {
         /// <summary>手动翻开一格的得分。</summary>
         private const int ScoreRevealManual = 10;
@@ -67,6 +67,9 @@ namespace AIFramework.Kernel.Turn.MineSweeper
         /// <summary>能量阈值：由开局负载指定（原版在 Bootstrap 上可调，默认 20）。</summary>
         private readonly int _energyThreshold;
 
+        /// <summary>本局时间上限（秒）；0 表示不限时。</summary>
+        private readonly float _timeLimitSeconds;
+
         private MineSweeperBoard? _board;
         private DeterministicRandom? _random;
 
@@ -81,6 +84,9 @@ namespace AIFramework.Kernel.Turn.MineSweeper
         private int _itemA;
         private int _itemB;
         private int _stepCount;
+        private float _elapsedSeconds;
+        private bool _timedOut;
+        private bool _isPaused;
         private bool _cleared;
         private bool _boardReady;
         private bool _resultCollected;
@@ -146,6 +152,7 @@ namespace AIFramework.Kernel.Turn.MineSweeper
             // 能量阈值必须为正：0 或负数会让 while 循环永远成立（死循环）。
             int threshold = setup?.EnergyThreshold ?? MineSweeperSetupPayload.DefaultEnergyThreshold;
             _energyThreshold = threshold > 0 ? threshold : MineSweeperSetupPayload.DefaultEnergyThreshold;
+            _timeLimitSeconds = setup != null && setup.TimeLimitSeconds > 0f ? setup.TimeLimitSeconds : 0f;
 
             // 种子优先级：负载显式给的非 0 种子 > 会话种子 > 关卡号兜底。
             int seed = setup != null && setup.Seed != 0 ? setup.Seed : init.RandomSeed;
@@ -740,21 +747,70 @@ namespace AIFramework.Kernel.Turn.MineSweeper
         }
 
         /// <inheritdoc />
+        public float ElapsedSeconds
+        {
+            get { return _elapsedSeconds; }
+        }
+
+        /// <inheritdoc />
+        public float TimeLimitSeconds
+        {
+            get { return _timeLimitSeconds; }
+        }
+
+        /// <inheritdoc />
+        public float RemainingSeconds
+        {
+            get
+            {
+                if (_timeLimitSeconds <= 0f)
+                {
+                    return 0f;
+                }
+
+                float remaining = _timeLimitSeconds - _elapsedSeconds;
+                return remaining > 0f ? remaining : 0f;
+            }
+        }
+
+        /// <inheritdoc />
+        public bool IsTimedOut
+        {
+            get { return _timedOut; }
+        }
+
+        /// <inheritdoc />
+        public bool IsPaused
+        {
+            get { return _isPaused; }
+            set { _isPaused = value; }
+        }
+
+        /// <inheritdoc />
         public void Step(float deltaSeconds)
         {
-            // 扫雷没有待播的动画队列，Step 只累加会话步数；结算后为空操作。
             if (IsFinished)
             {
                 return;
             }
 
             _stepCount++;
+
+            if (!_isPaused && deltaSeconds > 0f)
+            {
+                _elapsedSeconds += deltaSeconds;
+                if (_timeLimitSeconds > 0f && _elapsedSeconds >= _timeLimitSeconds)
+                {
+                    _elapsedSeconds = _timeLimitSeconds;
+                    _timedOut = true;
+                }
+            }
         }
 
         /// <inheritdoc />
         public bool IsFinished
         {
-            get { return _cleared; }
+            get { return _cleared || _timedOut; }
         }
 
         /// <inheritdoc />
@@ -772,13 +828,16 @@ namespace AIFramework.Kernel.Turn.MineSweeper
 
             _resultCollected = true;
 
-            IReadOnlyList<LootItem> loots = new[] { new LootItem(VictoryLootItemId, VictoryLootCount) };
+            bool isVictory = _cleared;
+            IReadOnlyList<LootItem> loots = isVictory
+                ? new[] { new LootItem(VictoryLootItemId, VictoryLootCount) }
+                : Array.Empty<LootItem>();
 
             return new GameplayResult(
                 GameplayKernelType.Turn,
-                true,
+                isVictory,
                 _stepCount,
-                1,
+                isVictory ? 1 : 0,
                 Array.Empty<GameplayTag>(),
                 loots);
         }
@@ -798,6 +857,9 @@ namespace AIFramework.Kernel.Turn.MineSweeper
             _itemA = 0;
             _itemB = 0;
             _stepCount = 0;
+            _elapsedSeconds = 0f;
+            _timedOut = false;
+            _isPaused = false;
             _cleared = false;
             _boardReady = false;
             _resultCollected = false;

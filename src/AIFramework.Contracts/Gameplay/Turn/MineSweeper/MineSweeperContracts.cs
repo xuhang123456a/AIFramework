@@ -252,13 +252,17 @@ namespace AIFramework.Contracts.Gameplay.Turn
         /// <summary>默认起手安全区大小。</summary>
         public const int DefaultSafeZoneSize = 6;
 
+        /// <summary>默认限时（秒）；0 表示无时间限制（兼容纯逻辑无头测试）。</summary>
+        public const float DefaultTimeLimitSeconds = 0f;
+
         public MineSweeperSetupPayload(
             int rows = DefaultRows,
             int cols = DefaultCols,
             int mineCount = DefaultMines,
             int safeZoneSize = DefaultSafeZoneSize,
             int seed = 0,
-            int energyThreshold = DefaultEnergyThreshold)
+            int energyThreshold = DefaultEnergyThreshold,
+            float timeLimitSeconds = DefaultTimeLimitSeconds)
         {
             Rows = rows;
             Cols = cols;
@@ -266,6 +270,7 @@ namespace AIFramework.Contracts.Gameplay.Turn
             SafeZoneSize = safeZoneSize;
             Seed = seed;
             EnergyThreshold = energyThreshold;
+            TimeLimitSeconds = timeLimitSeconds > 0f ? timeLimitSeconds : 0f;
         }
 
         /// <summary>默认能量阈值（与原版 <c>GameConstants.DEFAULT_ENERGY_THRESHOLD</c> 一致）。</summary>
@@ -273,6 +278,9 @@ namespace AIFramework.Contracts.Gameplay.Turn
 
         /// <summary>能量满阈值：每翻开这么多安全格触发一次掉落。</summary>
         public int EnergyThreshold { get; }
+
+        /// <summary>本局时间上限（秒）；0 表示不限时。</summary>
+        public float TimeLimitSeconds { get; }
 
         /// <summary>棋盘行数。</summary>
         public int Rows { get; }

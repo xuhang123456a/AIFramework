@@ -17,7 +17,7 @@
 
 ## 二、 总体分层与依赖拓扑（不可违背）
 
-为兼顾 Unity + HybridCLR 热更新极简程序集粒度与严格的 AI 防越界隔离，工程采用 **"少物理程序集 + Roslyn 编译守卫 + 架构测试兜底"** 方案。核心运行模块全部**平行单向依赖顶层 `Contracts`**，彼此互不可见，最后由适配壳内的唯一装配入口（`ConsoleAppBootstrap` / `UnityBootstrapper`）统一注入：
+为兼顾 Unity + HybridCLR 热更新极简程序集粒度与严格的 AI 防越界隔离，工程采用 **"少物理程序集 + Roslyn 编译守卫 + 架构测试兜底"** 方案。核心运行模块全部**平行单向依赖顶层 `Contracts`**，彼此互不可见，最后由适配壳内的唯一装配入口（`ConsoleAppBootstrap` / `AIFrameworkApp` + `AIFrameworkUnityHost`）统一注入：
 
 ```text
                  [AIFramework.Boot.AOT]（极薄 AOT 启动壳：YooAsset 更新 + HybridCLR 加载，零引用 AIFramework.*）
@@ -55,6 +55,7 @@
 3. **C# 语言版本与严格编译基线**：纯逻辑库统一在 `Directory.Build.props` 中配置 `<LangVersion>9.0</LangVersion>`（确保源码可直接跨入 Unity 2022/6 与 HybridCLR 编译）、`<Nullable>enable</Nullable>` 与 `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>`；宿主与测试统一采用当前 SDK 原生目标框架（`net10.0`）。`TreatWarningsAsErrors` 的豁免范围固定为 `NU1901;NU1902;NU1903;NU1904;CS8032`，不得以关闭 `TreatWarningsAsErrors` 的方式绕过；同时 `netstandard2.1` 未内置 `IsExternalInit`，使用 `record` / `init` 前必须确认 `build/IsExternalInit.cs` 垫片已由 `Directory.Build.targets` 链接进工程。
 4. **表现层控制流（已放开协程限制）**：框架现只面向 Unity 单一引擎，**`Adapters.Unity` 表现层允许使用协程（`IEnumerator` / `StartCoroutine`）与 `MonoBehaviour` 生命周期回调**，用于动画时序、拖拽、特效等纯表现编排。**纯逻辑程序集（`Contracts`、`Core`、`Kernels`、`Features`）仍严禁使用**——`AIF002` 会在编译期拦截引擎命名空间引用，这是无头验收与 HybridCLR 热更的前提，与引擎数量无关。玩法规则、判定与状态变更仍须留在内核/切片，表现层协程只许"读视图、播表现"，不得承载规则。配置表使用 `tools/export-tables.ps1`（Luban `aifw-bin`）统一导出至唯一数据源 `unity/Assets/StreamingAssets/AIFrameworkDemo/`（`Console` 通过 csproj 链接共享），配合 `tablegen --gen-code` / `--check-code` 生成强类型 `Tb*Reader.g.cs`（底层统一经 `BinaryTableReader` 解码），并通过 `IBinaryTableLoader` / `IAsyncBinaryTableLoader` 按切片独立加载，禁止堆入全局大 `Tables` 单例。异步资源加载在纯逻辑端口走 `IAsyncAssetLoader`（Unity 侧优先走 `YooAssetRawFileLoader`，缺失回退 `StreamingAssets`），Unity 原生资源与预制体实例走 `IUnityAssetProvider`（`YooAssetProvider` / `UnityResourcesAssetProvider`）。
 5. **开放式扩展与 UI 分离**：新增玩法通过 `IGameplayCartridgeRegistry`（`GameplayCartridgeId`）与 `IFrameworkModule`（`FrameworkModuleHost`）向宿主开放注册，不再修改核心枚举或宿主主类。每个 UI 切片的 `Presenter` 留在 `AIFramework.Features` 接受无头单测；Unity 侧通过 `UIBindNode` 标记生成 `I<Panel>View.g.cs` 与 `Adapters.Unity` 侧的 `<Panel>ViewBinder.g.cs`。**允许直接读取与修改 `.prefab` YAML**（手工布局、调整序列化字段、批量修正引用均可），但仍须遵守两条约束：**① 严禁在 `ViewBinder` 中编写任何业务条件分支**（业务判定只能留在 `Features` 的 Presenter 与内核）；**② 改动 `.prefab` 后必须保留 `.meta` 文件的 GUID 稳定**，禁止删除或重新生成 `.meta`，否则会造成全仓引用断裂。
+6. **跨场景常驻宿主与运行时基座**：Unity 运行时统一由 `AIFrameworkApp`（`DontDestroyOnLoad`）持有全局唯一的 `AIFrameworkUnityHost`（通过 `AIFrameworkHostOptions` 装配并将常驻根节点透传给 `UnityAudioService`/`UnityVfxService`）。**各场景控制器只许通过 `AIFrameworkApp.EnsureHost()` 借用宿主，并在 `OnDestroy` 中仅释放本场景的局内会话与 UI 绑定，严禁每场景新建宿主或在场景卸载时调用 `host.Dispose()`**。含局内倒计时的离散玩法须实现 `ITimedGameplaySession`（由 `Step(dt)` 确定性推进，禁止把倒计时/超时规则写在 `MonoBehaviour.Update` 里）；离散动作反馈与演出队列优先走 `IPresentationFeedbackSource<T>` / `PresentationFeedbackBuffer<T>` 与 `PresentationRunner`；高频表现对象复用使用 `ComponentPool<T>` / `GameObjectPool`。
 
 ---
 
@@ -79,4 +80,4 @@
 1. **定位边界（Read-Only）**：先读取 `AIFramework.Contracts` 相关契约及目标切片根目录下的 `CONTRACT.md`（限 60 行以内的边界说明书），禁止为了改单一切片而顺手修改其他切片或底座核心。
 2. **契约先行，防越界实现**：若必须新增跨模块消息，先与开发者确认 `Contracts` 变更，再在目标切片目录内实现代码；若发现需要跨切片直接调用或引用 `Core`/`Kernels`，立刻停止并改用 `Contracts` 接口与 CQE 协议。
 3. **强制补齐无头单元测试**：任何新增或重构的业务/玩法逻辑，必须在 `tests/` 下编写不依赖引擎画面的纯内存单元测试（覆盖正常路径与至少 2 个边界反例）。
-4. **命令行验证交付**：修改完成后必须执行纯 `.NET` 编译与 `dotnet test`（包含 `AIFramework.Analyzer` 规则 `AIF001`~`AIF004` 负向编译检验与 `AIFramework.ArchTests` 架构守卫），确认编译 **0 Error 且代码层 0 Warning**（`NU1901`~`NU1904`、`CS8032`、xUnit 分析器告警等依赖与工具链提示不计入，但必须在交付报告中列出实际出现的豁免警告 ID 与条数）且全部用例通过后，方可报告完成。
+4. **命令行验证交付**：修改完成后必须执行统一离线闸门 `pwsh tools/verify-all.ps1`（涵盖 `dotnet build`、`dotnet test`、`AIFramework.Analyzer` 规则 `AIF001`~`AIF004`、`AIFramework.ArchTests`、`viewgen --all`、`export-tables.ps1 -Check`、全套数据体检及 `check-adapter-compile.ps1` 适配层形状编译），确认 **0 Error 且代码层 0 Warning**（`NU1901`~`NU1904`、`CS8032`、xUnit 分析器告警等依赖与工具链提示不计入，但必须在交付报告中列出实际出现的豁免警告 ID 与条数）且全部闸门通过后，方可报告完成。

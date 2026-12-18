@@ -43,6 +43,7 @@ namespace AIFramework.Adapters.Unity.Battle
 
         private AIFrameworkUnityHost? _host;
         private IGameplaySession? _session;
+        private ITimedGameplaySession? _timedSession;
         private IMineSweeperReadView? _view;
         private IMineSweeperInput? _input;
 
@@ -52,7 +53,6 @@ namespace AIFramework.Adapters.Unity.Battle
         private bool _selectingScanTarget;
         private bool _isActionBusy;
         private bool _ended;
-        private float _elapsedSeconds;
         private int _lastWarnTipStage;
         private int _lastSecondShown = -1;
         private int _nextCountdownSecond = 10;
@@ -122,13 +122,19 @@ namespace AIFramework.Adapters.Unity.Battle
 
         private void Update()
         {
-            if (_view == null || _ended || pasue || gamestatus != 1)
+            if (_view == null || _session == null || _timedSession == null || _ended || gamestatus != 1)
             {
                 return;
             }
 
-            _elapsedSeconds += Time.deltaTime;
-            float remaining = Mathf.Max(0f, TimeLimitSeconds - _elapsedSeconds);
+            _timedSession.IsPaused = pasue;
+            if (pasue)
+            {
+                return;
+            }
+
+            _session.Step(Time.deltaTime);
+            float remaining = _timedSession.RemainingSeconds;
             _hudOverlay?.SetTimer(remaining);
 
             if (!isReplay && !test)
@@ -136,12 +142,26 @@ namespace AIFramework.Adapters.Unity.Battle
                 UpdateCountdownWarnings(remaining);
             }
 
-            if (remaining <= 0f)
+            if (_timedSession.IsTimedOut)
             {
                 _ended = true;
                 gamestatus = 2;
                 StartCoroutine(CoTimeoutSequence());
             }
+        }
+
+        private void OnDestroy()
+        {
+            _audioPlayer?.UnbindAudioService();
+            if (_host != null && _host.Sessions.HasActiveSession)
+            {
+                _host.Sessions.Release();
+            }
+
+            _session = null;
+            _timedSession = null;
+            _view = null;
+            _input = null;
         }
 
         /// <summary>重开一局：停止进行中的演出、重建会话并重置界面。</summary>
@@ -151,7 +171,6 @@ namespace AIFramework.Adapters.Unity.Battle
             _isActionBusy = false;
             _selectingScanTarget = false;
             _ended = false;
-            _elapsedSeconds = 0f;
             _lastWarnTipStage = 0;
             _lastSecondShown = -1;
             _nextCountdownSecond = 10;
@@ -203,6 +222,8 @@ namespace AIFramework.Adapters.Unity.Battle
                     _host = AIFrameworkApp.EnsureHost();
                 }
 
+                _audioPlayer?.BindAudioService(_host.Audio);
+
                 if (_host.Sessions.HasActiveSession)
                 {
                     _host.Sessions.Release();
@@ -221,7 +242,7 @@ namespace AIFramework.Adapters.Unity.Battle
             }
 
             var setup = new MineSweeperSetupPayload(
-                rows, cols, targetMines, safeZoneSize, actualSeed, energyThreshold);
+                rows, cols, targetMines, safeZoneSize, actualSeed, energyThreshold, TimeLimitSeconds);
             var request = new GameplaySessionRequest(
                 new GameplayCartridgeId("MineSweeper"),
                 new GameplayInitData(1, actualSeed, 1),
@@ -237,11 +258,12 @@ namespace AIFramework.Adapters.Unity.Battle
                 return false;
             }
 
+            _timedSession = _session as ITimedGameplaySession;
             _view = _session as IMineSweeperReadView;
             _input = _session as IMineSweeperInput;
-            if (_view == null || _input == null)
+            if (_view == null || _input == null || _timedSession == null)
             {
-                Debug.LogError("[MineSweeperBootstrap] 会话未实现 IMineSweeperReadView/IMineSweeperInput。");
+                Debug.LogError("[MineSweeperBootstrap] 会话未实现 IMineSweeperReadView/IMineSweeperInput/ITimedGameplaySession。");
                 return false;
             }
 
@@ -551,10 +573,12 @@ namespace AIFramework.Adapters.Unity.Battle
                 : 0;
             int completeScore = (isWin && explodedCount == 0) ? 3000 : 0;
 
+            _host?.PublishGameFinished(GameplayKernelType.Turn, 1, isWin);
+
             int timeScore = 0;
             if (isWin)
             {
-                float remaining = Mathf.Max(0f, TimeLimitSeconds - _elapsedSeconds);
+                float remaining = _timedSession != null ? _timedSession.RemainingSeconds : 0f;
                 double rawTimeScore = explodedCount == 0
                     ? (remaining / 0.1d * 3d)
                     : (remaining / 0.5d * 3d);

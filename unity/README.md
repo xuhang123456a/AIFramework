@@ -64,25 +64,25 @@ src/Adapters/AIFramework.Adapters.Unity -> com.aiframework.adapters.unity
 
 菜单 **AIFramework → 创建大厅场景**，生成 `Assets/AIFrameworkDemo/Scenes/LobbyScene.unity`：Canvas + 签到/商店/任务/邮件四个面板 + `LobbyController`。
 
-- 场景由编辑器脚本建（`unity/Assets/AIFrameworkDemo/Editor/LobbySceneBuilder.cs`），AI 不碰 `.unity` YAML；
-- 运行时 `LobbyController` 自己 `new AIFrameworkUnityHost()` 并装配四个 Presenter，控件引用在生成时已喂好；
+- 演示场景由编辑器脚本生成（`unity/Assets/AIFrameworkDemo/Editor/LobbySceneBuilder.cs`），正式玩法场景可直接使用美术 Prefab 与正常 Unity 工作流；
+- 运行时 `LobbyController` 从常驻容器 `AIFrameworkApp.EnsureHost()` 借用共享宿主并装配各面板 Presenter，控件引用在生成时已喂好；
 - 按 Play 后：点"领取今天"走签到切片，点商品买走商店切片（先扣后给），点"打一场"跑一轮 Realtime 内核并把 `GameFinishedEvent` 喂给任务切片；
 - 子表缺失时对应面板自动降级（Console 会打 `[AIFramework] xxx 装配失败`），不影响其它面板。
 
-## 二之五、场景一览（全部由编辑器菜单生成）
+## 二之五、场景一览（黄金场景集）
 
-| 菜单项 | 场景 | 玩法 | 状态 |
-|---|---|---|---|
-| `AIFramework/创建演示场景` | `DemoScene` | Realtime 护盾反射最小演示（两个 Capsule + 飞行物） | 已有 |
-| `AIFramework/创建大厅场景` | `LobbyScene` | Meta 主板：签到/商店/任务/邮件 + 打一场 | 已有 |
-| `AIFramework/创建启动场景` | `BootScene` | 启动 → 自动跳 `LobbyScene` | 新增 |
-| `AIFramework/创建卡牌战斗场景` | `CardBattleScene` | Kernel.Turn · CardBattle（抽牌/能量/回合） | 新增 |
-| `AIFramework/创建三消场景` | `Match3Scene` | Kernel.Turn · Match3（交换/消除/级联） | 新增 |
-| `AIFramework/把场景加入 Build Settings` | — | 按 Boot → Lobby → CardBattle → Match3 顺序写入 Build Settings | 新增 |
+| 场景 | 定位 | 用到的内核 / 切片 |
+|---|---|---|
+| `BootScene` | AOT 启动壳（YooAsset / HybridCLR 反射拉起 `HotUpdateEntry` → 预热 `AIFrameworkApp` → 进大厅） | `Boot.AOT` |
+| `LobbyScene` | Meta 主板：签到 / 商店 / 任务 / 邮件 / 本地化 / 引导 / 玩法入口 | Meta 全家桶 |
+| `ArenaScene` | Realtime 竞技场（护盾反射、波次、重开、回放） | `BattleWorld` + `RealtimeSceneBinder` |
+| `GachaScene` | 抽卡面板（单抽 / 十连 / 保底） | `Feature.Gacha` |
+| `MineSweeperScene` | 完整商业样板：扫雷（14×14/45 雷，安全区、道具、`ITimedGameplaySession`、全局 `IAudioService`） | `MineSweeperWorld` |
+| `DemoScene` | Realtime 护盾反射最小演示（两个 Capsule + 飞行物） | `BattleWorld` |
 
-**场景切换纪律**：Boot 场景**不创建宿主**；每个玩法场景自己 `new AIFrameworkUnityHost()` 并在 `OnDestroy` `Dispose()`（`LoadScene` 是同步的，旧场景对象先销毁，宿主时序自然正确）。
+**场景切换纪律**：全局唯一 `AIFrameworkUnityHost` 由 `AIFrameworkApp`（`DontDestroyOnLoad`）持有，其根节点同时托管 `UnityAudioService` 与 `UnityVfxService` 的常驻物体。`HotUpdateEntry` 在首跳前预热宿主；编辑器里从任意玩法场景直接点 Play 时由 `AIFrameworkApp.EnsureHost()` 懒创建。各场景控制器在 `OnDestroy` 中只释放本场景的局内会话与 UI 绑定，**严禁调用 `host.Dispose()`**。
 
-**场景间导航**：大厅有「进入卡牌战斗场景」「进入三消场景」两个按钮；战斗场景有「返回大厅」。跳转统一走 `SceneNavigator` + `UnitySceneDirector`（同场景不重载、场景缺失只打错误日志不崩）。切场景前大厅会先存一次背包。
+**场景间导航**：跳转统一走 `SceneNavigator` + `UnitySceneDirector`（支持同步 `Load` 与带进度回调的异步 `LoadAsync`，优先走 YooAsset 热更场景，未启用时走 `SceneManager.LoadSceneAsync`）。切场景前大厅会先存一次背包。
 
 ### 场景可以离屏批量生成（不需要人点菜单）
 
@@ -129,11 +129,9 @@ pwsh unity/tools/check-adapter-compile.ps1
 
 | 限制 | 现状 | 后续 |
 |---|---|---|
-| HybridCLR 热更 | **未接入** | 按包内 asmdef 拆热更程序集、补齐 AOT 元数据清单、真机验证 |
-| 资源加载 | `UnityAssetLoader` 直读 `StreamingAssets` | Android 上 `StreamingAssets` 不是普通文件，接 YooAsset/Addressables 时整体替换该类，接口不变 |
-| UI 绑定代码生成 | **未接入** | `UIBindNode` 标记 + `I<Panel>View.g.cs` / `<Panel>ViewBinder.g.cs` 双向生成器 |
-| 导表 | 只有 Phase 1 的 12 字节夹具（`Assets/StreamingAssets/AIFrameworkDemo/TbSignInReward.bin`） | 接 Luban `cs-bin`，`IBinaryTableLoader` 换实现 |
-| 场景/预制体 | 只有菜单生成的演示场景 | 正式场景由项目侧搭建 |
+| HybridCLR + YooAsset 真机闭环 | `Boot.AOT` 与 6 个热更程序集拆分、YooAsset 管线已通过形状编译与纯 .NET 校验 | 在已安装 IL2CPP 模块的 Unity 编辑器中完成真机出包、AssetBundle Collector 规则与热更回滚验证 |
+| 远端网络服务 | 云存档、排行与对局校验已定义纯接口与离线模拟实现 | 接入项目后端真实 HTTP/RPC 实现 |
+| UI 观感与真机音频 | `viewgen` 与 `IAudioService` 均已跑通离线闸门 | 正式项目按美术资产验收排版与真机听感 |
 
 ## 五、排障
 

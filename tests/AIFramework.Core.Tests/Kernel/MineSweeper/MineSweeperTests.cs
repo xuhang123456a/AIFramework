@@ -1209,5 +1209,54 @@ namespace AIFramework.Core.Tests.Kernel
             Assert.Equal(expectedLoss, world.PenaltyScore);
             Assert.Equal(-expectedLoss, world.LastFeedback.ScoreDelta);
         }
+
+        [Fact]
+        public void TimedSession_Advances_Pauses_And_TimesOut_Deterministically()
+        {
+            GameplayInitData init = MakeInit(seed: 2026);
+            var setup = new MineSweeperSetupPayload(
+                rows: 10, cols: 10, mineCount: 15, safeZoneSize: 4, seed: 2026, energyThreshold: 20, timeLimitSeconds: 10f);
+            var world = new MineSweeperWorld(in init, setup);
+            Assert.True(world.TryInitializeBoard());
+
+            ITimedGameplaySession timed = world;
+            Assert.Equal(10f, timed.TimeLimitSeconds);
+            Assert.Equal(0f, timed.ElapsedSeconds);
+            Assert.Equal(10f, timed.RemainingSeconds);
+            Assert.False(timed.IsTimedOut);
+            Assert.False(world.IsFinished);
+
+            world.Step(4f);
+            Assert.Equal(4f, timed.ElapsedSeconds);
+            Assert.Equal(6f, timed.RemainingSeconds);
+            Assert.False(timed.IsTimedOut);
+
+            timed.IsPaused = true;
+            world.Step(5f);
+            Assert.Equal(4f, timed.ElapsedSeconds);
+            Assert.Equal(6f, timed.RemainingSeconds);
+            Assert.False(timed.IsTimedOut);
+
+            timed.IsPaused = false;
+            world.Step(8f);
+            Assert.Equal(10f, timed.ElapsedSeconds);
+            Assert.Equal(0f, timed.RemainingSeconds);
+            Assert.True(timed.IsTimedOut);
+            Assert.True(world.IsFinished);
+
+            (int r, int c) = FindCell(world, (row, col) =>
+                world.GetCellState(row, col) == MineSweeperCellState.Hidden);
+            Assert.False(world.TryReveal(r, c));
+
+            GameplayResult result = world.CollectResult();
+            Assert.False(result.IsVictory);
+            Assert.Empty(result.Loots);
+
+            world.Reset();
+            Assert.False(timed.IsTimedOut);
+            Assert.Equal(0f, timed.ElapsedSeconds);
+            Assert.Equal(10f, timed.RemainingSeconds);
+            Assert.False(world.IsFinished);
+        }
     }
 }

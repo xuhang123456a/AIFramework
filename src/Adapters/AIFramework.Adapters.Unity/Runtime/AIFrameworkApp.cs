@@ -92,7 +92,10 @@ namespace AIFramework.Adapters.Unity
                 return _host;
             }
 
-            var host = new AIFrameworkUnityHost(serviceRoot: transform);
+            var host = new AIFrameworkUnityHost(new AIFrameworkHostOptions
+            {
+                ServiceRoot = transform
+            });
             host.Initialize();
             _host = host;
             _isDisposed = false;

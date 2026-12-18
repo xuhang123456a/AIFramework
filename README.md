@@ -63,8 +63,8 @@ AIFramework/
 │   ├── AIFramework.Core/             CQE 总线、因果环形日志、会话宿主、红点、存档、回放、校验台账
 │   ├── AIFramework.Features/         业务切片：每个切片一个 Feature.<Name>/ + 60 行 CONTRACT.md
 │   ├── AIFramework.Kernel.Realtime/  实时固定帧管线（6 阶段、零 GC、护盾反射、出界回收）
-│   └── AIFramework.Kernel.Turn/      回合卡带：卡牌 / 三消 / 战棋 / 推箱子 / 俄罗斯方块 / 自走棋 /
-│                                     跑酷 / 音游 / 平台跳跃 / 肉鸽卡牌 / 黑白棋 / 大富翁 / 视觉小说 / 扫雷
+│   └── AIFramework.Kernel.Turn/      回合卡带：基础回合卡带 + 扫雷完整样板（MineSweeper，支持 ITimedGameplaySession）
+│                                     （早期多品类占位演示已归档至 Git tag archive/multi-genre-showcase）
 ├── tables/                           配置表源 JSON，经 Luban 导出为 .bin
 ├── tests/                            纯逻辑测试 + ArchTests 架构守卫 + Unity EditMode/PlayMode 测试
 ├── tools/                            验证与生成工具（详见 3.4）
@@ -140,7 +140,7 @@ pwsh tools/verify-all.ps1 -Unity     # 追加真 Unity 层：场景生成 + Edit
 
 - **通过判据只有一条**：退出码 `0` 且末尾打印「全部闸门通过」。CI 也靠退出码判定。
 - **它跑什么**：`dotnet build` → `dotnet test` → `viewgen --all` → `export-tables.ps1 -Check` → 各体检工具 → `check-adapter-compile.ps1` → 可选的真 Unity 层。
-- **它和 CI 的关系**：`ci.yml` 跑的是**同一组离线闸门**，但步骤分别写在 YAML 和脚本里，加新体检工具时两处都要改。
+- **它和 CI 的关系**：`ci.yml` 直接调用 `pwsh tools/verify-all.ps1`，本地与 CI 共享同一份闸门清单，不再重复维护。
 - **它跑不了的**：渲染观感、UI 布局、手感、动画时序——这些只能人眼验收。
 
 `pwsh tools/export-tables.ps1 -Check` 使用 Luban `aifw-bin` 目标重新生成配置表，再逐字节核对唯一数据源 `unity/Assets/StreamingAssets/AIFrameworkDemo/*.bin`（Console 通过 `.csproj` 链接共享同份字节），同时执行 `tablegen --check-code` 校验强类型 `Tb*Reader.g.cs` 一致性。首次运行下载并校验固定版本的发行包。已有本地 Luban 时可传 `-LubanDll`。
@@ -172,10 +172,9 @@ pwsh tools/verify-all.ps1 -Unity     # 追加真 Unity 层：场景生成 + Edit
 
 ## 六、已知边界（诚实记录）
 
-- **Unity 观感未人眼验收**：字符网格用 `LegacyRuntime.ttf`（比例字体），列宽不严格对齐；中文/符号字形是否缺字需真机确认。
+- **Unity 观感未人眼验收**：脚本生成演示场景使用默认字体与基础布局，中文/符号字形是否缺字需真机确认。
 - **Unity 音频未真机听**：`IAudioService` 与 `AudioSource` 池只过了形状校验。
-- **异步 PVP 的对手池由本地公式生成**（注释标明"真实环境由服务端下发"）；`IMatchValidator` 的 HTTP 未接线，Unity 侧远端一律返回 `Unavailable`。
+- **远端校验端口未接真实 HTTP**：`IMatchValidator` 的 HTTP 未接线，Unity 侧远端一律返回 `Unavailable`。
 - **HybridCLR + YooAsset 真机打包与资源收集**：`Boot.AOT` 与 6 个热更程序集拆分、`HybridCLRSettings.asset`、YooAsset 初始化/热更管线及 `HotUpdatePackage` 已通过四工程隔离形状编译与纯 .NET 校验；但实际 IL2CPP 出包、YooAsset AssetBundle Collector 收集规则配置与真机热更回滚仍需在已安装 IL2CPP 模块的 Unity 编辑器内执行闭环（见 [Doc/07](Doc/07_HybridCLR接入方案.md)）。
 - **云存档未接真实 HTTP**：`ICloudSaveService` 与合并策略已完成并有覆盖测试，但 Unity 侧是离线模拟（`persistentDataPath/cloudsaves` 文件镜像），远端接口未接线。
 - **帧耗时基线是"整帧间隔"**，不是"本组件耗时"；`GC.GetAllocatedBytesForCurrentThread` 在 IL2CPP 上待真机确认。
-- **跑酷/平台跳跃的自动演示**：跑酷默认 autoPlay 永不撞死（内核只在碰撞时结束），要看结算需关掉 autoPlay 撞一次。
