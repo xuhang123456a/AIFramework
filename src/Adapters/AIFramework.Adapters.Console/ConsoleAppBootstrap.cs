@@ -15,7 +15,6 @@ using AIFramework.Core.Replay;
 using AIFramework.Core.Save;
 using AIFramework.Core.Testing;
 using AIFramework.Core.Services;
-using AIFramework.Kernel.Turn.Match3;
 using AIFramework.Features.Achievement;
 using AIFramework.Features.ActivitySchedule;
 using AIFramework.Features.DailySignIn;
@@ -114,7 +113,6 @@ namespace AIFramework.Adapters.Console
             WireVoiceOver();
             WireSaveMigration();
             WireEconomySim();
-            WireMatch3Difficulty();
             WirePlayerMetrics();
             WireGuideDemo();
             WireSaveCompression();
@@ -143,8 +141,6 @@ namespace AIFramework.Adapters.Console
             SimulateClaim(presenter, signIn, "领取今天");
 
             RunTurnSandbox();
-            RunCardBattleSandbox();
-            RunMatch3Sandbox();
             int realtimeFrames = RunRealtimeSandbox();
 
             ExportCausalLog();
@@ -219,132 +215,6 @@ namespace AIFramework.Adapters.Console
             _writer.WriteLine("[Turn] 胜负=" + result.IsVictory + "，推演步数=" + result.StepCount
                 + "，存活=" + result.RemainingUnits + "，战利品=" + DescribeLoots(result));
             GrantLoots(result);
-        }
-
-        /// <summary>
-        /// 卡牌战斗冒烟：只通过 <see cref="ICardBattleInput"/> 出牌/结束回合，读取
-        /// <see cref="ICardBattleReadView"/> 做决策——和 UI 拿到的是同一组接口。
-        /// </summary>
-        private void RunCardBattleSandbox()
-        {
-            var init = new GameplayInitData(1, 20261120, 2);
-            IGameplaySession session = _host.Begin(GameplayKernelType.CardBattle, in init);
-
-            var view = (ICardBattleReadView)session;
-            var input = (ICardBattleInput)session;
-            int guard = 0;
-
-            while (!session.IsFinished && guard++ < 400)
-            {
-                bool played = false;
-                for (int i = 0; i < view.HandCount; i++)
-                {
-                    if (input.TryPlayCard(i))
-                    {
-                        played = true;
-                        break;
-                    }
-                }
-
-                if (!played)
-                {
-                    input.EndTurn();
-                }
-
-                session.Step(1f / 60f);
-            }
-
-            GameplayResult result = _host.EndAndCollect();
-            _writer.WriteLine("[CardBattle] 回合=" + view.TurnIndex + " 胜负=" + result.IsVictory
-                + " 敌HP=" + view.EnemyHp + " 我HP=" + view.PlayerHp
-                + " 手牌=" + view.HandCount + " 抽/" + view.DrawPileCount + " 弃/" + view.DiscardPileCount
-                + " 步数=" + result.StepCount + " 战利品=" + DescribeLoots(result));
-            GrantLoots(result);
-        }
-
-        /// <summary>
-        /// 三消冒烟：按固定顺序尝试相邻交换，读取 <see cref="IMatch3ReadView"/> 打印棋盘状态。
-        /// <para>
-        /// <b>横纵两个方向都要扫</b>：早期版本只扫横向，而 <see cref="IMatch3Input.TryShuffle"/> 是按
-        /// "横+纵可行手总数为 0"才放行的。当盘面只剩纵向可行手时，横向扫不到、洗牌又被拒，
-        /// 循环既推进不了步数也换不了局面，会一路空转到保护上限，
-        /// 最后 <c>EndAndCollect</c> 抛出"对局尚未结束"——一个看似"跑完了"的假成功。
-        /// </para>
-        /// <para>
-        /// <b>死局必须洗牌</b>：7 色棋盘凑三连的概率远低于 5 色，死局是常态；
-        /// 只空推不减步数，对局永远结束不了。
-        /// </para>
-        /// </summary>
-        private void RunMatch3Sandbox()
-        {
-            var init = new GameplayInitData(1, 20261120, 0);
-            IGameplaySession session = _host.Begin(GameplayKernelType.Match3, in init);
-
-            var view = (IMatch3ReadView)session;
-            var input = (IMatch3Input)session;
-            int guard = 0;
-            int shuffles = 0;
-
-            while (!session.IsFinished && guard++ < 200)
-            {
-                if (TrySwapAnyDirection(input, view))
-                {
-                    continue;
-                }
-
-                // 没有任何可消的相邻交换：先洗牌解开死局（消耗 1 步），再退一步空推推进级联。
-                if (input.TryShuffle())
-                {
-                    shuffles++;
-                }
-                else
-                {
-                    session.Step(1f / 60f);
-                }
-            }
-
-            if (!session.IsFinished)
-            {
-                // 走到这里说明推演没能收敛：显式报错，不要伪造一个"已结算"的结果。
-                _writer.WriteLine("[Match3] 未在 " + guard + " 步内收敛（分数=" + view.Score
-                    + " 步数=" + view.MovesLeft + " 可行手=" + view.AvailableMoveCount
-                    + " 级联中=" + view.IsResolving + "）。");
-                return;
-            }
-
-            GameplayResult result = _host.EndAndCollect();
-            _writer.WriteLine("[Match3] 分数=" + view.Score + "/" + view.TargetScore
-                + " 步数=" + view.MovesLeft + " 颜色=" + view.ColorCount
-                + " 破冰/清除=" + view.ClearedCount + " 评级=" + view.LastRating
-                + " 进度‰=" + view.ProgressPermille + " 洗牌=" + shuffles
-                + " 胜负=" + result.IsVictory
-                + " 战斗步数=" + result.StepCount + " 战利品=" + DescribeLoots(result));
-            GrantLoots(result);
-        }
-
-        /// <summary>
-        /// 按固定顺序找一手可成的交换：先横后纵、从上到下、从左到右。
-        /// 返回值只表示"是否交换成功"，交换失败（构不成三连）不消耗步数，可以继续找下一手。
-        /// </summary>
-        private static bool TrySwapAnyDirection(IMatch3Input input, IMatch3ReadView view)
-        {
-            for (int y = 0; y < view.Height; y++)
-            {
-                for (int x = 0; x < view.Width; x++)
-                {
-                    if (x + 1 < view.Width && input.TrySwap(x, y, x + 1, y))
-                    {
-                        return true;
-                    }
-
-                    if (y + 1 < view.Height && input.TrySwap(x, y, x, y + 1))
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            return false;
         }
 
         private int RunRealtimeSandbox()
@@ -567,20 +437,6 @@ namespace AIFramework.Adapters.Console
             metrics.EndSession();
 
             _writer.WriteLine(metrics.ToCsv().TrimEnd());
-        }
-
-        /// <summary>三消难度评估演示：对一张 8×8 示例盘算可行手与难度分（关卡批量导入时用同一口径）。</summary>
-        private void WireMatch3Difficulty()
-        {
-            var cells = new int[64];
-            int[] pattern = { 1, 2, 3, 1, 2, 3, 1, 2 };
-            for (int i = 0; i < cells.Length; i++)
-            {
-                cells[i] = pattern[(i / 8 + i % 8) % pattern.Length];
-            }
-
-            Match3DifficultyReport report = Match3DifficultyEvaluator.Evaluate(cells, 8, 8);
-            _writer.WriteLine(report.ToReportLine());
         }
 
         /// <summary>

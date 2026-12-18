@@ -38,14 +38,8 @@ namespace AIFramework.Fixtures
                 WriteShop(target);
                 WriteQuest(target);
                 WriteMail(target);
-                WriteCard(target);
-                WriteBuilding(target);
                 WriteGachaPool(target);
-                WriteMergeItem(target);
                 WriteLocalization(target);
-                WriteTower(target);
-                WriteTycoonBuilding(target);
-                WriteIdleStage(target);
                 Console.WriteLine("已生成夹具：" + Path.GetFullPath(target));
             }
 
@@ -127,112 +121,6 @@ namespace AIFramework.Fixtures
             });
         }
 
-        private static void WriteCard(string directory)
-        {
-            // TbCard: row{cardId, cost, damage, block, copies} —— 20 字节/行
-            var rows = new List<(int CardId, int Cost, int Damage, int Block, int Copies)>
-            {
-                (1, 1, 6, 0, 3),
-                (2, 1, 0, 5, 3),
-                (3, 2, 12, 0, 2),
-                (4, 0, 3, 3, 2)
-            };
-
-            WriteTable(Path.Combine(directory, "TbCard.bin"), rows.Count, (writer, index) =>
-            {
-                (int cardId, int cost, int damage, int block, int copies) = rows[index];
-                writer.Write(cardId);
-                writer.Write(cost);
-                writer.Write(damage);
-                writer.Write(block);
-                writer.Write(copies);
-            });
-        }
-
-        private static void WriteTower(string directory)
-        {
-            // TbTower: row{towerId, cost, damage, range} —— 16 字节/行（塔防切片的 Feature.TowerDefense 子表）
-            var rows = new List<(int TowerId, int Cost, int Damage, int Range)>
-            {
-                (1, 100, 10, 2),
-                (2, 250, 24, 3)
-            };
-
-            WriteTable(Path.Combine(directory, "TbTower.bin"), rows.Count, (writer, index) =>
-            {
-                (int towerId, int cost, int damage, int range) = rows[index];
-                writer.Write(towerId);
-                writer.Write(cost);
-                writer.Write(damage);
-                writer.Write(range);
-            });
-        }
-
-        private static void WriteTycoonBuilding(string directory)
-        {
-            // TbTycoonBuilding: row{buildingId, kind, buildCost, baseIncome, maxLevel} —— 20 字节/行
-            // （模拟经营切片 Feature.Tycoon 的子表；kind: 0 摊位 / 1 商店 / 2 餐厅）
-            var rows = new List<(int BuildingId, int Kind, int BuildCost, int BaseIncome, int MaxLevel)>
-            {
-                (1, 0, 100, 5, 5),
-                (2, 1, 300, 12, 5),
-                (3, 2, 800, 30, 3)
-            };
-
-            WriteTable(Path.Combine(directory, "TbTycoonBuilding.bin"), rows.Count, (writer, index) =>
-            {
-                (int buildingId, int kind, int buildCost, int baseIncome, int maxLevel) = rows[index];
-                writer.Write(buildingId);
-                writer.Write(kind);
-                writer.Write(buildCost);
-                writer.Write(baseIncome);
-                writer.Write(maxLevel);
-            });
-        }
-
-        private static void WriteIdleStage(string directory)
-        {
-            // TbIdleStage: row{stageId, enemyHp, enemyAttack, goldReward, requiredPower} —— 20 字节/行
-            // （挂机 RPG 切片 Feature.IdleRpg 的子表；stageId 必须从 1 起逐行连续）
-            var rows = new List<(int StageId, int EnemyHp, int EnemyAttack, int GoldReward, int RequiredPower)>
-            {
-                (1, 30, 2, 20, 10),
-                (2, 60, 4, 40, 16),
-                (3, 120, 6, 80, 28),
-                (4, 240, 9, 160, 46),
-                (5, 480, 12, 320, 70)
-            };
-
-            WriteTable(Path.Combine(directory, "TbIdleStage.bin"), rows.Count, (writer, index) =>
-            {
-                (int stageId, int enemyHp, int enemyAttack, int goldReward, int requiredPower) = rows[index];
-                writer.Write(stageId);
-                writer.Write(enemyHp);
-                writer.Write(enemyAttack);
-                writer.Write(goldReward);
-                writer.Write(requiredPower);
-            });
-        }
-
-        private static void WriteBuilding(string directory)
-        {
-            // TbBuilding: row{buildingId, baseIncome, upgradeCost, maxLevel} —— 16 字节/行
-            var rows = new List<(int BuildingId, int BaseIncome, int UpgradeCost, int MaxLevel)>
-            {
-                (1, 5, 100, 5),
-                (2, 12, 250, 5),
-                (3, 30, 600, 3)
-            };
-
-            WriteTable(Path.Combine(directory, "TbBuilding.bin"), rows.Count, (writer, index) =>
-            {
-                (int buildingId, int baseIncome, int upgradeCost, int maxLevel) = rows[index];
-                writer.Write(buildingId);
-                writer.Write(baseIncome);
-                writer.Write(upgradeCost);
-                writer.Write(maxLevel);
-            });
-        }
 
         private static void WriteGachaPool(string directory)
         {
@@ -253,26 +141,6 @@ namespace AIFramework.Fixtures
             });
         }
 
-        private static void WriteMergeItem(string directory)
-        {
-            // TbMergeItem: row{level, itemId, sellGold} —— 12 字节/行，level 必须从 1 连续
-            var rows = new List<(int Level, int ItemId, int SellGold)>
-            {
-                (1, 3001, 10),
-                (2, 3002, 30),
-                (3, 3003, 70),
-                (4, 3004, 150),
-                (5, 3005, 300)
-            };
-
-            WriteTable(Path.Combine(directory, "TbMergeItem.bin"), rows.Count, (writer, index) =>
-            {
-                (int level, int itemId, int sellGold) = rows[index];
-                writer.Write(level);
-                writer.Write(itemId);
-                writer.Write(sellGold);
-            });
-        }
 
         private static void WriteLocalization(string directory)
         {

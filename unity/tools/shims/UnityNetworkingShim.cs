@@ -9,6 +9,10 @@ namespace UnityEngine
     {
         public bool isDone { get; protected set; }
 
+        public float progress { get; protected set; }
+
+        public bool allowSceneActivation { get; set; } = true;
+
         public event Action<AsyncOperation>? completed;
 
         protected void InvokeCompleted()

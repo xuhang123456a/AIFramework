@@ -135,12 +135,6 @@ namespace AIFramework.Demo.Editor
             Button battleButton = CreateButton("BattleButton", root, "打一场（Realtime 内核）");
             SetHeight(battleButton.gameObject, RowHeight);
 
-            Button cardBattleButton = CreateButton("CardBattleButton", root, "进入卡牌战斗场景");
-            SetHeight(cardBattleButton.gameObject, RowHeight);
-
-            Button match3Button = CreateButton("Match3Button", root, "进入三消场景");
-            SetHeight(match3Button.gameObject, RowHeight);
-
             // 弹窗队列演示：三个不同优先级的弹窗入队，逐个关闭时按优先级出队（10 号最后）。
             Text popupStatus = CreateLabel("PopupStatus", root, "弹窗队列：0 个");
             SetHeight(popupStatus.gameObject, LabelHeight);
@@ -172,28 +166,11 @@ namespace AIFramework.Demo.Editor
             Button guideConfirmButton = CreateButton("GuideConfirmButton", root, "完成当前引导步");
             SetHeight(guideConfirmButton.gameObject, RowHeight);
 
-            // 其余玩法场景统一用 SceneNavigator：不用往 LobbyController 里塞一堆字段，
+            // 其余演示场景统一用 SceneNavigator：不用往 LobbyController 里塞一堆字段，
             // 场景装配校验也会自动检查这些按钮的 targetScene/button 有没有漏注入。
             CreateSceneEntry(root, "ArenaButton", "进入竞技场场景", "ArenaScene");
-            CreateSceneEntry(root, "TowerDefenseButton", "进入塔防场景", "TowerDefenseScene");
-            CreateSceneEntry(root, "IdleButton", "进入放置场景", "IdleScene");
             CreateSceneEntry(root, "GachaButton", "进入抽卡场景", "GachaScene");
-            CreateSceneEntry(root, "PuzzleButton", "进入解谜场景", "PuzzleScene");
-            CreateSceneEntry(root, "TetrisButton", "进入俄罗斯方块场景", "TetrisScene");
-            CreateSceneEntry(root, "AutoChessButton", "进入自走棋场景", "AutoChessScene");
-            CreateSceneEntry(root, "RhythmButton", "进入音游场景", "RhythmScene");
-            CreateSceneEntry(root, "BulletHellButton", "进入弹幕场景", "BulletHellScene");
-            CreateSceneEntry(root, "RunnerButton", "进入跑酷场景", "RunnerScene");
-            CreateSceneEntry(root, "PlatformerButton", "进入平台跳跃场景", "PlatformerScene");
-            CreateSceneEntry(root, "RoguelikeButton", "进入肉鸽卡牌场景", "RoguelikeScene");
-            CreateSceneEntry(root, "BoardGameButton", "进入棋类场景", "BoardGameScene");
-            CreateSceneEntry(root, "TacticsButton", "进入战棋场景", "TacticsScene");
-            CreateSceneEntry(root, "MergeButton", "进入合成场景", "MergeScene");
-            CreateSceneEntry(root, "AsyncPvpButton", "进入异步PVP场景", "AsyncPvpScene");
-            CreateSceneEntry(root, "TycoonButton", "进入模拟经营场景", "TycoonScene");
-            CreateSceneEntry(root, "IdleRpgButton", "进入挂机 RPG 场景", "IdleRpgScene");
-            CreateSceneEntry(root, "MonopolyButton", "进入大富翁场景", "MonopolyScene");
-            CreateSceneEntry(root, "VisualNovelButton", "进入视觉小说场景", "VisualNovelScene");
+            CreateSceneEntry(root, "MineSweeperButton", "进入扫雷场景", "MineSweeperScene");
 
             CreateOverlayLayer(canvas);
 
@@ -211,8 +188,6 @@ namespace AIFramework.Demo.Editor
             SetReference(controller, "mailHud", mailHud);
             SetReference(controller, "battleButton", battleButton);
             SetReference(controller, "statusText", status);
-            SetReference(controller, "cardBattleButton", cardBattleButton);
-            SetReference(controller, "match3Button", match3Button);
 
             var popupHud = lobbyGo.AddComponent<AIFramework.Adapters.Unity.Lobby.PopupHud>();
             SetReference(popupHud, "statusText", popupStatus);

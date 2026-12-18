@@ -130,9 +130,7 @@ namespace AIFramework.Adapters.Unity
         {
             try
             {
-                var host = new AIFrameworkUnityHost();
-                host.Initialize();
-                _host = host;
+                _host = AIFrameworkApp.EnsureHost();
                 _ready = true;
             }
             catch (Exception exception)
@@ -237,9 +235,10 @@ namespace AIFramework.Adapters.Unity
             CollectAndLogResult();
         }
 
-        /// <summary>卸载时释放宿主：解绑视图事件、丢弃未结算会话引用。</summary>
+        /// <summary>卸载时释放本场景会话与引用（不销毁全局常驻宿主）。</summary>
         private void OnDestroy()
         {
+            bool hadSession = _activeSession != null;
             _activeSession = null;
             _activeSandbox = null;
             _stepAccumulator = 0f;
@@ -248,9 +247,9 @@ namespace AIFramework.Adapters.Unity
 
             AIFrameworkUnityHost? host = _host;
             _host = null;
-            if (host != null)
+            if (hadSession && host != null && host.Sessions.HasActiveSession)
             {
-                host.Dispose();
+                host.Sessions.Release();
             }
         }
 

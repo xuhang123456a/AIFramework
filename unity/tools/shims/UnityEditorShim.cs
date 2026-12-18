@@ -387,6 +387,12 @@ namespace UnityEngine.SceneManagement
         {
         }
 
+        /// <summary>按名异步加载（桩：返回一个直接完成的 AsyncOperation）。</summary>
+        public static AsyncOperation? LoadSceneAsync(string sceneName, LoadSceneMode mode = LoadSceneMode.Single)
+        {
+            return new AsyncOperation();
+        }
+
         /// <summary>当前激活场景（桩：空场景，名字为空串）。</summary>
         public static Scene GetActiveScene()
         {

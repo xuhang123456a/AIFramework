@@ -77,12 +77,6 @@ namespace AIFramework.TableCheck
                     case "TbLocalization":
                         CheckLocalization(pair.Value, issues);
                         break;
-                    case "TbCard":
-                        CheckCard(pair.Value, issues);
-                        break;
-                    case "TbMergeItem":
-                        CheckMergeItem(pair.Value, issues);
-                        break;
                     case "TbGachaPool":
                         CheckGachaPool(pair.Value, issues);
                         break;
@@ -92,31 +86,21 @@ namespace AIFramework.TableCheck
                     case "TbMail":
                         CheckMail(pair.Value, issues);
                         break;
-                    case "TbTower":
-                        CheckTower(pair.Value, issues);
-                        break;
-                    case "TbBuilding":
-                    case "TbTycoonBuilding":
-                        CheckBuilding(pair.Key, pair.Value, issues);
-                        break;
                     case "TbActivitySchedule":
-                    CheckActivitySchedule(pair.Value, issues);
-                    break;
-                case "TbLimitedOffer":
-                    CheckLimitedOffer(pair.Value, issues);
-                    break;
-                case "TbSkill":
-                    // 复合主键 (skillId, level)：同技能多等级会重复 skillId，通用"*Id 唯一"规则会误报。
-                    // TbVoiceLine 用专用规则，这里连专用规则都懒得写——列区间校验由 tools/skillcheck 做。
-                    break;
-                case "TbVoiceLine":
-                    CheckVoiceLine(pair.Value, issues);
-                    break;
-                case "TbExperiment":
-                    CheckExperiment(pair.Value, issues);
-                    break;
-                case "TbIdleStage":
-                        CheckIdleStage(pair.Value, issues);
+                        CheckActivitySchedule(pair.Value, issues);
+                        break;
+                    case "TbLimitedOffer":
+                        CheckLimitedOffer(pair.Value, issues);
+                        break;
+                    case "TbSkill":
+                        // 复合主键 (skillId, level)：同技能多等级会重复 skillId，通用"*Id 唯一"规则会误报。
+                        // TbVoiceLine 用专用规则，这里连专用规则都懒得写——列区间校验由 tools/skillcheck 做。
+                        break;
+                    case "TbVoiceLine":
+                        CheckVoiceLine(pair.Value, issues);
+                        break;
+                    case "TbExperiment":
+                        CheckExperiment(pair.Value, issues);
                         break;
                     default:
                         // 未知表：只做"主键列存在 + 主键唯一"这类通用检查（有 id 列才做）。
@@ -521,31 +505,6 @@ namespace AIFramework.TableCheck
             }
         }
 
-        private static void CheckCard(TableData table, List<TableIssue> issues)
-        {
-            CheckUniqueIntColumn(table, "cardId", issues);
-            for (int i = 0; i < table.Rows.Count; i++)
-            {
-                int? cost = GetInt(table, i, "cost");
-                if (cost.HasValue && (cost.Value < 0 || cost.Value > 10))
-                {
-                    issues.Add(new TableIssue(table.Schema.TableName, i, "cost", "费用应在 0..10（越界多半是填错列）"));
-                }
-            }
-        }
-
-        private static void CheckMergeItem(TableData table, List<TableIssue> issues)
-        {
-            CheckUniqueIntColumn(table, "itemId", issues);
-            for (int i = 0; i < table.Rows.Count; i++)
-            {
-                int? level = GetInt(table, i, "level");
-                if (level.HasValue && level.Value < 1)
-                {
-                    issues.Add(new TableIssue(table.Schema.TableName, i, "level", "合成等级必须 ≥1"));
-                }
-            }
-        }
 
         private static void CheckGachaPool(TableData table, List<TableIssue> issues)
         {
@@ -588,54 +547,6 @@ namespace AIFramework.TableCheck
             CheckUniqueIntColumn(table, "mailId", issues);
         }
 
-        private static void CheckTower(TableData table, List<TableIssue> issues)
-        {
-            CheckUniqueIntColumn(table, "towerId", issues);
-            for (int i = 0; i < table.Rows.Count; i++)
-            {
-                int? cost = GetInt(table, i, "cost");
-                if (cost.HasValue && cost.Value <= 0)
-                {
-                    issues.Add(new TableIssue(table.Schema.TableName, i, "cost", "塔价必须 > 0"));
-                }
-            }
-        }
-
-        private static void CheckBuilding(string tableName, TableData table, List<TableIssue> issues)
-        {
-            for (int i = 0; i < table.Rows.Count; i++)
-            {
-                int? cost = GetInt(table, i, "cost");
-                int? income = GetInt(table, i, "incomePerMinute");
-                if (cost.HasValue && cost.Value <= 0)
-                {
-                    issues.Add(new TableIssue(tableName, i, "cost", "建造成本必须 > 0"));
-                }
-
-                if (income.HasValue && income.Value < 0)
-                {
-                    issues.Add(new TableIssue(tableName, i, "incomePerMinute", "收益不能为负（负收益会让玩家越玩越穷）"));
-                }
-            }
-        }
-
-        private static void CheckIdleStage(TableData table, List<TableIssue> issues)
-        {
-            int previousStage = 0;
-            for (int i = 0; i < table.Rows.Count; i++)
-            {
-                int? stage = GetInt(table, i, "stageId");
-                if (stage.HasValue)
-                {
-                    if (stage.Value <= previousStage)
-                    {
-                        issues.Add(new TableIssue(table.Schema.TableName, i, "stageId", "关卡 id 必须严格递增"));
-                    }
-
-                    previousStage = stage.Value;
-                }
-            }
-        }
 
         /// <summary>通用兜底：有 id 类列时只查唯一性，没有就跳过。</summary>
         private static void CheckGenericIdentity(string tableName, TableData table, List<TableIssue> issues)

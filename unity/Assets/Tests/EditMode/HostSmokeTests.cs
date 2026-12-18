@@ -101,7 +101,7 @@ namespace AIFramework.Tests.EditMode
 
             int progressBefore = snapshot.Quests[0].Progress;
 
-            host.PublishGameFinished(GameplayKernelType.CardBattle, 1, isVictory: true);
+            host.PublishGameFinished(GameplayKernelType.Turn, 1, isVictory: true);
 
             var after = new QuestListQueryRequest();
             QuestListSnapshot updated = host.Bus.Query<QuestListQueryRequest, QuestListSnapshot>(in after);
@@ -224,106 +224,24 @@ namespace AIFramework.Tests.EditMode
         }
 
         [Test]
-        public void CardBattle_Session_HonorsReadAndInputPorts()
-        {
-            using AIFrameworkUnityHost host = CreateHost();
-
-            var init = new GameplayInitData(1, 20261120, 2);
-            IGameplaySession session = host.Sessions.Begin(GameplayKernelType.CardBattle, in init);
-
-            var view = session as Contracts.Gameplay.Turn.ICardBattleReadView;
-            var input = session as Contracts.Gameplay.Turn.ICardBattleInput;
-            Assert.IsNotNull(view, "CardBattle 未实现 ICardBattleReadView。");
-            Assert.IsNotNull(input, "CardBattle 未实现 ICardBattleInput。");
-
-            Assert.AreEqual(5, view.HandCount, "开局应抽 5 张手牌。");
-            Assert.AreEqual(3, view.Energy, "开局能量应为 3。");
-
-            bool played = input.TryPlayCard(0);
-            Assert.IsTrue(played, "第一张手牌应能打出。");
-            Assert.Less(view.Energy, 3, "出牌后能量应减少。");
-
-            // 一直打到结束，确认端口能让一局走完。
-            int guard = 0;
-            while (!session.IsFinished && guard++ < 400)
-            {
-                bool any = false;
-                for (int i = 0; i < view.HandCount; i++)
-                {
-                    if (input.TryPlayCard(i))
-                    {
-                        any = true;
-                        break;
-                    }
-                }
-
-                if (!any)
-                {
-                    input.EndTurn();
-                }
-            }
-
-            Assert.IsTrue(session.IsFinished, "卡牌战斗没有结束。");
-            host.Sessions.EndAndCollect();
-        }
-
-        [Test]
-        public void Match3_Session_EnforcesGridAndMoveRules()
+        public void MineSweeper_Session_HonorsReadAndInputPorts()
         {
             using AIFrameworkUnityHost host = CreateHost();
 
             var init = new GameplayInitData(1, 20261120, 0);
-            IGameplaySession session = host.Sessions.Begin(GameplayKernelType.Match3, in init);
+            IGameplaySession session = host.Sessions.Begin(new GameplayCartridgeId("MineSweeper"), in init);
 
-            var view = session as Contracts.Gameplay.Turn.IMatch3ReadView;
-            var input = session as Contracts.Gameplay.Turn.IMatch3Input;
-            Assert.IsNotNull(view, "Match3 未实现 IMatch3ReadView。");
-            Assert.IsNotNull(input, "Match3 未实现 IMatch3Input。");
+            var view = session as Contracts.Gameplay.Turn.IMineSweeperReadView;
+            var input = session as Contracts.Gameplay.Turn.IMineSweeperInput;
+            Assert.IsNotNull(view, "MineSweeper 未实现 IMineSweeperReadView。");
+            Assert.IsNotNull(input, "MineSweeper 未实现 IMineSweeperInput。");
 
-            Assert.AreEqual(8, view.Width, "棋盘宽度应为 8。");
-            Assert.AreEqual(8, view.Height, "棋盘高度应为 8。");
-            Assert.AreEqual(0, view.GetGem(-1, -1), "越界坐标应返回 0。");
+            Assert.Greater(view.Rows, 0, "棋盘行数应大于 0。");
+            Assert.Greater(view.Cols, 0, "棋盘列数应大于 0。");
+            Assert.IsTrue(input.TryInitializeBoard(), "起手初始化盘面应成功。");
+            Assert.Greater(view.RevealedSafeCount, 0, "起手后应有已翻开的安全格。");
 
-            bool rejectedDiagonal = input.TrySwap(0, 0, 1, 1);
-            Assert.IsFalse(rejectedDiagonal, "对角交换应被拒绝。");
-
-            // 扫一遍找到一次有效交换；死局就洗牌，直到对局结束。
-            // <b>横纵都要扫</b>：内核的 TryShuffle 只在"横+纵可行手总数为 0"时放行，
-            // 只扫横向会出现"横向无解、洗牌又被拒"的僵局，循环既不推进步数也不换局面，
-            // 最后卡在保护上限上——7 色棋盘让这种局面从罕见变成常态。
-            int guard = 0;
-            while (!session.IsFinished && guard++ < 200)
-            {
-                bool swapped = false;
-                for (int y = 0; y < view.Height && !swapped; y++)
-                {
-                    for (int x = 0; x < view.Width && !swapped; x++)
-                    {
-                        if (x + 1 < view.Width && input.TrySwap(x, y, x + 1, y))
-                        {
-                            swapped = true;
-                            break;
-                        }
-
-                        if (y + 1 < view.Height && input.TrySwap(x, y, x, y + 1))
-                        {
-                            swapped = true;
-                        }
-                    }
-                }
-
-                if (!swapped)
-                {
-                    // 死局洗牌（消耗 1 步）；被拒说明级联还没结算完，那就推进一级。
-                    if (!input.TryShuffle())
-                    {
-                        session.Step(1f / 60f);
-                    }
-                }
-            }
-
-            Assert.IsTrue(session.IsFinished, "三消没有结束。");
-            host.Sessions.EndAndCollect();
+            host.Sessions.Release();
         }
     }
 

@@ -35,33 +35,9 @@ namespace AIFramework.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator CardBattleScene_Loads_AndRuns_WithoutErrors()
-        {
-            yield return LoadAndRun<CardBattleController>("CardBattleScene");
-        }
-
-        [UnityTest]
-        public IEnumerator Match3Scene_Loads_AndRuns_WithoutErrors()
-        {
-            yield return LoadAndRun<Match3Controller>("Match3Scene");
-        }
-
-        [UnityTest]
         public IEnumerator ArenaScene_Loads_AndRuns_WithoutErrors()
         {
             yield return LoadAndRun<ArenaController>("ArenaScene");
-        }
-
-        [UnityTest]
-        public IEnumerator TowerDefenseScene_Loads_AndRuns_WithoutErrors()
-        {
-            yield return LoadAndRun<TowerDefenseController>("TowerDefenseScene");
-        }
-
-        [UnityTest]
-        public IEnumerator IdleScene_Loads_AndRuns_WithoutErrors()
-        {
-            yield return LoadAndRun<IdlePanelController>("IdleScene");
         }
 
         [UnityTest]
@@ -71,105 +47,15 @@ namespace AIFramework.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator PuzzleScene_Loads_AndRuns_WithoutErrors()
+        public IEnumerator MineSweeperScene_Loads_AndRuns_WithoutErrors()
         {
-            yield return LoadAndRun<PuzzleController>("PuzzleScene");
-        }
-
-        [UnityTest]
-        public IEnumerator TetrisScene_Loads_AndRuns_WithoutErrors()
-        {
-            yield return LoadAndRun<TetrisController>("TetrisScene");
-        }
-
-        [UnityTest]
-        public IEnumerator AutoChessScene_Loads_AndRuns_WithoutErrors()
-        {
-            yield return LoadAndRun<AutoChessController>("AutoChessScene");
-        }
-
-        [UnityTest]
-        public IEnumerator RhythmScene_Loads_AndRuns_WithoutErrors()
-        {
-            yield return LoadAndRun<RhythmController>("RhythmScene");
-        }
-
-        [UnityTest]
-        public IEnumerator BulletHellScene_Loads_AndRuns_WithoutErrors()
-        {
-            yield return LoadAndRun<BulletHellController>("BulletHellScene");
-        }
-
-        [UnityTest]
-        public IEnumerator RunnerScene_Loads_AndRuns_WithoutErrors()
-        {
-            yield return LoadAndRun<RunnerController>("RunnerScene");
-        }
-
-        [UnityTest]
-        public IEnumerator PlatformerScene_Loads_AndRuns_WithoutErrors()
-        {
-            yield return LoadAndRun<PlatformerController>("PlatformerScene");
-        }
-
-        [UnityTest]
-        public IEnumerator RoguelikeScene_Loads_AndRuns_WithoutErrors()
-        {
-            yield return LoadAndRun<RoguelikeController>("RoguelikeScene");
-        }
-
-        [UnityTest]
-        public IEnumerator BoardGameScene_Loads_AndRuns_WithoutErrors()
-        {
-            yield return LoadAndRun<BoardGameController>("BoardGameScene");
-        }
-
-        [UnityTest]
-        public IEnumerator TycoonScene_Loads_AndRuns_WithoutErrors()
-        {
-            yield return LoadAndRun<TycoonPanelController>("TycoonScene");
-        }
-
-        [UnityTest]
-        public IEnumerator IdleRpgScene_Loads_AndRuns_WithoutErrors()
-        {
-            yield return LoadAndRun<IdleRpgPanelController>("IdleRpgScene");
-        }
-
-        [UnityTest]
-        public IEnumerator TacticsScene_Loads_AndRuns_WithoutErrors()
-        {
-            yield return LoadAndRun<TacticsController>("TacticsScene");
-        }
-
-        [UnityTest]
-        public IEnumerator MergeScene_Loads_AndRuns_WithoutErrors()
-        {
-            yield return LoadAndRun<MergePanelController>("MergeScene");
-        }
-
-        [UnityTest]
-        public IEnumerator AsyncPvpScene_Loads_AndRuns_WithoutErrors()
-        {
-            yield return LoadAndRun<AsyncPvpPanelController>("AsyncPvpScene");
+            yield return LoadAndRun<MineSweeperBootstrap>("MineSweeperScene");
         }
 
         [UnityTest]
         public IEnumerator DemoScene_Loads_AndRuns_WithoutErrors()
         {
             yield return LoadAndRun<AIFrameworkBehaviour>("DemoScene");
-        }
-
-        [UnityTest]
-        public IEnumerator MonopolyScene_Loads_AndRuns_WithoutErrors()
-        {
-            yield return LoadAndRun<MonopolyController>("MonopolyScene");
-        }
-
-        [UnityTest]
-        public IEnumerator VisualNovelScene_Loads_AndRuns_WithoutErrors()
-        {
-            yield return LoadAndRun<VisualNovelController>("VisualNovelScene");
         }
 
         private static IEnumerator LoadAndRun<TComponent>(string sceneName) where TComponent : Component

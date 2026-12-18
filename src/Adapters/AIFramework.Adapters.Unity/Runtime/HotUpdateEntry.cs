@@ -66,6 +66,7 @@ namespace AIFramework.Adapters.Unity
             }
 
             EnsureQualityTierAdapter();
+            AIFrameworkApp.EnsureHost();
 
             string target = string.IsNullOrWhiteSpace(nextScene) ? "LobbyScene" : nextScene;
             bool loadedByYoo = await UnityAssetRuntime.TryLoadSceneViaYooAssetAsync(target, LoadSceneMode.Single);

@@ -200,8 +200,7 @@ namespace AIFramework.Adapters.Unity.Battle
             {
                 if (_host == null)
                 {
-                    _host = new AIFrameworkUnityHost();
-                    _host.Initialize();
+                    _host = AIFrameworkApp.EnsureHost();
                 }
 
                 if (_host.Sessions.HasActiveSession)

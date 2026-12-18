@@ -104,36 +104,10 @@ namespace AIFramework.Demo.Editor
             // 启动场景必须排第一：Build Settings 索引 0 是"按 Play 后自动加载"的那个，且只挂纯 AOT 组件。
             new SceneEntry("BootScene", typeof(AIFramework.Boot.AOT.BootController), BootSceneBuilder.CreateBootScene, requiresCanvas: false),
             new SceneEntry("LobbyScene", typeof(LobbyController), LobbySceneBuilder.CreateLobbyScene),
-            new SceneEntry("CardBattleScene", typeof(CardBattleController), CardBattleSceneBuilder.CreateCardBattleScene),
-            new SceneEntry("Match3Scene", typeof(Match3Controller), Match3SceneBuilder.CreateMatch3Scene),
-            new SceneEntry("TowerDefenseScene", typeof(TowerDefenseController), TowerDefenseSceneBuilder.CreateTowerDefenseScene),
             new SceneEntry("ArenaScene", typeof(ArenaController), ArenaSceneBuilder.CreateArenaScene),
-            new SceneEntry("IdleScene", typeof(IdlePanelController), IdleSceneBuilder.CreateIdleScene),
             new SceneEntry("GachaScene", typeof(GachaPanelController), GachaSceneBuilder.CreateGachaScene),
-            new SceneEntry("PuzzleScene", typeof(PuzzleController), PuzzleSceneBuilder.CreatePuzzleScene),
             new SceneEntry("MineSweeperScene", typeof(MineSweeperBootstrap), MineSweeperSceneBuilder.CreateMineSweeperScene),
-            new SceneEntry("TetrisScene", typeof(TetrisController), TetrisSceneBuilder.CreateTetrisScene),
-            new SceneEntry("AutoChessScene", typeof(AutoChessController), AutoChessSceneBuilder.CreateAutoChessScene),
-            new SceneEntry("RhythmScene", typeof(RhythmController), RhythmSceneBuilder.CreateRhythmScene),
-            new SceneEntry("BulletHellScene", typeof(BulletHellController), BulletHellSceneBuilder.CreateBulletHellScene),
-            new SceneEntry("RunnerScene", typeof(RunnerController), RunnerSceneBuilder.CreateRunnerScene),
-            new SceneEntry("PlatformerScene", typeof(PlatformerController), PlatformerSceneBuilder.CreatePlatformerScene),
-            new SceneEntry("RoguelikeScene", typeof(RoguelikeController), RoguelikeSceneBuilder.CreateRoguelikeScene),
-            new SceneEntry("BoardGameScene", typeof(BoardGameController), BoardGameSceneBuilder.CreateBoardGameScene),
-            new SceneEntry("TacticsScene", typeof(TacticsController), TacticsSceneBuilder.CreateTacticsScene),
-            new SceneEntry("MergeScene", typeof(MergePanelController), MergeSceneBuilder.CreateMergeScene),
-            new SceneEntry("AsyncPvpScene", typeof(AsyncPvpPanelController), AsyncPvpSceneBuilder.CreateAsyncPvpScene),
-            new SceneEntry("TycoonScene", typeof(TycoonPanelController), TycoonSceneBuilder.CreateTycoonScene),
-            new SceneEntry("IdleRpgScene", typeof(IdleRpgPanelController), IdleRpgSceneBuilder.CreateIdleRpgScene),
-
-            // DemoScene 是 Realtime 最小演示 + 调试 HUD，不参与启动链路，
-            // 但它必须排在 Monopoly / VisualNovel 之前：Build Settings 的索引顺序已被
-            // HostSmokeTests.BuildSettings_ContainsAllDemoScenes_InOrder 固化，
-            // 这里的数组顺序就是那条测试的期望值。调整顺序时两处要一起改，否则真机会红。
             new SceneEntry("DemoScene", typeof(AIFrameworkBehaviour), DemoSceneBuilder.CreateDemoScene),
-
-            new SceneEntry("MonopolyScene", typeof(MonopolyController), MonopolySceneBuilder.CreateMonopolyScene),
-            new SceneEntry("VisualNovelScene", typeof(VisualNovelController), VisualNovelSceneBuilder.CreateVisualNovelScene),
         };
 
         /// <summary>场景总数（供"至少这么多场景"这类健康检查引用，避免再把数字写死在别处）。</summary>

@@ -254,8 +254,7 @@ namespace AIFramework.Adapters.Unity.Battle
             AIFrameworkUnityHost host;
             try
             {
-                host = new AIFrameworkUnityHost();
-                host.Initialize();
+                host = AIFrameworkApp.EnsureHost();
             }
             catch (Exception exception) when (exception is InvalidOperationException
                 || exception is ArgumentException
@@ -594,27 +593,20 @@ namespace AIFramework.Adapters.Unity.Battle
             _decideEnemy = null;
             _finished = true;
 
-            // 音效桥先摘引用再释放音源：桥的 Tick 只在 Update 里跑，摘引用保证卸载过程中不会再有
-            // 逐帧调用摸到已释放的 AudioSource；音源节点是本控制器的子节点，Dispose 只是提前销毁。
-            UnityAudioService? audio = _audio;
+            // 音效桥只摘引用：Audio 由常驻宿主持有，跨场景不销毁。
             _audio = null;
             _audioBridge = null;
             _audioSampler = null;
             _audioSelector = null;
-            if (audio != null)
-            {
-                audio.Dispose();
-            }
 
-            // 先撤掉本场生成的对象与碰撞体登记，再释放宿主；两步都不能省，
-            // 否则重进场景时上一场的映射会一直挂在宿主级空间查询里。
+            // 先撤掉本场生成的对象与碰撞体登记，再释放本场会话；不销毁全局宿主。
             DisposeBinder();
 
             AIFrameworkUnityHost? host = _host;
             _host = null;
-            if (host != null)
+            if (host != null && host.Sessions.HasActiveSession)
             {
-                host.Dispose();
+                host.Sessions.Release();
             }
         }
 

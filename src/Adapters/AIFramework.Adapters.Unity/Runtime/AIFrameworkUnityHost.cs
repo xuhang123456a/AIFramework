@@ -24,6 +24,7 @@ using AIFramework.Core.Ui;
 using AIFramework.Features.Achievement;
 using AIFramework.Features.DailySignIn;
 using AIFramework.Features.Experiment;
+using AIFramework.Features.Gacha;
 using AIFramework.Features.Guide;
 using AIFramework.Features.Inventory;
 using AIFramework.Features.LimitedOffer;
@@ -165,7 +166,30 @@ namespace AIFramework.Adapters.Unity
 
         private SeasonPassHandler? _seasonPass;
 
+        private GachaHandler? _gacha;
+
         private GuideHandler? _guide;
+
+        /// <summary>抽卡切片是否装配成功（表缺失时降级为 false，不影响启动）。</summary>
+        public bool GachaAvailable
+        {
+            get { return _gacha != null; }
+        }
+
+        /// <summary>抽卡切片查询入口；未装配时抛 <see cref="InvalidOperationException"/>。</summary>
+        public GachaHandler Gacha
+        {
+            get
+            {
+                GachaHandler? current = _gacha;
+                if (current == null)
+                {
+                    throw new InvalidOperationException("抽卡切片尚未装配成功（TbGachaPool.bin 缺失或损坏）。");
+                }
+
+                return current;
+            }
+        }
 
         /// <summary>新手引导是否装配成功（表缺失时降级为 false，不影响启动）。</summary>
         public bool GuideAvailable
@@ -271,12 +295,14 @@ namespace AIFramework.Adapters.Unity
         /// <param name="randomSeed">局外随机种子；固定值保证同一串随机可复现。</param>
         /// <param name="spatialBufferCapacity">空间查询命中缓冲容量，即单次查询最多接收的碰撞体数量。</param>
         /// <param name="spatialLayerMask">空间查询层遮罩，默认全部层。</param>
+        /// <param name="serviceRoot">引擎侧常驻服务节点（音效/特效等）的父节点；由 <see cref="AIFrameworkApp"/> 传入其 <c>DontDestroyOnLoad</c> 根节点，避免切场景销毁活跃音源与特效池。</param>
         public AIFrameworkUnityHost(
             IBinaryTableLoader? tableLoader = null,
             string? storageSubDirectory = DefaultStorageSubDirectory,
             int randomSeed = UnityRandomSource.DefaultSeed,
             int spatialBufferCapacity = UnitySpatialQuery.DefaultBufferCapacity,
-            int spatialLayerMask = UnitySpatialQuery.AllLayers)
+            int spatialLayerMask = UnitySpatialQuery.AllLayers,
+            UnityEngine.Transform? serviceRoot = null)
         {
             _tagRegistry = new CausalTagRegistry();
             _sourceTagId = _tagRegistry.Register(AdapterTagName);
@@ -289,9 +315,9 @@ namespace AIFramework.Adapters.Unity
             _asyncAssets = UnityAssetRuntime.CreateAsyncAssetLoader(_assets);
             _unityAssets = UnityAssetRuntime.CreateUnityAssetProvider();
             _spatial = new UnitySpatialQuery(spatialBufferCapacity, spatialLayerMask);
-            _vfx = new UnityVfxService(_logger);
+            _vfx = new UnityVfxService(_logger, transform: serviceRoot);
             _iap = new UnityIapService(storage: _storage, storeId: "purchases");
-            _audio = new UnityAudioService(_assets, _logger, assetProvider: _unityAssets);
+            _audio = new UnityAudioService(_assets, _logger, transform: serviceRoot, assetProvider: _unityAssets);
             _ads = new UnityAdService(_time, available: false);
             _tableLoader = tableLoader ?? UnityAssetRuntime.CreateTableLoader(
                 new UnityStreamingAssetsTableLoader(_assets, TableRelativeDirectory));
@@ -775,6 +801,12 @@ namespace AIFramework.Adapters.Unity
                 ctx => { var h = new MailHandler(ctx.Bus, ctx.Time, ctx.Tables); h.Register(ctx.Bus); h.SeedRedDot(ctx.Bus); return h; },
                 h => _mails = h,
                 _ => _mails = null));
+
+            _modules.Register(new OptionalFeatureModule<GachaHandler>(
+                "Feature.Gacha",
+                ctx => { var h = new GachaHandler(ctx.Bus, _random, ctx.Tables); h.Register(ctx.Bus); return h; },
+                h => _gacha = h,
+                _ => _gacha = null));
 
             _modules.Register(new OptionalFeatureModule<LocalizationHandler>(
                 "Feature.Localization",

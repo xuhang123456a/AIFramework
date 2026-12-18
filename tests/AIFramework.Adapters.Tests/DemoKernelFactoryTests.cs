@@ -10,15 +10,13 @@ namespace AIFramework.Adapters.Tests
     public sealed class DemoKernelFactoryTests
     {
         [Fact]
-        public void BuiltInCartridges_AllSixteenRegisteredAndCreatable()
+        public void BuiltInCartridges_AllThreeRegisteredAndCreatable()
         {
             var factory = new DemoKernelFactory(new NoOpSpatialQuery(), DemoKernelFactory.DefaultPhases());
 
             string[] ids =
             {
-                "Turn", "Realtime", "CardBattle", "Match3", "Puzzle",
-                "MineSweeper", "Tetris", "AutoChess", "BoardGame", "Monopoly", "Platformer",
-                "Rhythm", "Roguelike", "Runner", "Tactics", "VisualNovel"
+                "Turn", "Realtime", "MineSweeper"
             };
 
             Assert.Equal(ids.Length, factory.RegisteredIds.Count);
@@ -29,14 +27,7 @@ namespace AIFramework.Adapters.Tests
                 var cartridgeId = new GameplayCartridgeId(id);
                 Assert.True(factory.IsRegistered(cartridgeId));
 
-                object? payload = id == "VisualNovel"
-                    ? new VisualNovelScriptPayload(new[]
-                    {
-                        new VisualNovelNode(0, VisualNovelNodeKind.End, "N", "End", -1, null, 0, 0)
-                    })
-                    : null;
-
-                IGameplaySession session = factory.Create(new GameplaySessionRequest(cartridgeId, in init, payload));
+                IGameplaySession session = factory.Create(new GameplaySessionRequest(cartridgeId, in init));
                 Assert.NotNull(session);
             }
         }
@@ -47,22 +38,16 @@ namespace AIFramework.Adapters.Tests
             var factory = new DemoKernelFactory(new NoOpSpatialQuery(), DemoKernelFactory.DefaultPhases());
             var init = new GameplayInitData(1, 77, 1);
 
-            IGameplaySession puzzle = factory.Create(new GameplaySessionRequest(
-                new GameplayCartridgeId("Puzzle"),
+            IGameplaySession mineSweeper = factory.Create(new GameplaySessionRequest(
+                new GameplayCartridgeId("MineSweeper"),
                 in init,
-                new PuzzleCustomLevelPayload(new[] { "###", "#@#", "#$.", "###" }, "unit-test")));
-            Assert.IsAssignableFrom<IPuzzleReadView>(puzzle);
+                new MineSweeperSetupPayload(rows: 9, cols: 9, mineCount: 10)));
+            var view = Assert.IsAssignableFrom<IMineSweeperReadView>(mineSweeper);
+            Assert.Equal(9, view.Rows);
+            Assert.Equal(9, view.Cols);
+            Assert.Equal(10, view.MineCount);
 
-            IGameplaySession rhythm = factory.Create(new GameplaySessionRequest(
-                new GameplayCartridgeId("Rhythm"),
-                in init,
-                new RhythmLaunchOptions(autoPlay: true)));
-            Assert.True(((IRhythmInput)rhythm).AutoPlay);
-
-            Assert.Throws<ArgumentException>(() =>
-                factory.Create(new GameplaySessionRequest(new GameplayCartridgeId("VisualNovel"), in init)));
-
-            var customId = new GameplayCartridgeId("TowerDefenseExtra");
+            var customId = new GameplayCartridgeId("CustomGameExtra");
             factory.Register(customId, (in GameplaySessionRequest req) =>
                 factory.Create(new GameplaySessionRequest(new GameplayCartridgeId("Turn"), req.Init)));
             Assert.True(factory.IsRegistered(customId));

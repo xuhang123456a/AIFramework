@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using AIFramework.Adapters.Unity.Assets;
 using UnityEngine;
@@ -11,18 +12,15 @@ using ILogger = AIFramework.Contracts.Ports.ILogger;
 namespace AIFramework.Adapters.Unity.Scene
 {
     /// <summary>
-    /// 场景切换器（T1-1 Boot / T3-4 SceneDirector 第一版）：把 Unity 的同步场景加载收成一次
-    /// "有返回值、不抛异常"的调用。
+    /// 场景切换器：把 Unity 的同步/异步场景加载收成"有返回值、不抛异常"的统一入口。
     /// <para>
-    /// <b>职责边界（场景切换纪律，务必遵守）</b>：
+    /// <b>职责边界（场景切换纪律）</b>：
     /// <list type="bullet">
     /// <item>本类<b>不持有宿主</b>（<c>AIFrameworkUnityHost</c>）、<b>不注册总线</b>、不引用任何切片；
-    /// 它只做一件事——把当前场景换成另一个场景。</item>
-    /// <item>宿主由<b>各场景自己</b>创建并销毁：大厅场景的 <c>LobbyController</c> 在 <c>Awake</c> 里
-    /// <c>new AIFrameworkUnityHost()</c> + <c>Initialize()</c>，在 <c>OnDestroy</c> 里 <c>Dispose()</c>。</item>
-    /// <item>因此"切场景前先卸载宿主"是<b>自然发生</b>的：<see cref="SceneManager.LoadScene(string)"/> 是同步的，
-    /// 它会先销毁当前场景的全部对象（触发 <c>OnDestroy</c> → 宿主 <c>Dispose</c>），再装载目标场景。
-    /// 启动场景（Boot）因此<b>不要</b>创建宿主，否则切场景后会留下抢总线/抢存档的幽灵装配。</item>
+    /// 它只负责切换场景。</item>
+    /// <item>跨场景宿主由常驻容器 <see cref="AIFrameworkApp"/>（<c>DontDestroyOnLoad</c>）统一持有与释放；
+    /// 各场景控制器在 <c>Awake</c> 里通过 <see cref="AIFrameworkApp.EnsureHost"/> 借用宿主，
+    /// 在 <c>OnDestroy</c> 里只清理本场景的局内会话与 UI 绑定，严禁销毁共享宿主。</item>
     /// </list>
     /// </para>
     /// <para>
@@ -31,8 +29,9 @@ namespace AIFramework.Adapters.Unity.Scene
     /// catch <see cref="UnityException"/> → 记日志 → 返回 <c>false</c>，把"要不要兜底"的决定权交回调用方。
     /// </para>
     /// <para>
-    /// <b>只支持单场景切换</b>：不提供 Additive 加载，也不做加载进度/异步——Phase 1 的启动链路只有
-    /// "Boot → Lobby" 一跳，异步与叠加加载等真实需求出现时再加，避免现在猜出错误抽象。
+    /// <b>同步与异步</b>：<see cref="Load(string)"/> 用于轻量同步切换；
+    /// <see cref="LoadAsync(string, Action{float}?, CancellationToken)"/> 优先走 YooAsset 热更场景加载，
+    /// 回退到 <see cref="SceneManager.LoadSceneAsync(string, LoadSceneMode)"/> 并支持进度回调与取消。
     /// </para>
     /// </summary>
     public sealed class UnitySceneDirector
@@ -115,8 +114,14 @@ namespace AIFramework.Adapters.Unity.Scene
             return true;
         }
 
-        /// <summary>异步加载场景：启用 YooAsset 时优先从热更资源包加载，未启用或未打入清单时回退到同步内置场景加载。</summary>
-        public async Task<bool> LoadAsync(string sceneName)
+        /// <summary>异步加载场景：启用 YooAsset 时优先从热更资源包加载，未启用或未打入清单时走 <see cref="SceneManager.LoadSceneAsync(string, LoadSceneMode)"/>。</summary>
+        public Task<bool> LoadAsync(string sceneName)
+        {
+            return LoadAsync(sceneName, null, CancellationToken.None);
+        }
+
+        /// <summary>异步加载场景并上报进度（0..1），避免同步切换重场景时卡死主线程导致 LoadingOverlay 无法刷新。</summary>
+        public async Task<bool> LoadAsync(string sceneName, Action<float>? onProgress, CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrEmpty(sceneName))
             {
@@ -131,15 +136,74 @@ namespace AIFramework.Adapters.Unity.Scene
                 return false;
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
+            onProgress?.Invoke(0f);
+
             if (await UnityAssetRuntime.TryLoadSceneViaYooAssetAsync(sceneName, LoadSceneMode.Single))
             {
+                onProgress?.Invoke(1f);
                 _currentSceneName = sceneName;
                 LogInfo("已通过 YooAsset 切换到场景：" + sceneName + "（原场景："
                     + (activeSceneName.Length == 0 ? "<未命名>" : activeSceneName) + "）");
                 return true;
             }
 
-            return Load(sceneName);
+            AsyncOperation? operation;
+            try
+            {
+                operation = SceneManager.LoadSceneAsync(sceneName, LoadSceneMode.Single);
+            }
+            catch (UnityException exception)
+            {
+                LogError("异步场景加载失败（" + sceneName + " 可能不在 Build Settings 里）：" + exception.Message);
+                return false;
+            }
+            catch (ArgumentException exception)
+            {
+                LogError("异步场景名不合法或未进 Build Settings（" + sceneName + "）：" + exception.Message);
+                return false;
+            }
+
+            if (operation == null)
+            {
+                LogError("异步场景加载返回 null（" + sceneName + " 可能不在 Build Settings 里）。");
+                return false;
+            }
+
+            if (!operation.isDone)
+            {
+                var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                Action<AsyncOperation>? handler = null;
+                handler = _ =>
+                {
+                    operation.completed -= handler;
+                    tcs.TrySetResult(true);
+                };
+                operation.completed += handler;
+                if (operation.isDone)
+                {
+                    operation.completed -= handler;
+                    tcs.TrySetResult(true);
+                }
+
+                try
+                {
+                    using (cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken)))
+                    {
+                        await tcs.Task;
+                    }
+                }
+                finally
+                {
+                    operation.completed -= handler;
+                }
+            }
+
+            onProgress?.Invoke(1f);
+            _currentSceneName = sceneName;
+            LogInfo("已异步切换到场景：" + sceneName + "（原场景："
+                + (activeSceneName.Length == 0 ? "<未命名>" : activeSceneName) + "）");
+            return true;
         }
 
         /// <summary>
