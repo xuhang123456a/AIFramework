@@ -90,7 +90,7 @@ namespace AIFramework.Demo.Editor
 
             // 资源包必须在 BuildPipeline.BuildPlayer 之前构建并拷入 StreamingAssets：
             // Player 的 OfflinePlayMode 只认 StreamingAssets/yoo/<Package>/。
-            if (!YooAssetBuildPipeline.BuildAllPackages(AIFramework.Adapters.Unity.HotUpdateEntry.Version))
+            if (!YooAssetBuildPipeline.BuildAllPackages(YooAssetBuildPipeline.ResolvePackageVersion()))
             {
                 throw new InvalidOperationException("YooAsset 资源包构建失败，已中止出包（避免产出资源 404 的包）。");
             }

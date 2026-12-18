@@ -160,6 +160,27 @@ namespace AIFramework.Demo.Editor
             Debug.Log("[HybridCLR] 已同步热更清单与 DLL 字节至 Assets/HotUpdateBytes。");
         }
 
+        /// <summary>
+        /// 导出完整的 YooAsset + HybridCLR 远端热更补丁包（不覆盖 <c>StreamingAssets</c>）：
+        /// 1. 重新编译 6 个热更 DLL；
+        /// 2. 同步热更字节到 <c>Assets/HotUpdateBytes</c>；
+        /// 3. 按 <c>AIFW_PACKAGE_VERSION</c>（默认 <see cref="HotUpdateEntry.Version"/>）产出可直接挂 HTTP 的 YooAsset 补丁包。
+        /// </summary>
+        [MenuItem("AIFramework/HybridCLR/导出 YooAsset 热更补丁包", priority = 55)]
+        public static void ExportYooAssetHotUpdatePatch()
+        {
+            ExportWindowsPatch();
+            SyncHotUpdateDllsToYooAssetAssets();
+
+            string version = YooAssetBuildPipeline.ResolvePackageVersion();
+            if (!YooAssetBuildPipeline.BuildAllPackages(version, copyToStreamingAssets: false))
+            {
+                throw new InvalidOperationException("YooAsset 热更补丁包构建失败，版本号=" + version);
+            }
+
+            Debug.Log("[HybridCLR] YooAsset 热更补丁包导出完成 v" + version);
+        }
+
         /// <summary>在 IL2CPP 出包前直接把已编译的热更 DLL 与 AOT 补充元数据写入 <c>Assets/HotUpdateBytes</c> 供 YooAsset 打进主包。</summary>
         internal static void SyncHotUpdateBytesToAssets(bool includeAotMetadata = true)
         {

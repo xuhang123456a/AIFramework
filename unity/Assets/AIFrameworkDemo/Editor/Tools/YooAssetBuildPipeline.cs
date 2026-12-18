@@ -55,7 +55,6 @@ namespace AIFramework.Demo.Editor
         /// <summary>生成（或覆盖）收集规则配置。返回配置资产。</summary>
         public static AssetBundleCollectorSetting CreateOrUpdateCollectorSetting()
         {
-            EnsureFolder(PrefabFolder);
             EnsureFolder(SceneFolder);
 
             AssetBundleCollectorSetting? existing =
@@ -227,11 +226,86 @@ namespace AIFramework.Demo.Editor
         }
 
         /// <summary>batchmode 入口：生成配置 + 构建全部包。退出码 0 表示成功。</summary>
+        /// <summary>
+        /// 获取现有收集规则资产（保留你在 YooAsset Collector 窗口里的手工配置）；
+        /// 仅在资产不存在时生成默认配置，并在 <c>Assets/HotUpdateBytes</c> 出现热更字节时自动确保其被收录。
+        /// </summary>
+        public static AssetBundleCollectorSetting EnsureCollectorSetting()
+        {
+            AssetBundleCollectorSetting? existing =
+                AssetDatabase.LoadAssetAtPath<AssetBundleCollectorSetting>(CollectorSettingPath);
+            if (existing == null)
+            {
+                return CreateOrUpdateCollectorSetting();
+            }
+
+            EnsureHotUpdateGroupIfNeeded(existing);
+            return existing;
+        }
+
+        private static void EnsureHotUpdateGroupIfNeeded(AssetBundleCollectorSetting setting)
+        {
+            if (!AssetDatabase.IsValidFolder(HotUpdateBytesFolder) || !FolderHasAssets(HotUpdateBytesFolder, "t:TextAsset"))
+            {
+                return;
+            }
+
+            AssetBundleCollectorPackage? mainPackage = null;
+            for (int i = 0; i < setting.Packages.Count; i++)
+            {
+                if (string.Equals(setting.Packages[i].PackageName, MainPackageName, StringComparison.Ordinal))
+                {
+                    mainPackage = setting.Packages[i];
+                    break;
+                }
+            }
+
+            if (mainPackage == null)
+            {
+                return;
+            }
+
+            for (int g = 0; g < mainPackage.Groups.Count; g++)
+            {
+                AssetBundleCollectorGroup group = mainPackage.Groups[g];
+                for (int c = 0; c < group.Collectors.Count; c++)
+                {
+                    if (string.Equals(group.Collectors[c].CollectPath, HotUpdateBytesFolder, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return;
+                    }
+                }
+            }
+
+            mainPackage.Groups.Add(CreateGroup(
+                "HotUpdate", "HybridCLR 热更程序集与 AOT 补充元数据", "hotupdate",
+                new List<string> { HotUpdateBytesFolder }, packSeparately: false, filterRule: nameof(CollectAll)));
+            EditorUtility.SetDirty(setting);
+            AssetDatabase.SaveAssets();
+        }
+
+        /// <summary>解析资源包版本号：显式参数 → 环境变量 <c>AIFW_PACKAGE_VERSION</c> → <c>HotUpdateEntry.Version</c>。</summary>
+        public static string ResolvePackageVersion(string? explicitVersion = null)
+        {
+            if (!string.IsNullOrWhiteSpace(explicitVersion))
+            {
+                return explicitVersion!.Trim();
+            }
+
+            string? envVersion = Environment.GetEnvironmentVariable("AIFW_PACKAGE_VERSION");
+            if (!string.IsNullOrWhiteSpace(envVersion))
+            {
+                return envVersion.Trim();
+            }
+
+            return AIFramework.Adapters.Unity.HotUpdateEntry.Version;
+        }
+
         public static int BuildFromCommandLine()
         {
             try
             {
-                bool ok = BuildAllPackages(AIFramework.Adapters.Unity.HotUpdateEntry.Version);
+                bool ok = BuildAllPackages(ResolvePackageVersion());
                 Debug.Log(ok ? "[YooAsset] 全部资源包构建完成" : "[YooAsset] 有资源包构建失败");
                 return ok ? 0 : 2;
             }
@@ -242,27 +316,34 @@ namespace AIFramework.Demo.Editor
             }
         }
 
-        [MenuItem("AIFramework/资源/生成收集规则并构建全部包", priority = 60)]
+        [MenuItem("AIFramework/资源/构建全部资源包", priority = 60)]
         public static void BuildFromMenu()
         {
-            bool ok = BuildAllPackages(AIFramework.Adapters.Unity.HotUpdateEntry.Version);
+            bool ok = BuildAllPackages(ResolvePackageVersion());
             EditorUtility.DisplayDialog(
                 "YooAsset",
                 ok ? "全部资源包构建完成，已拷入 StreamingAssets。" : "有资源包构建失败，详见 Console。",
                 "好");
         }
 
-        /// <summary>
-        /// 构建全部资源包并拷进 <c>StreamingAssets</c>（首包内容随之包发布）。
-        /// <para>
-        /// <b>为什么必须拷进 StreamingAssets</b>：Player 里 <c>OfflinePlayMode</c> 读的是
-        /// <c>StreamingAssets/yoo/&lt;Package&gt;/</c>；不拷就会出现实测过的
-        /// <c>BuildinCatalog.bytes 404</c>，启动直接卡在资源初始化。
-        /// </para>
-        /// </summary>
-        public static bool BuildAllPackages(string packageVersion)
+        [MenuItem("AIFramework/资源/重置默认收集规则", priority = 61)]
+        public static void ResetCollectorSettingFromMenu()
         {
-            AssetBundleCollectorSetting setting = CreateOrUpdateCollectorSetting();
+            CreateOrUpdateCollectorSetting();
+            EditorUtility.DisplayDialog(
+                "YooAsset",
+                "已按默认模板重置 AssetBundleCollectorSetting.asset（开启可寻址、排除 BootScene）。",
+                "好");
+        }
+
+        /// <summary>
+        /// 构建全部资源包；<paramref name="copyToStreamingAssets"/> 为 <c>true</c> 时同步拷进 <c>StreamingAssets</c>（首包内容随包发布），
+        /// 增量热更补丁构建传 <c>false</c> 以免污染母包 <c>StreamingAssets</c>。
+        /// </summary>
+        public static bool BuildAllPackages(string? packageVersion = null, bool copyToStreamingAssets = true)
+        {
+            AssetBundleCollectorSetting setting = EnsureCollectorSetting();
+            string resolvedVersion = ResolvePackageVersion(packageVersion);
 
             bool allOk = true;
             foreach (AssetBundleCollectorPackage package in setting.Packages)
@@ -274,7 +355,7 @@ namespace AIFramework.Demo.Editor
                     continue;
                 }
 
-                allOk &= BuildOnePackage(package.PackageName, packageVersion);
+                allOk &= BuildOnePackage(package.PackageName, resolvedVersion, copyToStreamingAssets);
             }
 
             return allOk;
@@ -311,8 +392,9 @@ namespace AIFramework.Demo.Editor
         }
 
         /// <summary>构建单个包。返回是否成功。</summary>
-        public static bool BuildOnePackage(string packageName, string packageVersion)
+        public static bool BuildOnePackage(string packageName, string packageVersion, bool copyToStreamingAssets = true)
         {
+            string resolvedVersion = ResolvePackageVersion(packageVersion);
             var buildParameters = new ScriptableBuildParameters
             {
                 BuildOutputRoot = AssetBundleBuilderHelper.GetDefaultBuildOutputRoot(),
@@ -321,14 +403,13 @@ namespace AIFramework.Demo.Editor
                 BuildBundleType = (int)EBuildBundleType.AssetBundle,
                 BuildTarget = EditorUserBuildSettings.activeBuildTarget,
                 PackageName = packageName,
-                PackageVersion = string.IsNullOrWhiteSpace(packageVersion) ? "0.1.0" : packageVersion,
+                PackageVersion = resolvedVersion,
                 EnableSharePackRule = true,
                 VerifyBuildingResult = true,
                 FileNameStyle = EFileNameStyle.HashName,
-                // 必须让 YooAsset 自己产出并拷贝首包文件：
-                // Player 的 OfflinePlayMode 要读 StreamingAssets/yoo/<Package>/BuildinCatalog.bytes，
-                // 设为 None 时这个文件根本不会生成，实测表现就是启动 404。
-                BuildinFileCopyOption = EBuildinFileCopyOption.ClearAndCopyAll,
+                BuildinFileCopyOption = copyToStreamingAssets
+                    ? EBuildinFileCopyOption.ClearAndCopyAll
+                    : EBuildinFileCopyOption.None,
                 BuildinFileCopyParams = string.Empty,
                 CompressOption = ECompressOption.LZ4,
                 ClearBuildCacheFiles = false,

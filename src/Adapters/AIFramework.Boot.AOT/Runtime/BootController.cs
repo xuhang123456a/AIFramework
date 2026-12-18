@@ -81,15 +81,10 @@ namespace AIFramework.Boot.AOT
 
             if (useYooAsset)
             {
-                var config = new YooAssetBootConfig
-                {
-                    PlayMode = playMode,
-                    PackageName = string.IsNullOrWhiteSpace(packageName)
-                        ? HotUpdatePackage.DefaultPackageName
-                        : packageName,
-                    HostServerUrl = hostServerUrl,
-                    FallbackHostServerUrl = fallbackHostServerUrl
-                };
+                YooAssetBootConfig config = BuildBootConfig();
+                Debug.Log(LogPrefix + "[YooAsset] 启动配置 PlayMode=" + config.PlayMode
+                    + ", Package=" + config.PackageName
+                    + (string.IsNullOrWhiteSpace(config.HostServerUrl) ? string.Empty : ", Host=" + config.HostServerUrl));
 
                 try
                 {
@@ -121,6 +116,65 @@ namespace AIFramework.Boot.AOT
                 nextScene,
                 yooAssetActive,
                 cancellationToken);
+        }
+
+        private YooAssetBootConfig BuildBootConfig()
+        {
+            string[] args = Environment.GetCommandLineArgs();
+            string resolvedHost = ReadArgValue(args, "-aifw-host-url") ?? hostServerUrl;
+            string resolvedFallback = ReadArgValue(args, "-aifw-fallback-url") ?? fallbackHostServerUrl;
+            BootPlayMode resolvedMode = playMode;
+
+            string? modeArg = ReadArgValue(args, "-aifw-play-mode");
+            if (!string.IsNullOrWhiteSpace(modeArg))
+            {
+                resolvedMode = ParsePlayMode(modeArg!, resolvedMode);
+            }
+            else if (!string.IsNullOrWhiteSpace(resolvedHost) && resolvedMode == BootPlayMode.Auto)
+            {
+                resolvedMode = BootPlayMode.Host;
+            }
+
+            return new YooAssetBootConfig
+            {
+                PlayMode = resolvedMode,
+                PackageName = string.IsNullOrWhiteSpace(packageName)
+                    ? HotUpdatePackage.DefaultPackageName
+                    : packageName,
+                HostServerUrl = resolvedHost,
+                FallbackHostServerUrl = resolvedFallback
+            };
+        }
+
+        private static string? ReadArgValue(string[] args, string flag)
+        {
+            int index = Array.IndexOf(args, flag);
+            if (index >= 0 && index + 1 < args.Length && !string.IsNullOrWhiteSpace(args[index + 1]))
+            {
+                return args[index + 1].Trim();
+            }
+
+            return null;
+        }
+
+        private static BootPlayMode ParsePlayMode(string value, BootPlayMode fallback)
+        {
+            switch (value.Trim().ToLowerInvariant())
+            {
+                case "auto":
+                    return BootPlayMode.Auto;
+                case "editor":
+                case "editorsimulate":
+                    return BootPlayMode.EditorSimulate;
+                case "offline":
+                    return BootPlayMode.Offline;
+                case "host":
+                    return BootPlayMode.Host;
+                case "web":
+                    return BootPlayMode.Web;
+                default:
+                    return fallback;
+            }
         }
     }
 }

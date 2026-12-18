@@ -3,17 +3,23 @@
     在副本工程中构建 Windows Player 或导出热更补丁。
 
 .EXAMPLE
-    pwsh unity/tools/build-player.ps1 -Il2Cpp
+    pwsh unity/tools/build-player.ps1 -Il2Cpp -MotherOnly
 
 .EXAMPLE
     pwsh unity/tools/build-player.ps1 -PatchOnly
+
+.EXAMPLE
+    pwsh unity/tools/build-player.ps1 -YooPatch -PackageVersion 0.2.1
 #>
 [CmdletBinding()]
 param(
     [string]$UnityPath = 'C:\Program Files\Unity\Hub\Editor\6000.3.21f1\Editor\Unity.exe',
     [string]$WorkDir = (Join-Path ([IO.Path]::GetTempPath()) 'aifw-scene-gen'),
     [switch]$Il2Cpp,
-    [switch]$PatchOnly
+    [switch]$MotherOnly,
+    [switch]$PatchOnly,
+    [switch]$YooPatch,
+    [string]$PackageVersion = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -49,8 +55,9 @@ if (-not (Test-Path -LiteralPath (Join-Path $repoRoot 'AIFramework.Pure.sln'))) 
 if (-not (Test-Path -LiteralPath $UnityPath -PathType Leaf)) {
     throw "找不到 Unity 可执行文件：$UnityPath（用 -UnityPath 指定）"
 }
-if ($Il2Cpp -and $PatchOnly) {
-    throw '-Il2Cpp 与 -PatchOnly 只能指定一个。'
+$modeCount = @($Il2Cpp.IsPresent, $PatchOnly.IsPresent, $YooPatch.IsPresent) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
+if ($modeCount -gt 1) {
+    throw '-Il2Cpp、-PatchOnly 与 -YooPatch 只能指定一个。'
 }
 
 function Assert-LocalDirectory([string]$path) {
@@ -91,7 +98,13 @@ foreach ($relative in @('src', 'unity/Assets', 'unity/Packages', 'unity/ProjectS
     }
 }
 
-if ($PatchOnly) {
+$isPatchMode = $PatchOnly -or $YooPatch
+if ($YooPatch) {
+    $entry = 'AIFramework.Demo.Editor.HybridClrBootstrap.ExportYooAssetHotUpdatePatch'
+    $output = Join-Path $workProject 'Build/HotUpdatePatch/hotupdate-manifest.json'
+    $logPath = Join-Path $WorkDir 'build-yoo-patch.log'
+    $expectedLog = 'YooAsset 热更补丁包导出完成'
+} elseif ($PatchOnly) {
     $entry = 'AIFramework.Demo.Editor.HybridClrBootstrap.ExportWindowsPatch'
     $output = Join-Path $workProject 'Build/HotUpdatePatch/hotupdate-manifest.json'
     $logPath = Join-Path $WorkDir 'build-hot-update-patch.log'
@@ -111,24 +124,55 @@ if ($PatchOnly) {
 if (Test-Path -LiteralPath $logPath) { Remove-Item -LiteralPath $logPath -Force }
 $arguments = @('-batchmode', '-nographics', '-quit', '-buildTarget', 'Win64',
     '-projectPath', ('"{0}"' -f $workProject), '-executeMethod', $entry, '-logFile', ('"{0}"' -f $logPath))
-Write-Host "在副本工程执行 $entry，日志 $logPath"
-$editor = Start-Process -FilePath $UnityPath -ArgumentList $arguments -WindowStyle Hidden -PassThru
-$editor.WaitForExit()
+
+$prevMother = $env:AIFW_HOTUPDATE_MOTHER
+$prevVersion = $env:AIFW_PACKAGE_VERSION
+try {
+    if ($MotherOnly) {
+        $env:AIFW_HOTUPDATE_MOTHER = '1'
+    }
+    if (-not [string]::IsNullOrWhiteSpace($PackageVersion)) {
+        $env:AIFW_PACKAGE_VERSION = $PackageVersion.Trim()
+    }
+
+    Write-Host "在副本工程执行 $entry，日志 $logPath"
+    $editor = Start-Process -FilePath $UnityPath -ArgumentList $arguments -WindowStyle Hidden -PassThru
+    $editor.WaitForExit()
+} finally {
+    $env:AIFW_HOTUPDATE_MOTHER = $prevMother
+    $env:AIFW_PACKAGE_VERSION = $prevVersion
+}
+
 $hasLog = Test-Path -LiteralPath $logPath -PathType Leaf
 if ($editor.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $output -PathType Leaf) -or
     -not $hasLog -or -not (Select-String -LiteralPath $logPath -Pattern $expectedLog -SimpleMatch -Quiet)) {
     if ($hasLog) {
-        Select-String -LiteralPath $logPath -Pattern 'error|Exception|\[Build\]' |
+        Select-String -LiteralPath $logPath -Pattern 'error|Exception|\[Build\]|\[YooAsset\]|\[HybridCLR\]' |
             Select-Object -Last 20 | ForEach-Object { Write-Host $_.Line }
     }
 
     throw "Unity 构建失败（进程退出码 $($editor.ExitCode)）。日志 $logPath"
 }
 
-# 资源包与收集规则必须回写仓库：构建跑在副本工程里，不回写的话每次出包都要从零重建，
-# 而且别人 clone 下来会得到"代码是新的、资源产物缺失"的不一致状态。
-# 与 StreamingAssets/AIFrameworkDemo/*.bin 同一口径——数据产物本身就是版本控制对象。
-if (-not $PatchOnly) {
+if ($YooPatch) {
+    $bundlesRoot = Join-Path $workProject 'Bundles/StandaloneWindows64/DefaultPackage'
+    if (Test-Path -LiteralPath $bundlesRoot) {
+        $latestDir = Get-ChildItem -LiteralPath $bundlesRoot -Directory | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($null -ne $latestDir) {
+            $patchOut = Join-Path $repoRoot 'unity/Build/YooPatch/DefaultPackage'
+            New-Item -ItemType Directory -Path $patchOut -Force | Out-Null
+            & robocopy $latestDir.FullName $patchOut /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+            if ($LASTEXITCODE -ge 8) {
+                throw "复制 YooAsset 热更补丁失败（robocopy 退出码 $LASTEXITCODE）：$($latestDir.FullName)"
+            }
+            $global:LASTEXITCODE = 0
+            Write-Host "YooAsset 远端热更补丁已输出：$patchOut（版本 $($latestDir.Name)）"
+        }
+    }
+}
+
+# 仅回写收集规则资产（文本 YAML），不回写编译出来的二进制 .bundle 产物（已在 .gitignore 忽略）。
+if (-not $isPatchMode) {
     $settingDir = Join-Path $workProject 'Assets/AIFrameworkDemo'
     $settingTarget = Join-Path $repoRoot 'unity/Assets/AIFrameworkDemo'
     New-Item -ItemType Directory -Path $settingTarget -Force | Out-Null
@@ -140,16 +184,8 @@ if (-not $PatchOnly) {
         }
     }
 
-    $yooSource = Join-Path $workProject 'Assets/StreamingAssets/yoo'
-    if (Test-Path -LiteralPath $yooSource) {
-        & robocopy $yooSource (Join-Path $repoRoot 'unity/Assets/StreamingAssets/yoo') /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
-        if ($LASTEXITCODE -ge 8) {
-            throw "回写资源包产物失败（robocopy 退出码 $LASTEXITCODE）：$yooSource"
-        }
-    }
-
     $global:LASTEXITCODE = 0
-    Write-Host "资源包与收集规则已回写仓库。"
+    Write-Host "收集规则已回写仓库（二进制资源包不入库）。"
 }
 
 Write-Host "构建成功 $output"
