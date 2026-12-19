@@ -14,10 +14,7 @@ namespace AIFramework.Tests.PlayMode
     /// 战斗音效桥（T5-7）验收：真跑 <c>ArenaScene</c> 断言"桥确实在请求播放 cue"，
     /// 再用假音频端口验证 cue id 的翻译与节流，最后确认场景卸载时音源被干净释放。
     /// <para>
-    /// <b>为什么断言"请求数"而不是"听见声音"</b>：PlayMode 里没有音频资源（<c>Resources/Audio/&lt;id&gt;</c>
-    /// 缺失时 <c>UnityAudioService</c> 只 Warn 一次并静默跳过），也没有声卡；
-    /// 能客观断言的只有"桥算出了多少条该播的 cue"。真机听感（混音、暂停时音效）不在自动验收范围内，
-    /// 见 T5-7 交付报告的"真机未验证点"。
+    /// 对每个战斗音效独立校验实际导入的音频采样，无需依赖测试机的声卡。
     /// </para>
     /// <para>
     /// 日志接管沿用 <c>SceneSmokeTests</c> / <c>ArenaReplayTests</c> 的写法：PlayMode 默认把任何
@@ -27,6 +24,21 @@ namespace AIFramework.Tests.PlayMode
     public sealed class BattleAudioTests
     {
         private const string SceneName = "ArenaScene";
+
+        [TestCase(BattleAudioCues.Shot)]
+        [TestCase(BattleAudioCues.Hit)]
+        [TestCase(BattleAudioCues.Shield)]
+        [TestCase(BattleAudioCues.Death)]
+        public void BattleClip_ContainsPlayableSamples(int cue)
+        {
+            string key = "Audio/" + cue;
+            AudioClip clip = Resources.Load<AudioClip>(key);
+            Assert.IsNotNull(clip, key);
+            Assert.Greater(clip.samples, 0, key);
+            var samples = new float[clip.samples * clip.channels];
+            Assert.IsTrue(clip.GetData(samples, 0), key);
+            Assert.IsTrue(System.Array.Exists(samples, sample => Mathf.Abs(sample) > 0.01f), key);
+        }
 
         /// <summary>热身帧数：开局第一波布场当帧就有敌方齐射，1.5 秒足够走完"发射 → 命中/反射"。</summary>
         private const int WarmupFrames = 90;
@@ -59,6 +71,8 @@ namespace AIFramework.Tests.PlayMode
             }
 
             bool previousIgnore = LogAssert.ignoreFailingMessages;
+            int previousCaptureFramerate = Time.captureFramerate;
+            Time.captureFramerate = 60;
             LogAssert.ignoreFailingMessages = true;
             Application.logMessageReceived += OnLogReceived;
 
@@ -101,6 +115,7 @@ namespace AIFramework.Tests.PlayMode
             }
             finally
             {
+                Time.captureFramerate = previousCaptureFramerate;
                 Application.logMessageReceived -= OnLogReceived;
                 LogAssert.ignoreFailingMessages = previousIgnore;
 

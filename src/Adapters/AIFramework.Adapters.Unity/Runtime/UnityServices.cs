@@ -14,6 +14,22 @@ using ILogger = AIFramework.Contracts.Ports.ILogger;
 
 namespace AIFramework.Adapters.Unity
 {
+    /// <summary>只释放服务自己创建的场景实例。编辑模式没有帧末销毁阶段。</summary>
+    internal static class UnityServiceObjects
+    {
+        internal static void DestroyInstance(GameObject instance)
+        {
+#if UNITY_EDITOR
+            if (!Application.isPlaying)
+            {
+                UnityEngine.Object.DestroyImmediate(instance);
+                return;
+            }
+#endif
+            UnityEngine.Object.Destroy(instance);
+        }
+    }
+
     /// <summary>
     /// Unity 音频服务：AudioSource 池 + <c>Resources</c> 剪辑加载，把 <see cref="IAudioService"/> 落到引擎侧。
     /// <para>
@@ -565,8 +581,7 @@ namespace AIFramework.Adapters.Unity
                 return;
             }
 
-            AudioSource target = source;
-            UnityEngine.Object.Destroy(target.gameObject);
+            UnityServiceObjects.DestroyInstance(source.gameObject);
         }
 
         /// <summary>同步各音源的静音状态（Master 静音联动所有通道）。</summary>

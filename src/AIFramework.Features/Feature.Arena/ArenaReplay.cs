@@ -55,6 +55,28 @@ namespace AIFramework.Features.Arena
         /// <summary>参与回放的波次数（不含"主角"这个额外单位）。</summary>
         public int WaveCount { get; }
 
+        /// <summary>场上敌人整波齐射。下一波的出怪间隔从本波开场算起，清场耗时也计入间隔。</summary>
+        public int NextWaveStartFrame(int currentWave, int framesUsed, float stepSeconds)
+        {
+            if (currentWave < 1 || currentWave > WaveCount)
+            {
+                throw new ArgumentOutOfRangeException(nameof(currentWave));
+            }
+            if (!(stepSeconds > 0f) || float.IsInfinity(stepSeconds))
+            {
+                throw new ArgumentOutOfRangeException(nameof(stepSeconds));
+            }
+
+            if (currentWave == WaveCount)
+            {
+                return framesUsed;
+            }
+
+            // 波次从 1 开始，当前波序号正好是下一波的数组下标。
+            double interval = Math.Ceiling(_waves[currentWave].SpawnIntervalMs / (1000d * stepSeconds));
+            return (int)Math.Min(ArenaRules.FrameBudget(WaveCount), framesUsed + interval);
+        }
+
         /// <summary>
         /// 每波敌人参数。<b>返回构造期复制出的内部数组</b>：读取零分配，调用方只读、不得改写元素。
         /// </summary>
@@ -65,7 +87,7 @@ namespace AIFramework.Features.Arena
     }
 
     /// <summary>
-    /// 一波敌人的布场参数：数量与判定半径。
+    /// 一波敌人的布场参数：数量、判定半径和出怪间隔。
     /// <para>位置由竞技场的等角圆算法按 <c>(序号, 数量)</c> 唯一决定，因此不需要进脚本；
     /// 速度/伤害/血量是全局常量，同属"同一份代码"的前提，也不进脚本。</para>
     /// </summary>
@@ -74,10 +96,16 @@ namespace AIFramework.Features.Arena
         /// <summary>构造一波参数。</summary>
         /// <param name="enemyCount">本波敌人数量（不包括主角）。</param>
         /// <param name="radius">敌人判定半径（世界单位）。</param>
-        public WaveSpec(int enemyCount, float radius)
+        /// <param name="spawnIntervalMs">与上一波开场的最短间隔，内置脚本默认清场后立即换波。</param>
+        public WaveSpec(int enemyCount, float radius, int spawnIntervalMs = 0)
         {
+            if (spawnIntervalMs < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(spawnIntervalMs));
+            }
             EnemyCount = enemyCount;
             Radius = radius;
+            SpawnIntervalMs = spawnIntervalMs;
         }
 
         /// <summary>本波敌人数量（不包括主角）。</summary>
@@ -85,6 +113,8 @@ namespace AIFramework.Features.Arena
 
         /// <summary>敌人判定半径（世界单位）。</summary>
         public float Radius { get; }
+
+        public int SpawnIntervalMs { get; }
     }
 
     /// <summary>
@@ -116,14 +146,18 @@ namespace AIFramework.Features.Arena
 
         public ArenaWaveOutcome LastOutcome { get; private set; }
 
-        /// <summary>
-        /// 创建录制器。
-        /// </summary>
+        /// <summary>按本局的完整帧预算分配指纹，包含超时结算帧。</summary>
+        public ArenaRecorder(ArenaReplayScript script)
+            : this(script, ArenaRules.FrameBudget((script ?? throw new ArgumentNullException(nameof(script))).WaveCount))
+        {
+        }
+
+        /// <summary>使用指定容量创建录制器。</summary>
         /// <param name="script">本局布场脚本。</param>
-        /// <param name="frameCapacity">帧容量，默认 2400（覆盖竞技场 1200 帧总上限的两倍余量），必须为正数。</param>
+        /// <param name="frameCapacity">帧容量，必须为正数。</param>
         /// <exception cref="ArgumentNullException"><paramref name="script"/> 为 <c>null</c>。</exception>
         /// <exception cref="ArgumentOutOfRangeException"><paramref name="frameCapacity"/> 小于等于 0。</exception>
-        public ArenaRecorder(ArenaReplayScript script, int frameCapacity = 2400)
+        public ArenaRecorder(ArenaReplayScript script, int frameCapacity)
         {
             if (script == null)
             {

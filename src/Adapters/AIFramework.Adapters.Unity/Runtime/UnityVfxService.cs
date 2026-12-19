@@ -203,7 +203,7 @@ namespace AIFramework.Adapters.Unity
                 Slot slot = _slots[i];
                 slot.InUse = false;
                 slot.Visual = null;
-                UnityEngine.Object.Destroy(slot.Host);
+                UnityServiceObjects.DestroyInstance(slot.Host);
             }
 
             _prefabCache.Clear();
@@ -281,7 +281,7 @@ namespace AIFramework.Adapters.Unity
             GameObject? previous = slot.Visual;
             if (previous != null)
             {
-                UnityEngine.Object.Destroy(previous);
+                UnityServiceObjects.DestroyInstance(previous);
             }
 
             GameObject visual = UnityEngine.Object.Instantiate(prefab, slot.Host.transform);

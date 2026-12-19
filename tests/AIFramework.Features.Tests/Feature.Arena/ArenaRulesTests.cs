@@ -13,6 +13,83 @@ namespace AIFramework.Features.Tests.Arena
     {
         private const float StepSeconds = 1f / 60f;
 
+        [Theory]
+        [InlineData(1, 1200)]
+        [InlineData(3, 1200)]
+        [InlineData(4, 1600)]
+        [InlineData(10, 4000)]
+        public void Budget_PreservesShortRunsAndScalesLongRuns(int waves, int budget)
+        {
+            Assert.Equal(budget, ArenaRules.FrameBudget(waves));
+        }
+
+        [Theory]
+        [InlineData(-1)]
+        [InlineData(int.MaxValue)]
+        public void Budget_RejectsInvalidOrOverflowingWaveCount(int waves)
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() => ArenaRules.FrameBudget(waves));
+        }
+
+        [Fact]
+        public void NextWave_RequiresBothClearAndInterval_WithoutDelayingVictory()
+        {
+            var waves = new[] { new WaveSpec(1, 0.35f), new WaveSpec(1, 0.35f, 950) };
+            var script = new ArenaReplayScript(42, 2, waves);
+            waves[1] = default;
+            int start = script.NextWaveStartFrame(1, 100, StepSeconds);
+            Assert.Equal(157, start);
+
+            BattleWorld world = CreateWorld();
+            UnitHandle hero = ArenaRules.DeployWave(world, 1, 0.35f);
+            Assert.Null(ArenaRules.EvaluateCompletion(world, hero, 1, 2, start, start));
+            UnitHandle enemy = ((IUnitWorldReadView)world)[1].Handle;
+            world.Submit(new DamageIntent(hero, enemy, 100, 0));
+            world.Step(0f);
+            ArenaField field = ArenaRules.ReadField(world, hero);
+            Assert.Null(ArenaRules.EvaluateCompletion(world, hero, 1, 2, start - 1, start));
+            Assert.True(ArenaRules.EvaluateCompletion(world, hero, 1, 2, start, start));
+            Assert.Equal(ArenaWaveOutcome.NextWave, ArenaRules.ResolveWave(in field, 1, 2, start + 1, start));
+            Assert.Equal(ArenaWaveOutcome.Victory, ArenaRules.ResolveWave(in field, 2, 2, start - 1, start));
+            Assert.Equal(ArenaWaveOutcome.Timeout, ArenaRules.ResolveWave(in field, 1, 2, 1200, 1200));
+        }
+
+        [Fact]
+        public void SpawnInterval_RoundsUpAndNeverExtendsBudget()
+        {
+            var script = new ArenaReplayScript(42, 2, new[] { new WaveSpec(1, 0.35f), new WaveSpec(2, 0.35f, 901) });
+            Assert.Equal(55, script.NextWaveStartFrame(1, 0, StepSeconds));
+            Assert.Equal(1200, script.NextWaveStartFrame(1, 1199, StepSeconds));
+            Assert.Equal(100, script.NextWaveStartFrame(2, 100, StepSeconds));
+            Assert.Throws<ArgumentOutOfRangeException>(() => script.NextWaveStartFrame(1, 0, 0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new WaveSpec(1, 0.35f, -1));
+        }
+
+        [Fact]
+        public void TenWaves_ShareBudgetUntilFinalFrame_AndReplayWithoutTruncation()
+        {
+            BattleWorld world = CreateWorld();
+            UnitHandle hero = ArenaRules.DeployWave(world, 2, 0.35f);
+            ArenaField field = ArenaRules.ReadField(world, hero);
+            var recorder = new ArenaRecorder(new ArenaReplayScript(42, 10, new WaveSpec[10]));
+            for (int frame = 1; frame <= 4000; frame++)
+            {
+                ArenaWaveOutcome outcome = ArenaRules.ResolveWave(in field, 10, 10, frame);
+                Assert.Equal(frame == 4000 ? ArenaWaveOutcome.Timeout : ArenaWaveOutcome.Continue, outcome);
+                recorder.RecordFrame(frame, outcome);
+            }
+
+            Assert.False(recorder.DroppedFrames);
+            Assert.Equal(4000, recorder.FrameCount);
+            var verifier = new ArenaReplayVerifier(recorder);
+            for (int frame = 1; frame <= 4000; frame++)
+            {
+                Assert.True(verifier.PushFrame(frame, frame == 4000 ? ArenaWaveOutcome.Timeout : ArenaWaveOutcome.Continue));
+            }
+            Assert.True(verifier.IsComplete);
+            Assert.True(verifier.IsMatch);
+        }
+
         [Fact]
         public void DeployWave_CreatesShieldedProtagonistAndAnInwardShotPerEnemy()
         {

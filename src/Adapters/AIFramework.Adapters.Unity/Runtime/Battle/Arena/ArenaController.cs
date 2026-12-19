@@ -29,13 +29,10 @@ namespace AIFramework.Adapters.Unity.Battle
         /// 但"表没配"和"表读坏了"必须能区分开，所以回退时一律打 Warn（见 <see cref="LoadWaveTable"/>）。
         /// </para>
         /// </summary>
-        private const int BuiltInWaves = 3;
+        private const int BuiltInWaves = ArenaRules.BuiltInWaves;
 
         /// <summary>波次表所在目录（相对 StreamingAssets，与宿主/塔防控制器同一约定）。</summary>
         private const string TableRelativeDirectory = "AIFrameworkDemo";
-
-        /// <summary>回放帧数上限，与录制器默认容量一致。</summary>
-        private const int MaxReplayFrames = 2400;
 
         private const int EnemyAiLogIntervalFrames = 30;
         private const float ProjectileRadius = 0.1f;
@@ -91,11 +88,7 @@ namespace AIFramework.Adapters.Unity.Battle
         /// </summary>
         private RealtimeSceneBinder? _binder;
 
-        /// <summary>
-        /// 本场景的音效服务。<b>宿主暂未公开 <c>Audio</c> 属性</b>，所以这里用宿主已有的
-        /// 资源/日志端口自建一条（音源节点挂在控制器下，随场景销毁）；宿主将来补上 <c>Audio</c> 后
-        /// 只需要把这一行换成 <c>host.Audio</c>，桥与选择器一行都不用改。
-        /// </summary>
+        /// <summary>借用常驻宿主的音效服务，卸载场景时只释放引用。</summary>
         private UnityAudioService? _audio;
 
         /// <summary>
@@ -115,6 +108,7 @@ namespace AIFramework.Adapters.Unity.Battle
 
         /// <summary>本波主角句柄（超时兜底时要靠它定位主角）。</summary>
         private UnitHandle _protagonist;
+        private int _nextWaveStartFrame;
 
         /// <summary>本局的回放脚本（种子 + 每波布场参数）；开局时生成，重开再生成。</summary>
         private ArenaReplayScript? _script;
@@ -217,9 +211,7 @@ namespace AIFramework.Adapters.Unity.Battle
         /// <summary>
         /// 本局音效桥累计请求播放的 cue 条数（生命周期累计，重开不清）。
         /// <para>
-        /// <b>它数的是"请求"而不是"真的听见"</b>：PlayMode 里没有音频资源、也没有声卡，
-        /// 能断言的只有"桥算出了多少条该播的 cue"；真机是否出声取决于 <c>Resources/Audio/&lt;id&gt;</c>
-        /// 是否存在（缺失只会 Warn 一次并静默跳过，见 <c>UnityAudioService</c>）。
+        /// 剪辑采样由 PlayMode 单独验证，请求数不代表实际播放次数。
         /// </para>
         /// </summary>
         public int AudioCueCount
@@ -274,8 +266,6 @@ namespace AIFramework.Adapters.Unity.Battle
             // 读失败只 Warn 并回退内置三波——竞技场是演示场景，"表没配"不该让整场玩不了。
             LoadWaveTable(host);
 
-            // T5-7 音效桥：宿主目前没有 Audio 属性，用它的资源/日志端口自建一条音效服务
-            // （音源节点挂在本控制器下，随场景卸载一起销毁），再把纯逻辑选择器接进去。
             _audio = host.Audio;
             _audioSelector = new BattleAudioCueSelector();
             _audioBridge = new BattleAudioBridge(_audio, _audioSelector);
@@ -349,7 +339,7 @@ namespace AIFramework.Adapters.Unity.Battle
 
             IUnitWorldReadView units = _units!;
             ArenaField field = ArenaRules.ReadField(units, _protagonist);
-            ArenaWaveOutcome outcome = ArenaRules.ResolveWave(in field, wave, waveCount, frames);
+            ArenaWaveOutcome outcome = ArenaRules.ResolveWave(in field, wave, waveCount, frames, _nextWaveStartFrame);
             long fingerprint = StateFingerprint.Of(units, _projectiles!);
             if (verifier != null)
             {
@@ -445,8 +435,10 @@ namespace AIFramework.Adapters.Unity.Battle
             }
 
             UnitHandle protagonist = _protagonist;
+            _nextWaveStartFrame = script.NextWaveStartFrame(wave, framesUsed, _stepClock.StepSeconds);
             host.Factory.SetRealtimeCompletionRule((view, waveFrames) =>
-                ArenaRules.EvaluateCompletion(view, protagonist, wave, script.WaveCount, framesUsed + waveFrames));
+                ArenaRules.EvaluateCompletion(view, protagonist, wave, script.WaveCount,
+                    framesUsed + waveFrames, _nextWaveStartFrame));
 
             var binder = new RealtimeSceneBinder(host, units, projectiles, transform);
             _binder = binder;
@@ -675,7 +667,7 @@ namespace AIFramework.Adapters.Unity.Battle
         /// <para>
         /// <b>为什么同步跑完而不是分帧</b>：回放需要反复建/删碰撞体并重推内核；分帧会把"回放世界"
         /// 与真实战局混进同一个 <see cref="Update"/>，状态机立刻变得不可推理。同步执行把整个回放
-        /// 限制在一次调用内（最多 <see cref="MaxReplayFrames"/> 帧），结束后再回到正常状态。
+        /// 限制在本局脚本的帧预算内，结束后再回到正常状态。
         /// </para>
         /// <para>
         /// <b>局中调用</b>：若当前这一局还没结算，则只回放"已录到的前缀"，回放结束后自动重开一局；
@@ -749,7 +741,7 @@ namespace AIFramework.Adapters.Unity.Battle
                 return false;
             }
 
-            int replayLimit = Math.Min(recordedFrames, MaxReplayFrames);
+            int replayLimit = Math.Min(recordedFrames, ArenaRules.FrameBudget(script.WaveCount));
             int wave = FirstWave;
             if (!TryBeginWave(host, script, wave, framesUsed: 0, replaying: true))
             {
@@ -847,16 +839,7 @@ namespace AIFramework.Adapters.Unity.Battle
 
                 host.Log.Info("[Arena] 波次表已加载：" + rows.Length + " 波，每波敌人 " + minEnemies + ".." + maxEnemies
                     + "，Boss 波=" + (bossWave > 0 ? bossWave.ToString() : "无")
-                    + "（难度曲线由 tools/wavecheck 在构建期校验）。");
-
-                if (rows.Length != BuiltInWaves)
-                {
-                    // 帧预算不随波数放大（MaxTotalFrames 是内核/兜底的常量，改它等于改战斗规则），
-                    // 波数越多每波可用帧越少：这条 Warn 是给真机调参的人看的。
-                    host.Log.Warn("[Arena] 波数从内置 " + BuiltInWaves + " 变为 " + rows.Length
-                        + "，但单场帧上限仍是 " + ArenaRules.MaxTotalFrames + " 帧（约 "
-                        + (int)(ArenaRules.MaxTotalFrames * _stepClock.StepSeconds) + " 秒）：每波可用帧被摊薄，节奏需真机验证。");
-                }
+                    + "，整局帧预算=" + ArenaRules.FrameBudget(rows.Length));
             }
             catch (Exception exception) when (exception is InvalidDataException
                 || exception is InvalidOperationException
@@ -895,8 +878,8 @@ namespace AIFramework.Adapters.Unity.Battle
             if (tableWaves != null && index >= 0 && index < tableWaves.Length)
             {
                 ArenaWaveRow row = tableWaves[index];
-                // 当前波次的可配置战斗参数是敌人数量和判定半径。
-                return new WaveSpec(row.EnemyCount, ArenaRules.EnemyRadiusFromTable(row.EnemyHp, row.EnemySpeedPermille));
+                return new WaveSpec(row.EnemyCount,
+                    ArenaRules.EnemyRadiusFromTable(row.EnemyHp, row.EnemySpeedPermille), row.SpawnIntervalMs);
             }
 
             return new WaveSpec(wave == FirstWave ? 2 : 3, ArenaRules.DefaultEnemyRadius);
@@ -929,7 +912,7 @@ namespace AIFramework.Adapters.Unity.Battle
         /// <param name="enemyCount">本波敌人数量。</param>
         /// <param name="enemyHp">单个敌人血量（本关不可逐波表达，只参与半径近似）。</param>
         /// <param name="enemySpeedPermille">敌人速度千分比（同上）。</param>
-        /// <param name="spawnIntervalMs">出怪间隔（本关一次布场全放，只作诊断）。</param>
+        /// <param name="spawnIntervalMs">整波齐射与上一波开场的最短间隔（毫秒）。</param>
         /// <param name="rewardGold">通关金币（战利品由内核结算，只作诊断）。</param>
         /// <param name="bossFlag">Boss 标记（0 / 1）。</param>
         internal ArenaWaveRow(

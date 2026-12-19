@@ -30,7 +30,22 @@ namespace AIFramework.Features.Arena
     /// <summary>布场、换波和胜负判定，供竞技场正常运行和回放共用。</summary>
     public static class ArenaRules
     {
-        public const int MaxTotalFrames = 1200;
+        public const int BuiltInWaves = 3;
+        private const int FramesPerWave = 400;
+        /// <summary>内置三波及更短脚本保留原有预算。</summary>
+        public const int MaxTotalFrames = BuiltInWaves * FramesPerWave;
+
+        /// <summary>整局累计，提前清波节省的帧可留给后续波次。</summary>
+        public static int FrameBudget(int waveCount)
+        {
+            if (waveCount < 0 || waveCount > int.MaxValue / FramesPerWave)
+            {
+                throw new ArgumentOutOfRangeException(nameof(waveCount));
+            }
+
+            return Math.Max(MaxTotalFrames, waveCount * FramesPerWave);
+        }
+
         public const int ProtagonistHp = 60;
         public const float DefaultEnemyRadius = 0.35f;
         internal const int EnemyHp = 10;
@@ -90,7 +105,8 @@ namespace AIFramework.Features.Arena
             return new ArenaField(protagonistHp, aliveEnemies);
         }
 
-        public static ArenaWaveOutcome ResolveWave(in ArenaField field, int wave, int waveCount, int frames)
+        public static ArenaWaveOutcome ResolveWave(
+            in ArenaField field, int wave, int waveCount, int frames, int nextWaveStartFrame = 0)
         {
             if (field.ProtagonistHp <= 0)
             {
@@ -102,19 +118,22 @@ namespace AIFramework.Features.Arena
                 return ArenaWaveOutcome.Victory;
             }
 
-            if (frames >= MaxTotalFrames)
+            if (frames >= FrameBudget(waveCount))
             {
                 return ArenaWaveOutcome.Timeout;
             }
 
-            return field.IsCleared ? ArenaWaveOutcome.NextWave : ArenaWaveOutcome.Continue;
+            return field.IsCleared && frames >= nextWaveStartFrame
+                ? ArenaWaveOutcome.NextWave
+                : ArenaWaveOutcome.Continue;
         }
 
         public static bool? EvaluateCompletion(
-            IUnitWorldReadView units, UnitHandle protagonist, int wave, int waveCount, int frames)
+            IUnitWorldReadView units, UnitHandle protagonist, int wave, int waveCount, int frames,
+            int nextWaveStartFrame = 0)
         {
             ArenaField field = ReadField(units, protagonist);
-            return ResolveWave(in field, wave, waveCount, frames) switch
+            return ResolveWave(in field, wave, waveCount, frames, nextWaveStartFrame) switch
             {
                 ArenaWaveOutcome.Continue => null,
                 ArenaWaveOutcome.NextWave => true,

@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using AIFramework.Adapters.Unity.Battle;
+using AIFramework.Features.Arena;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -30,7 +31,7 @@ namespace AIFramework.Tests.PlayMode
         private const int CaptureFramerate = 15;
 
         /// <summary>录制足够推进到后续波次的渲染帧。</summary>
-        private const int WarmupFrames = 120;
+        private const int WarmupFrames = 240;
 
         /// <summary>回放后的观察帧数：局中回放会自动重开一局，多等几帧确认没有运行期错误。</summary>
         private const int SettleFrames = 5;
@@ -140,12 +141,14 @@ namespace AIFramework.Tests.PlayMode
 
                 if (timeout)
                 {
+                    Assert.AreEqual(10, controller.TotalWaves, "应使用随包波次表，不能回退到内置三波。");
                     // 使用场景现有的步长配置重开。帧数达到预算前，飞行物不会命中。
                     const BindingFlags privateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
                     typeof(ArenaController).GetField("fixedStepSeconds", privateInstance).SetValue(controller, 0.000001f);
                     typeof(ArenaController).GetMethod("StartArena", privateInstance).Invoke(controller, null);
 
-                    for (int i = 0; i < 180 && controller.CurrentWave > 0; i++)
+                    int budget = ArenaRules.FrameBudget(controller.TotalWaves);
+                    for (int i = 0; i < budget && controller.CurrentWave > 0; i++)
                     {
                         yield return null;
                     }
@@ -164,7 +167,7 @@ namespace AIFramework.Tests.PlayMode
                 Assert.IsTrue(controller.LastReplayMatched);
                 if (timeout)
                 {
-                    Assert.AreEqual(1200, controller.LastReplayFrames);
+                    Assert.AreEqual(ArenaRules.FrameBudget(controller.TotalWaves), controller.LastReplayFrames);
                     Assert.IsFalse(controller.IsVictory);
                 }
                 else
