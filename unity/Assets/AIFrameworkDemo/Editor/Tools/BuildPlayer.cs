@@ -10,7 +10,7 @@ using UnityEngine;
 namespace AIFramework.Demo.Editor
 {
     /// <summary>
-    /// 一键出包：把 Build Settings 里的场景打成 Windows 独立包。
+    /// 一键出包：Windows 独立包只包含 BootScene，业务场景由 YooAsset 加载。
     /// <para>
     /// <b>为什么放在编辑器脚本里</b>：<c>BuildPipeline.BuildPlayer</c> 只能在编辑器进程内调用；
     /// batchmode 下用 <c>-executeMethod</c> 指向本方法即可在 CI / 命令行出包。
@@ -39,7 +39,7 @@ namespace AIFramework.Demo.Editor
             string[] scenes = CollectEnabledScenes();
             if (scenes.Length == 0)
             {
-                throw new InvalidOperationException("Build Settings 里没有启用的场景，无法出包。");
+                throw new InvalidOperationException("Build Settings 未启用 BootScene，无法出包。");
             }
 
             string projectRoot = Directory.GetParent(Application.dataPath)!.FullName;
@@ -114,9 +114,14 @@ namespace AIFramework.Demo.Editor
 
             if (summary.result == BuildResult.Succeeded)
             {
+                string streamingAssets = Path.Combine(Path.GetDirectoryName(outputPath)!, "AIFramework_Data", "StreamingAssets");
+                // 只清理成品内 Unity 自动复制的导表源，离线版本已经在 YooAsset 内置包里。
+                string rawTables = Path.Combine(streamingAssets, "AIFrameworkDemo");
+                if (Directory.Exists(rawTables))
+                    foreach (string file in Directory.GetFiles(rawTables, "*.bin"))
+                        File.Delete(file);
                 if (useIl2cpp)
                 {
-                    string streamingAssets = Path.Combine(Path.GetDirectoryName(outputPath)!, "AIFramework_Data", "StreamingAssets");
                     HybridClrBootstrap.WriteWindowsBundle(Path.Combine(streamingAssets, HotUpdatePackage.DirectoryName));
                 }
 
@@ -131,7 +136,6 @@ namespace AIFramework.Demo.Editor
 
         private static string[] CollectEnabledScenes()
         {
-            bool motherOnly = string.Equals(Environment.GetEnvironmentVariable("AIFW_HOTUPDATE_MOTHER"), "1", StringComparison.Ordinal);
             EditorBuildSettingsScene[] scenes = EditorBuildSettings.scenes;
             var enabled = new System.Collections.Generic.List<string>(scenes.Length);
             for (int i = 0; i < scenes.Length; i++)
@@ -141,7 +145,7 @@ namespace AIFramework.Demo.Editor
                     continue;
                 }
 
-                if (motherOnly && !string.Equals(Path.GetFileName(scenes[i].path), "BootScene.unity", StringComparison.Ordinal))
+                if (!string.Equals(Path.GetFileName(scenes[i].path), "BootScene.unity", StringComparison.Ordinal))
                 {
                     continue;
                 }

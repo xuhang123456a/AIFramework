@@ -16,6 +16,7 @@ param(
     [string]$UnityPath = 'C:\Program Files\Unity\Hub\Editor\6000.3.21f1\Editor\Unity.exe',
     [string]$WorkDir = (Join-Path ([IO.Path]::GetTempPath()) 'aifw-scene-gen'),
     [switch]$Il2Cpp,
+    # 兼容已有调用。Windows 构建默认只内置 BootScene。
     [switch]$MotherOnly,
     [switch]$PatchOnly,
     [switch]$YooPatch,
@@ -125,12 +126,8 @@ if (Test-Path -LiteralPath $logPath) { Remove-Item -LiteralPath $logPath -Force 
 $arguments = @('-batchmode', '-nographics', '-quit', '-buildTarget', 'Win64',
     '-projectPath', ('"{0}"' -f $workProject), '-executeMethod', $entry, '-logFile', ('"{0}"' -f $logPath))
 
-$prevMother = $env:AIFW_HOTUPDATE_MOTHER
 $prevVersion = $env:AIFW_PACKAGE_VERSION
 try {
-    if ($MotherOnly) {
-        $env:AIFW_HOTUPDATE_MOTHER = '1'
-    }
     if (-not [string]::IsNullOrWhiteSpace($PackageVersion)) {
         $env:AIFW_PACKAGE_VERSION = $PackageVersion.Trim()
     }
@@ -139,7 +136,6 @@ try {
     $editor = Start-Process -FilePath $UnityPath -ArgumentList $arguments -WindowStyle Hidden -PassThru
     $editor.WaitForExit()
 } finally {
-    $env:AIFW_HOTUPDATE_MOTHER = $prevMother
     $env:AIFW_PACKAGE_VERSION = $prevVersion
 }
 

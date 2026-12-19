@@ -72,6 +72,8 @@ namespace AIFramework.Adapters.Unity
             bool loadedByYoo = await UnityAssetRuntime.TryLoadSceneViaYooAssetAsync(target, LoadSceneMode.Single);
             if (!loadedByYoo)
             {
+                if (useYooAsset)
+                    throw new InvalidOperationException("资源包未能加载首个业务场景 " + target);
                 var director = new UnitySceneDirector(new UnityLogger("[AIFramework/HotUpdate] "));
                 if (!director.Load(target))
                 {

@@ -45,7 +45,7 @@ namespace AIFramework.Adapters.Unity
         private readonly UnityRandomSource _random;
         private readonly UnityLogger _logger;
         private readonly UnityStoragePort _storage;
-        private readonly UnityAssetLoader _assets;
+        private readonly IAssetLoader _assets;
         private readonly IAsyncAssetLoader _asyncAssets;
         private readonly UnitySpatialQuery _spatial;
         private readonly UnityVfxService _vfx;
@@ -68,7 +68,7 @@ namespace AIFramework.Adapters.Unity
         private readonly FrameworkModuleContext _moduleContext;
         private readonly UIManager _ui;
 
-        private IUnityAssetProvider _unityAssets;
+        private readonly IUnityAssetProvider _unityAssets;
         private bool _initialized;
         private bool _disposed;
 
@@ -88,16 +88,16 @@ namespace AIFramework.Adapters.Unity
             _time = new UnityTimeProvider();
             _random = new UnityRandomSource(options.RandomSeed);
             _storage = new UnityStoragePort(options.StorageSubDirectory);
-            _assets = new UnityAssetLoader();
-            _asyncAssets = UnityAssetRuntime.CreateAsyncAssetLoader(_assets);
+            _assets = UnityAssetRuntime.CreateAssetLoader();
+            _asyncAssets = (IAsyncAssetLoader)_assets;
             _unityAssets = UnityAssetRuntime.CreateUnityAssetProvider();
             _spatial = new UnitySpatialQuery(options.SpatialBufferCapacity, options.SpatialLayerMask);
-            _vfx = new UnityVfxService(_logger, transform: options.ServiceRoot);
+            _vfx = new UnityVfxService(_logger, transform: options.ServiceRoot, assetProvider: _unityAssets);
             _iap = new UnityIapService(storage: _storage, storeId: "purchases");
             _audio = new UnityAudioService(_assets, _logger, transform: options.ServiceRoot, assetProvider: _unityAssets);
             _ads = new UnityAdService(_time, available: false);
-            _tableLoader = options.TableLoader ?? UnityAssetRuntime.CreateTableLoader(
-                new UnityStreamingAssetsTableLoader(_assets, TableRelativeDirectory));
+            _tableLoader = options.TableLoader ?? _assets as IBinaryTableLoader
+                ?? new UnityStreamingAssetsTableLoader(_assets, TableRelativeDirectory);
 
             _factory = new UnityKernelFactory(_spatial, UnityKernelFactory.CreateDefaultPhases(), _tableLoader);
             _sessions = new GameplaySessionHost(_factory);
@@ -164,11 +164,7 @@ namespace AIFramework.Adapters.Unity
         /// <summary>轻量 UI 窗口栈管理器。</summary>
         public UIManager Ui { get { return _ui; } }
 
-        /// <summary>替换 Unity 原生资源提供器（例如接入 Addressables 或 YooAsset 适配器）。</summary>
-        public void SetUnityAssetProvider(IUnityAssetProvider provider)
-        {
-            _unityAssets = provider ?? throw new ArgumentNullException(nameof(provider));
-        }
+        internal IBinaryTableLoader TableLoader => _tableLoader;
 
         /// <summary>特效服务端口：业务只发"播什么"，池/资源/回收由适配层决定。</summary>
         public UnityVfxService Vfx { get { return _vfx; } }

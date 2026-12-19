@@ -31,7 +31,7 @@ namespace AIFramework.Adapters.Unity.Battle
         /// </summary>
         private const int BuiltInWaves = ArenaRules.BuiltInWaves;
 
-        /// <summary>波次表所在目录（相对 StreamingAssets，与宿主/塔防控制器同一约定）。</summary>
+        /// <summary>波次表所在目录（相对资源包，与宿主/塔防控制器同一约定）。</summary>
         private const string TableRelativeDirectory = "AIFrameworkDemo";
 
         private const int EnemyAiLogIntervalFrames = 30;
@@ -803,11 +803,11 @@ namespace AIFramework.Adapters.Unity.Battle
 
             try
             {
-                IBinaryTableLoader loader = new UnityStreamingAssetsTableLoader(host.Assets, TableRelativeDirectory);
+                IBinaryTableLoader loader = host.TableLoader;
                 byte[]? payload = loader.Load(ArenaWaveTableReader.TableName);
                 if (payload == null)
                 {
-                    host.Log.Warn("[Arena] 没有找到波次表 " + ArenaWaveTableReader.TableName + ".bin（StreamingAssets/"
+                    host.Log.Warn("[Arena] 没有找到波次表 " + ArenaWaveTableReader.TableName + ".bin（"
                         + TableRelativeDirectory + "），回退内置 " + BuiltInWaves + " 波。");
                     return;
                 }

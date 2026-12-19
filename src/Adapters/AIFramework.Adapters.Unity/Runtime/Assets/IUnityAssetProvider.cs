@@ -6,11 +6,14 @@ using UnityEngine;
 namespace AIFramework.Adapters.Unity.Assets
 {
     /// <summary>
-    /// Unity 原生对象与预制体异步资源端口：供表现层按需接入 <c>Resources</c>、Addressables 或 YooAsset。
+    /// Unity 原生对象与预制体资源端口，由 YooAsset 统一提供。
     /// 纯逻辑层与字节配置表继续走 <c>IAssetLoader</c> / <c>IAsyncAssetLoader</c>。
     /// </summary>
     public interface IUnityAssetProvider
     {
+        /// <summary>同步解析已下载的资源。缺失时返回空，成功后由调用方 Release。</summary>
+        T? TryLoad<T>(string key) where T : UnityEngine.Object;
+
         /// <summary>异步加载强类型 Unity 资源；资源缺失必须显式失败，禁止返回 <c>null</c> 掩盖打包问题。</summary>
         Task<T> LoadAsync<T>(string key, CancellationToken cancellationToken = default)
             where T : UnityEngine.Object;

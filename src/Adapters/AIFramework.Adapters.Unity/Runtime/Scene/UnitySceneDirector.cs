@@ -30,8 +30,8 @@ namespace AIFramework.Adapters.Unity.Scene
     /// </para>
     /// <para>
     /// <b>同步与异步</b>：<see cref="Load(string)"/> 用于轻量同步切换；
-    /// <see cref="LoadAsync(string, Action{float}?, CancellationToken)"/> 优先走 YooAsset 热更场景加载，
-    /// 回退到 <see cref="SceneManager.LoadSceneAsync(string, LoadSceneMode)"/> 并支持进度回调与取消。
+    /// <see cref="LoadAsync(string, Action{float}?, CancellationToken)"/> 通过当前 YooAsset 包加载，
+    /// 只有编辑器直接调试单个场景时使用 SceneManager。
     /// </para>
     /// </summary>
     public sealed class UnitySceneDirector
@@ -88,6 +88,17 @@ namespace AIFramework.Adapters.Unity.Scene
                 return false;
             }
 
+            if (UnityAssetRuntime.UseYooAsset)
+            {
+                if (!UnityAssetRuntime.LoadSceneSync(sceneName))
+                {
+                    LogError("YooAsset 场景加载失败 " + sceneName);
+                    return false;
+                }
+                _currentSceneName = sceneName;
+                return true;
+            }
+
             // Player 在场景缺失时可能只记录错误并正常返回，不能据此宣告切换成功。
             if (!Application.CanStreamedLevelBeLoaded(sceneName))
             {
@@ -121,7 +132,7 @@ namespace AIFramework.Adapters.Unity.Scene
             return true;
         }
 
-        /// <summary>异步加载场景：启用 YooAsset 时优先从热更资源包加载，未启用或未打入清单时走 <see cref="SceneManager.LoadSceneAsync(string, LoadSceneMode)"/>。</summary>
+        /// <summary>异步加载场景：启用 YooAsset 时仅从当前清单加载。</summary>
         public Task<bool> LoadAsync(string sceneName)
         {
             return LoadAsync(sceneName, null, CancellationToken.None);
@@ -153,6 +164,12 @@ namespace AIFramework.Adapters.Unity.Scene
                 LogInfo("已通过 YooAsset 切换到场景：" + sceneName + "（原场景："
                     + (activeSceneName.Length == 0 ? "<未命名>" : activeSceneName) + "）");
                 return true;
+            }
+
+            if (UnityAssetRuntime.UseYooAsset)
+            {
+                LogError("YooAsset 场景加载失败 " + sceneName);
+                return false;
             }
 
             AsyncOperation? operation;
@@ -224,6 +241,13 @@ namespace AIFramework.Adapters.Unity.Scene
             if (sceneName.Length == 0)
             {
                 LogInfo("还没有成功加载过任何场景，忽略重载请求。");
+                return;
+            }
+
+            if (UnityAssetRuntime.UseYooAsset)
+            {
+                if (!UnityAssetRuntime.LoadSceneSync(sceneName))
+                    LogError("YooAsset 场景重载失败 " + sceneName);
                 return;
             }
 

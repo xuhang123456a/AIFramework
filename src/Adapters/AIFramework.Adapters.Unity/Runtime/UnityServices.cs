@@ -31,17 +31,14 @@ namespace AIFramework.Adapters.Unity
     }
 
     /// <summary>
-    /// Unity 音频服务：AudioSource 池 + <c>Resources</c> 剪辑加载，把 <see cref="IAudioService"/> 落到引擎侧。
+    /// Unity 音频服务：AudioSource 池 + YooAsset 剪辑加载，把 <see cref="IAudioService"/> 落到引擎侧。
     /// <para>
     /// <b>为什么是普通类而不是 MonoBehaviour</b>：本框架禁止依赖引擎生命周期回调（见 AGENTS.md 三·4），
     /// 装配层 <c>new</c> 出来即可用；它自己 <c>new GameObject</c> 挂音源并挂到传入的父节点下，
     /// 因此"谁创建、谁 Dispose"边界清晰，也不需要场景里预放 8 个空 AudioSource。
     /// </para>
     /// <para>
-    /// <b>资源命名约定</b>：逻辑 ID → <c>"Audio/" + id</c>。剪辑必须位于某个 <c>Resources/Audio/</c> 下，
-    /// 由 <see cref="Resources.Load{T}(string)"/> 按该 key 取；<see cref="IAssetLoader"/> 只在**加载失败**时
-    /// 用来补充诊断（区分"字节根本不存在"与"存在但没进 Resources"），因此正常播放路径上零额外开销
-    /// ——这也符合 <see cref="IAssetLoader.Exists"/> 文档里"仅用于诊断，不要在帧内调用"的约定。
+    /// 默认资源键为 Audio/逻辑ID，场景借用的剪辑由场景持有，服务只归还自己加载的句柄。
     /// </para>
     /// <para>
     /// <b>失败语义：只 Warn，不抛</b>。音频缺失是表现问题，绝不允许让一个漏打包的音效打断战斗结算；
@@ -73,7 +70,8 @@ namespace AIFramework.Adapters.Unity
         private readonly IAssetLoader _assets;
 
         /// <summary>可选 Unity 原生资源提供器（如 YooAsset），支持按路径异步预加载热更音效。</summary>
-        private readonly IUnityAssetProvider? _assetProvider;
+        private readonly IUnityAssetProvider _assetProvider;
+        private readonly HashSet<int> _ownedClips = new HashSet<int>();
 
         /// <summary>日志端口（已别名，避免与 <c>UnityEngine.ILogger</c> 撞名）。</summary>
         private readonly ILogger _logger;
@@ -128,7 +126,7 @@ namespace AIFramework.Adapters.Unity
             _assets = assets ?? throw new ArgumentNullException(nameof(assets));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
             _root = transform;
-            _assetProvider = assetProvider;
+            _assetProvider = assetProvider ?? UnityAssetRuntime.CreateUnityAssetProvider();
 
             _volumes = new float[ChannelCount];
             _muted = new bool[ChannelCount];
@@ -340,7 +338,7 @@ namespace AIFramework.Adapters.Unity
 
         /// <summary>
         /// 直接向指定逻辑 ID 注册场景/Prefab 自带的 <see cref="AudioClip"/>，
-        /// 让业务玩法复用宿主音源池与静音/音量控制，而无需强迫所有剪辑放入 <c>Resources/Audio/</c>。
+        /// 让业务玩法复用宿主音源池与静音/音量控制，而无需强迫所有剪辑放入 <c>Assets/Business/Audio/</c>。
         /// </summary>
         public void RegisterClip(int clipId, AudioClip clip)
         {
@@ -349,6 +347,7 @@ namespace AIFramework.Adapters.Unity
                 return;
             }
 
+            UnregisterClip(clipId);
             _clipCache[clipId] = clip;
             _missingClipIds.Remove(clipId);
         }
@@ -361,6 +360,8 @@ namespace AIFramework.Adapters.Unity
                 return;
             }
 
+            if (_ownedClips.Remove(clipId))
+                _assetProvider.Release(_clipCache[clipId]);
             _clipCache.Remove(clipId);
         }
 
@@ -372,6 +373,7 @@ namespace AIFramework.Adapters.Unity
                 return;
             }
 
+            UnregisterClip(clipId);
             _clipPaths[clipId] = assetKey.Trim();
             _missingClipIds.Remove(clipId);
         }
@@ -392,25 +394,20 @@ namespace AIFramework.Adapters.Unity
                 return true;
             }
 
-            IUnityAssetProvider? provider = _assetProvider;
-            if (provider == null)
-            {
-                return ResolveClip(clipId) != null;
-            }
-
-            string key = _clipPaths.TryGetValue(clipId, out string? mapped) && !string.IsNullOrEmpty(mapped)
-                ? mapped
-                : ClipKeyPrefix + clipId;
+            string key = ClipKey(clipId);
 
             try
             {
-                AudioClip loaded = await provider.LoadAsync<AudioClip>(key, cancellationToken);
-                if (loaded != null && !_disposed)
+                AudioClip loaded = await _assetProvider.LoadAsync<AudioClip>(key, cancellationToken);
+                if (_disposed || _clipCache.ContainsKey(clipId) || key != ClipKey(clipId))
                 {
-                    _clipCache[clipId] = loaded;
-                    _missingClipIds.Remove(clipId);
-                    return true;
+                    _assetProvider.Release(loaded);
+                    return !_disposed && _clipCache.ContainsKey(clipId);
                 }
+                _ownedClips.Add(clipId);
+                _clipCache[clipId] = loaded;
+                _missingClipIds.Remove(clipId);
+                return true;
             }
             catch (OperationCanceledException)
             {
@@ -468,6 +465,9 @@ namespace AIFramework.Adapters.Unity
             DestroySource(_bgmSource);
             DestroySource(_voiceSource);
 
+            foreach (int id in _ownedClips)
+                _assetProvider.Release(_clipCache[id]);
+            _ownedClips.Clear();
             _clipCache.Clear();
             _clipPaths.Clear();
             _missingClipIds.Clear();
@@ -475,7 +475,7 @@ namespace AIFramework.Adapters.Unity
         }
 
         /// <summary>
-        /// 解析剪辑：先查缓存 → 再查 <c>Resources</c> → 都没有则诊断并返回 <c>null</c>（不抛）。
+        /// 解析剪辑：先查缓存 → 再查 YooAsset → 都没有则诊断并返回 <c>null</c>（不抛）。
         /// </summary>
         private AudioClip? ResolveClip(int clipId)
         {
@@ -491,13 +491,12 @@ namespace AIFramework.Adapters.Unity
                 return null;
             }
 
-            string key = _clipPaths.TryGetValue(clipId, out string? mapped) && !string.IsNullOrEmpty(mapped)
-                ? mapped
-                : ClipKeyPrefix + clipId;
+            string key = ClipKey(clipId);
 
-            AudioClip? clip = Resources.Load<AudioClip>(key);
+            AudioClip? clip = _assetProvider.TryLoad<AudioClip>(key);
             if (clip != null)
             {
+                _ownedClips.Add(clipId);
                 _clipCache[clipId] = clip;
                 return clip;
             }
@@ -507,6 +506,8 @@ namespace AIFramework.Adapters.Unity
             return null;
         }
 
+        private string ClipKey(int id) => _clipPaths.TryGetValue(id, out string? mapped) ? mapped : ClipKeyPrefix + id;
+
         /// <summary>拼一条"为什么没加载到"的诊断文本；资源端口异常同样降级成文本，绝不上抛。</summary>
         private string BuildMissingClipMessage(string key)
         {
@@ -514,7 +515,7 @@ namespace AIFramework.Adapters.Unity
             try
             {
                 detail = _assets.Exists(key)
-                    ? "StreamingAssets 里有同名字节，但未能作为 AudioClip 加载（多半没放在 Resources 目录下，或没打进本次构建）"
+                    ? "资源键存在，但未能作为 AudioClip 加载"
                     : "资源字节不存在";
             }
             catch (Exception exception)

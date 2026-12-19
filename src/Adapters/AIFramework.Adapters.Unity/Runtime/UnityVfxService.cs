@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using AIFramework.Contracts.Ports;
+using AIFramework.Adapters.Unity.Assets;
 using AIFramework.Contracts.Services;
 using AIFramework.Core.Services;
 using UnityEngine;
@@ -12,7 +13,7 @@ using ILogger = AIFramework.Contracts.Ports.ILogger;
 namespace AIFramework.Adapters.Unity
 {
     /// <summary>
-    /// Unity 特效服务：定长对象池 + <c>Resources</c> 预制体加载，把 <see cref="IVfxService"/> 落到引擎侧。
+    /// Unity 特效服务：定长对象池 + YooAsset 预制体加载，把 <see cref="IVfxService"/> 落到引擎侧。
     /// <para>
     /// <b>为什么是普通类而不是 MonoBehaviour</b>：本框架禁止依赖引擎生命周期回调（见 AGENTS.md 三·4），
     /// 装配层 <c>new</c> 出来即可用：构造期建好 <see cref="PoolSize"/> 个槽位，"谁创建、谁
@@ -26,7 +27,7 @@ namespace AIFramework.Adapters.Unity
     /// 最坏情况是一个已播完的特效多留到下一次 <see cref="Play"/> 才被停掉）。
     /// </para>
     /// <para>
-    /// <b>资源约定</b>：逻辑 ID → <c>"Vfx/" + id</c>，预制体必须位于某个 <c>Resources/Vfx/</c> 下。
+    /// <b>资源约定</b>：逻辑 ID → <c>"Vfx/" + id</c>，预制体必须位于某个 <c>Assets/Business/Vfx/</c> 下。
     /// 找不到时<u>只 Warn 一次</u>并且<u>不生成对象</u>——不占池位、不计入 <see cref="ActiveCount"/>，
     /// 避免"漏打包一个特效"把整场战斗的池位慢慢吃光。
     /// </para>
@@ -56,7 +57,7 @@ namespace AIFramework.Adapters.Unity
         /// <summary>定长槽位池。</summary>
         private readonly Slot[] _slots;
 
-        /// <summary>已解析的预制体缓存（<c>Resources.Load</c> 自身有缓存，这里省掉每次的字符串拼接与查表）。</summary>
+        private readonly IUnityAssetProvider _assetProvider;
         private readonly Dictionary<int, GameObject> _prefabCache;
 
         /// <summary>已诊断过缺失的 ID，用于"同一 ID 只 Warn 一次"。</summary>
@@ -70,9 +71,10 @@ namespace AIFramework.Adapters.Unity
         /// <param name="transform">槽位节点的父节点；<c>null</c> 时放场景根。</param>
         /// <param name="clock">时间源（返回单调递增秒数）；<c>null</c> 时用引擎时钟。</param>
         /// <exception cref="ArgumentNullException"><paramref name="logger"/> 为 <c>null</c>。</exception>
-        public UnityVfxService(ILogger logger, Transform? transform = null, Func<float>? clock = null)
+        public UnityVfxService(ILogger logger, Transform? transform = null, Func<float>? clock = null, IUnityAssetProvider? assetProvider = null)
         {
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            _assetProvider = assetProvider ?? UnityAssetRuntime.CreateUnityAssetProvider();
             _root = transform;
             _clock = clock ?? EngineClock;
             _prefabCache = new Dictionary<int, GameObject>();
@@ -206,6 +208,8 @@ namespace AIFramework.Adapters.Unity
                 UnityServiceObjects.DestroyInstance(slot.Host);
             }
 
+            foreach (GameObject prefab in _prefabCache.Values)
+                _assetProvider.Release(prefab);
             _prefabCache.Clear();
             _missingPrefabIds.Clear();
         }
@@ -234,7 +238,7 @@ namespace AIFramework.Adapters.Unity
         }
 
         /// <summary>
-        /// 解析预制体：先查缓存 → 再查 <c>Resources</c> → 都没有则 Warn 一次并返回 <c>null</c>。
+        /// 解析预制体：先查缓存 → 再查 YooAsset → 都没有则 Warn 一次并返回 <c>null</c>。
         /// </summary>
         private GameObject? ResolvePrefab(int effectId)
         {
@@ -251,7 +255,7 @@ namespace AIFramework.Adapters.Unity
             }
 
             string key = PrefabKeyPrefix + effectId;
-            GameObject? prefab = Resources.Load<GameObject>(key);
+            GameObject? prefab = _assetProvider.TryLoad<GameObject>(key);
             if (prefab != null)
             {
                 _prefabCache[effectId] = prefab;

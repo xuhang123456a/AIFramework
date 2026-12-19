@@ -8,7 +8,7 @@ namespace AIFramework.Adapters.Unity
     /// </summary>
     public sealed class AIFrameworkHostOptions
     {
-        /// <summary>子表加载端口；为 <c>null</c> 时默认走 StreamingAssets 演示目录或 YooAsset 桥接。</summary>
+        /// <summary>子表加载端口；为 <c>null</c> 时默认走 YooAsset 当前版本的配置表。</summary>
         public IBinaryTableLoader? TableLoader { get; set; }
 
         /// <summary>存档子目录；为 <c>null</c> 时直接使用 <c>persistentDataPath</c> 根。</summary>

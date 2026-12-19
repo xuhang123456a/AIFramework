@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using AIFramework.Adapters.Unity.Battle;
+using AIFramework.Adapters.Unity.Assets;
 using AIFramework.Contracts.Services;
 using AIFramework.Core.Services;
 using NUnit.Framework;
@@ -32,12 +33,17 @@ namespace AIFramework.Tests.PlayMode
         public void BattleClip_ContainsPlayableSamples(int cue)
         {
             string key = "Audio/" + cue;
-            AudioClip clip = Resources.Load<AudioClip>(key);
+            var provider = UnityAssetRuntime.CreateUnityAssetProvider();
+            AudioClip clip = provider.TryLoad<AudioClip>(key);
             Assert.IsNotNull(clip, key);
-            Assert.Greater(clip.samples, 0, key);
-            var samples = new float[clip.samples * clip.channels];
-            Assert.IsTrue(clip.GetData(samples, 0), key);
-            Assert.IsTrue(System.Array.Exists(samples, sample => Mathf.Abs(sample) > 0.01f), key);
+            try
+            {
+                Assert.Greater(clip.samples, 0, key);
+                var samples = new float[clip.samples * clip.channels];
+                Assert.IsTrue(clip.GetData(samples, 0), key);
+                Assert.IsTrue(System.Array.Exists(samples, sample => Mathf.Abs(sample) > 0.01f), key);
+            }
+            finally { provider.Release(clip); }
         }
 
         /// <summary>热身帧数：开局第一波布场当帧就有敌方齐射，1.5 秒足够走完"发射 → 命中/反射"。</summary>

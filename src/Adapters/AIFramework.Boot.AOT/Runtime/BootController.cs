@@ -24,7 +24,6 @@ namespace AIFramework.Boot.AOT
         [SerializeField] private string packageName = HotUpdatePackage.DefaultPackageName;
         [SerializeField] private string hostServerUrl = string.Empty;
         [SerializeField] private string fallbackHostServerUrl = string.Empty;
-        [SerializeField] private bool useYooAsset = true;
 
         private CancellationTokenSource? _bootCts;
 
@@ -76,67 +75,48 @@ namespace AIFramework.Boot.AOT
 
         private async Task RunBootSequenceAsync(CancellationToken cancellationToken)
         {
-            ResourcePackage? package = null;
-            bool yooAssetActive = false;
+            ResourcePackage package;
+            YooAssetBootConfig config = BuildBootConfig();
+            Debug.Log(LogPrefix + "[YooAsset] 启动配置 PlayMode=" + config.PlayMode
+                + ", Package=" + config.PackageName
+                + (string.IsNullOrWhiteSpace(config.HostServerUrl) ? string.Empty : ", Host=" + config.HostServerUrl));
 
-            if (useYooAsset)
+            try
             {
-                YooAssetBootConfig config = BuildBootConfig();
-                Debug.Log(LogPrefix + "[YooAsset] 启动配置 PlayMode=" + config.PlayMode
-                    + ", Package=" + config.PackageName
-                    + (string.IsNullOrWhiteSpace(config.HostServerUrl) ? string.Empty : ", Host=" + config.HostServerUrl));
-
                 try
                 {
-                    try
-                    {
-                        package = await YooAssetPatchPipeline.InitializeAndUpdateAsync(
-                            config,
-                            stage => Debug.Log(LogPrefix + "[YooAsset] " + stage),
-                            (cur, total, curBytes, totalBytes) => Debug.Log(
-                                LogPrefix + "[YooAsset] 下载进度 " + cur + "/" + total + " (" + curBytes + "/" + totalBytes + " B)"),
-                            cancellationToken);
-                    }
-                    catch (Exception e) when (!(e is OperationCanceledException)
-                        && YooAssetPatchPipeline.ResolvePlayMode(config) == EPlayMode.HostPlayMode
-                        && !string.IsNullOrWhiteSpace(config.FallbackHostServerUrl)
-                        && config.FallbackHostServerUrl != config.HostServerUrl)
-                    {
-                        Debug.LogWarning(LogPrefix + "主站更新失败，重试备用站：" + e.Message);
-                        package = await YooAssetPatchPipeline.RestartAsync(config.PackageName,
-                            stage => Debug.Log(LogPrefix + "[YooAsset] " + stage), cancellationToken,
-                            config.FallbackHostServerUrl);
-                    }
-                    yooAssetActive = true;
+                    package = await YooAssetPatchPipeline.InitializeAndUpdateAsync(
+                        config,
+                        stage => Debug.Log(LogPrefix + "[YooAsset] " + stage),
+                        (cur, total, curBytes, totalBytes) => Debug.Log(
+                            LogPrefix + "[YooAsset] 下载进度 " + cur + "/" + total + " (" + curBytes + "/" + totalBytes + " B)"),
+                        cancellationToken);
                 }
-                catch (Exception exception) when (!(exception is OperationCanceledException)
-                    && YooAssetPatchPipeline.ResolvePlayMode(config) == EPlayMode.HostPlayMode)
+                catch (Exception e) when (!(e is OperationCanceledException)
+                    && YooAssetPatchPipeline.ResolvePlayMode(config) == EPlayMode.HostPlayMode
+                    && !string.IsNullOrWhiteSpace(config.FallbackHostServerUrl)
+                    && config.FallbackHostServerUrl != config.HostServerUrl)
                 {
-                    // 纯母包只有 BootScene。丢弃远端清单后必须重新挂载内置场景包。
-                    Debug.LogWarning(LogPrefix + "远端更新失败，切回内置资源包：" + exception.Message);
-                    package = await YooAssetPatchPipeline.RestartAsync(
-                        config.PackageName, stage => Debug.Log(LogPrefix + "[YooAsset] " + stage), cancellationToken);
-                    yooAssetActive = true;
+                    Debug.LogWarning(LogPrefix + "主站更新失败，重试备用站：" + e.Message);
+                    package = await YooAssetPatchPipeline.RestartAsync(config.PackageName,
+                        stage => Debug.Log(LogPrefix + "[YooAsset] " + stage), cancellationToken,
+                        config.FallbackHostServerUrl);
                 }
-                catch (Exception exception) when (!(exception is OperationCanceledException))
-                {
-                    // YooAsset 资源管线与 HybridCLR 代码热更是两条独立链路：
-                    // 资源包缺失/清单 404 只该降级成"用随包资源"，不该连带把热更代码也拦在门外。
-                    // 早期版本在 Player 侧直接 throw，结果是"资源没构建"被误报成"热更坏了"——
-                    // 热更 DLL 根本没机会加载。现在两侧统一降级，由后续 HotUpdateEntry 决定能否启动。
-                    Debug.LogWarning(
-                        LogPrefix + "YooAsset 初始化失败，降级为随包资源（热更代码仍会加载）："
-                        + exception.Message);
-                    package = null;
-                    yooAssetActive = false;
-                }
+            }
+            catch (Exception exception) when (!(exception is OperationCanceledException)
+                && YooAssetPatchPipeline.ResolvePlayMode(config) == EPlayMode.HostPlayMode)
+            {
+                // 纯母包只有 BootScene。丢弃远端清单后必须重新挂载内置场景包。
+                Debug.LogWarning(LogPrefix + "远端更新失败，切回内置资源包：" + exception.Message);
+                package = await YooAssetPatchPipeline.RestartAsync(
+                    config.PackageName, stage => Debug.Log(LogPrefix + "[YooAsset] " + stage), cancellationToken);
             }
 
             await HybridClrAssemblyLoader.LoadAndStartAsync(
                 package,
                 string.IsNullOrWhiteSpace(packageName) ? HotUpdatePackage.DefaultPackageName : packageName,
                 nextScene,
-                yooAssetActive,
+                true,
                 cancellationToken);
         }
 

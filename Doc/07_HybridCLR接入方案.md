@@ -36,10 +36,10 @@
    - 依次执行 `RequestPackageVersionAsync()` → `UpdatePackageManifestAsync(version)` → `CreateResourceDownloader()` 下载差异资源包。
 2. **代码热更（`HybridClrAssemblyLoader`）**：
    - 支持命令行覆盖：`-aifw-no-hot-update` 跳过外部补丁加载；`-aifw-hot-update-dir <dir>` 优先读取本地 QA 调试补丁目录。
-   - 否则从 YooAsset `RawFile` 管线（`HotUpdate/hotupdate-manifest.json`，未打进 YooAsset 时自动回退 `StreamingAssets/HotUpdate` + Android/WebGL `UnityWebRequest`）读取热更清单。
+   - 否则从 YooAsset TextAsset 管线（`HotUpdate/hotupdate-manifest.json`，未打进 YooAsset 时自动回退 `StreamingAssets/HotUpdate` + Android/WebGL `UnityWebRequest`）读取热更清单。
    - 先注入裁剪后 AOT 补充元数据（`HotUpdate/AOT/*.dll.bytes` → `RuntimeApi.LoadMetadataForAOTAssembly(..., HomologousImageMode.SuperSet)`），再按拓扑序校验 SHA-256 与长度并执行 `Assembly.Load`。
 3. **反射移交控制权（`HotUpdateEntry.StartAsync`）**：
-   - 由 `AIFramework.Adapters.Unity.HotUpdateEntry.StartAsync(packageName, nextScene, useYooAsset, ct)` 完成 `Contracts` + `Core` 自检、激活 `UnityAssetRuntime`（使 `AIFrameworkUnityHost`、`YooAssetProvider`、`YooAssetRawFileLoader` 与 `UnitySceneDirector` 自动优先使用 YooAsset）、挂载 `QualityTierAutoAdapter` 并加载首个热更场景 `LobbyScene`。
+   - 由 `AIFramework.Adapters.Unity.HotUpdateEntry.StartAsync(packageName, nextScene, useYooAsset, ct)` 完成 `Contracts` + `Core` 自检、激活 `UnityAssetRuntime`（使 `AIFrameworkUnityHost`、`YooAssetProvider`、`YooAssetRawFileLoader` 与 `UnitySceneDirector` 只使用当前 YooAsset 包）、挂载 `QualityTierAutoAdapter` 并加载首个热更场景 `LobbyScene`。
 
 ---
 
@@ -50,16 +50,32 @@
 - `AIFramework.ArchTests.TopologyTests`：编译期/文件级检查 `AIFramework.Boot.AOT.asmdef`、`AIFrameworkDemo.asmdef`、`AIFramework.Adapters.Unity.asmdef` 与 `HybridCLRSettings.asset` 的 6 程序集顺序。
 - `AIFramework.Adapters.Tests.HotUpdatePackageTests`：验证 `hotupdate-manifest.json` 序列化/解析、6 DLL 完整校验、字节篡改与拓扑顺序拦截。
 
-### 需在已装 Unity + IL2CPP 模块环境下完成的收尾动作
-1. 在 Unity Package Manager 拉取 `com.tuyoogame.yooasset` (`v2.3.19`)，使用 YooAsset AssetBundle Collector 配置至少一个 `DefaultPackage`（纳入热更场景、预制体、配置表 `.bin` 以及菜单 `AIFramework/HybridCLR/同步热更 DLL 到 YooAsset 目录` 生成的 `Assets/HotUpdateBytes/` 原生文件）。
-2. 执行 `AIFramework/HybridCLR/安装并自检` 与 `AIFramework/HybridCLR/配置热更程序集`。
-3. 安装对应 Unity 版本的 **Windows IL2CPP Support**（或目标平台 IL2CPP 模块）后执行：
-   ```powershell
-   # 仅含 BootScene.unity 的纯母包（业务场景全部走 YooAsset 热更下载）
-   $env:AIFW_HOTUPDATE_MOTHER = '1'
-   pwsh unity/tools/build-player.ps1 -Il2Cpp
+### 业务资源发布约定
 
-   # 单独导出全部 6 个热更 DLL + 清单补丁
-   pwsh unity/tools/build-player.ps1 -PatchOnly
-   ```
-4. 真机验证：检查 AOT 泛型（`ICqeBus.Query<TQuery, TResult>`、`Span<T>`、`async Task`）桥接是否无 `ExecutionEngineException`、替换补丁版本后 `HotUpdateEntry.Version` 生效，以及热更场景/UI 预制体资源热替换闭环。
+Windows 母包只在场景列表中保留 `BootScene`。为了支持首次离线启动，母包自带一份可替换的 `StreamingAssets/yoo/DefaultPackage`。远端更新失败时启动壳重新挂载整个内置包。运行中的业务资源缺失时不会逐个混用旧包、Resources 或散装表。编辑器直接打开业务场景时可用 AssetDatabase 和导表源调试，经过 BootScene 时使用 YooAsset。
+
+| 资源 | 源文件示例 | 运行时地址 |
+| --- | --- | --- |
+| 业务场景 | `Assets/AIFrameworkDemo/Scenes/ArenaScene.unity` | `ArenaScene` |
+| 配置表 | `Assets/StreamingAssets/AIFrameworkDemo/TbArenaWave.bin` | `AIFrameworkDemo/TbArenaWave.bin`，表加载器传 `TbArenaWave` |
+| 音频 | `Assets/Business/Audio/1001.wav` | `Audio/1001` |
+| UI | `Assets/Business/UI/Shop.prefab` 或 `Assets/AIFrameworkDemo/Prefabs/Shop.prefab` | `UI/Shop`，同一地址只保留一个文件 |
+| 特效 | `Assets/Business/Vfx/999.prefab` | `Vfx/999` |
+| 其它业务文件 | `Assets/Business/Puzzle/puzzle-demo.json` | `Puzzle/puzzle-demo` |
+| 扫雷 | `Assets/AIFrameworkDemo/MineSweeper/anm/GoodEffect.anim` | `MineSweeper/anm/GoodEffect.anim`，保留扩展名以区分同名资源 |
+
+导表工具和 Console 共用原有的二进制表。构建时自动把表同步为 `Assets/BusinessTables/*.bin.bytes`，按表分包，并从 Windows 成品移除散装副本。无需手改生成目录。资源构建会核对清单中的物理路径和逻辑地址，发现漏收资源即失败。Unity 内置组件和 TMP 默认设置等引擎依赖仍由母包提供，业务字体与材质放入业务目录或作为场景、预制体依赖发布。
+
+### Windows IL2CPP 母包与远端更新
+
+使用同一个构建副本保留母包裁剪后的 AOT 元数据。以下版本号仅作示例，每次发布使用新版本号。
+
+```powershell
+pwsh tools/export-tables.ps1
+pwsh unity/tools/build-player.ps1 -WorkDir D:/aifw-build -Il2Cpp
+
+# 修改业务资源或代码后，配置表有变化时先重新导表
+pwsh unity/tools/build-player.ps1 -WorkDir D:/aifw-build -YooPatch -PackageVersion 0.2.1
+```
+
+将 `unity/Build/YooPatch/DefaultPackage` 中的文件放入版本服务目录，先发布 bundle 和清单，最后更新 `DefaultPackage.version`。用 `AIFramework.exe -aifw-host-url <目录URL>` 冷启动验证。仅本地验证 DLL 时使用 `-PatchOnly`。加 `-aifw-no-hot-update` 可验证母包自带版本。资源包版本与代码中的 `HotUpdateEntry.Version` 独立，验收时同时核对清单、业务数据和场景。

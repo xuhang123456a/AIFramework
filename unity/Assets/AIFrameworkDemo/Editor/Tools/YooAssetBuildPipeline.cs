@@ -9,19 +9,7 @@ using YooAsset.Editor;
 
 namespace AIFramework.Demo.Editor
 {
-    /// <summary>
-    /// 生成 YooAsset 收集规则并按模块构建资源包。
-    /// <para>
-    /// <b>为什么用代码生成配置而不是手写 .asset</b>：<c>AssetBundleCollectorSetting</c> 是
-    /// ScriptableObject，手写 YAML 极易漏字段/错 GUID；而 AGENTS.md 也禁止 AI 直接编辑
-    /// 序列化资源。这里用 <c>CreateInstance</c> + <c>AssetDatabase</c> 生成，
-    /// 配置的真相在代码里、可复跑、可 code review。
-    /// </para>
-    /// <para>
-    /// <b>分包策略：按模块，UI 单独一个包</b>。这样改 UI 只需重发 ui 包，
-    /// 不必连带重发场景与其它模块——正是"UI 随便热更"的分发前提。
-    /// </para>
-    /// </summary>
+    /// <summary>所有业务资源与热更代码共用一个版本清单，按目录或单个场景增量下载。</summary>
     public static class YooAssetBuildPipeline
     {
         /// <summary>
@@ -43,9 +31,6 @@ namespace AIFramework.Demo.Editor
         /// </para>
         /// </summary>
         public const string MainPackageName = "DefaultPackage";
-
-        /// <summary>包名：UI 包。prefab 与贴图，独立热更。</summary>
-        public const string UiPackageName = "UiPackage";
 
         private const string SceneFolder = "Assets/AIFrameworkDemo/Scenes";
         private const string BootSceneFileName = "BootScene.unity";
@@ -71,22 +56,23 @@ namespace AIFramework.Demo.Editor
                 setting = existing;
             }
 
-            setting.ClearAll();
             setting.UniqueBundleName = true;
             setting.ShowPackageView = true;
-
-            // ── 统一主包 DefaultPackage（启用可寻址，按文件名寻址） ─────────
-            // 运行时 BootController / YooAssetPatchPipeline / UnityAssetRuntime 统一初始化并查询 DefaultPackage；
-            // 启用 EnableAddressable 后，AddressByFileName 才生效（例如 "LobbyScene"、"hotupdate-manifest"、"AIFramework.Core.dll"）。
-            var mainPackage = new AssetBundleCollectorPackage
+            var mainPackage = setting.Packages.Find(p => p.PackageName == MainPackageName);
+            if (mainPackage == null)
             {
-                PackageName = MainPackageName,
-                PackageDesc = "主包：热更场景、UI 预制体与 HybridCLR 热更字节",
-                EnableAddressable = true,
-                SupportExtensionless = true,
-                IncludeAssetGUID = false,
-                AutoCollectShaders = false
-            };
+                mainPackage = new AssetBundleCollectorPackage { PackageName = MainPackageName };
+                setting.Packages.Add(mainPackage);
+            }
+
+            // 仅接管框架定义的组，保留项目扩展包与自定义组。
+            mainPackage.EnableAddressable = true;
+            // 同目录下同名的 .anim 与 .controller 不应再注册相同的无扩展名物理路径。
+            mainPackage.SupportExtensionless = false;
+            mainPackage.PackageDesc = "业务场景、资源、配置与热更代码";
+            mainPackage.Groups.RemoveAll(g => g.GroupName == "Scenes" || g.GroupName == "UI"
+                || g.GroupName == "Business" || g.GroupName == "Tables" || g.GroupName == "HotUpdate");
+            StageTables();
 
             // 1. 热更场景组：排除 AOT 唯一内置的 BootScene.unity，其余场景逐个成包便于单卡带增量热更
             AssetBundleCollectorGroup sceneGroup = CreateHotUpdateSceneGroup();
@@ -95,13 +81,19 @@ namespace AIFramework.Demo.Editor
                 mainPackage.Groups.Add(sceneGroup);
             }
 
-            // 2. UI 预制体组：每个 prefab 单独成包，改一个界面只需重下它自己（空目录时跳过避免空收集器告警）
-            if (FolderHasAssets(PrefabFolder, "t:Prefab"))
-            {
-                mainPackage.Groups.Add(CreateGroup(
-                    "UI", "UI 预制体与界面资源", "ui",
-                    new List<string> { PrefabFolder }, packSeparately: true, filterRule: nameof(CollectPrefab)));
-            }
+            var folders = new List<string> { "Assets/Business", "Assets/AIFrameworkDemo/MineSweeper" };
+            if (Directory.Exists(PrefabFolder) && Directory.GetFiles(PrefabFolder, "*.prefab", SearchOption.AllDirectories).Length > 0)
+                folders.Add(PrefabFolder);
+            var business = CreateGroup("Business", "音频、UI、特效与玩法依赖", "business",
+                folders, packSeparately: false, filterRule: nameof(CollectAll));
+            foreach (var collector in business.Collectors)
+                collector.AddressRuleName = nameof(BusinessAddress);
+            mainPackage.Groups.Add(business);
+
+            var tables = CreateGroup("Tables", "Luban 配置表", "tables",
+                new List<string> { TableFolder }, packSeparately: true, filterRule: nameof(CollectAll));
+            tables.Collectors[0].AddressRuleName = nameof(BusinessAddress);
+            mainPackage.Groups.Add(tables);
 
             // 3. HybridCLR 热更字节组：收集 Assets/HotUpdateBytes 下的 hotupdate-manifest.json、*.dll.bytes 与 AOT/*.dll.bytes
             // 在 ScriptableBuildPipeline 下它们以 TextAsset 打包，兼容 EditorSimulate / Offline / Host / WebGL 全模式。
@@ -111,8 +103,6 @@ namespace AIFramework.Demo.Editor
                     "HotUpdate", "HybridCLR 热更程序集与 AOT 补充元数据", "hotupdate",
                     new List<string> { HotUpdateBytesFolder }, packSeparately: false, filterRule: nameof(CollectAll)));
             }
-
-            setting.Packages.Add(mainPackage);
 
             EditorUtility.SetDirty(setting);
             AssetDatabase.SaveAssets();
@@ -225,64 +215,58 @@ namespace AIFramework.Demo.Editor
             AssetDatabase.CreateFolder(parent, leaf);
         }
 
-        /// <summary>batchmode 入口：生成配置 + 构建全部包。退出码 0 表示成功。</summary>
-        /// <summary>
-        /// 获取现有收集规则资产（保留你在 YooAsset Collector 窗口里的手工配置）；
-        /// 仅在资产不存在时生成默认配置，并在 <c>Assets/HotUpdateBytes</c> 出现热更字节时自动确保其被收录。
-        /// </summary>
-        public static AssetBundleCollectorSetting EnsureCollectorSetting()
+        private const string TableFolder = "Assets/BusinessTables";
+
+        // 保留 Console 与 Unity 共用的导表源。只在打包或编辑器模拟时生成 Unity 可导入的 TextAsset。
+        private static void StageTables()
         {
-            AssetBundleCollectorSetting? existing =
-                AssetDatabase.LoadAssetAtPath<AssetBundleCollectorSetting>(CollectorSettingPath);
-            if (existing == null)
+            const string source = "Assets/StreamingAssets/AIFrameworkDemo";
+            string[] files = Directory.GetFiles(source, "*.bin");
+            if (files.Length == 0)
+                throw new InvalidOperationException("未找到 Luban 表，请先运行 tools/export-tables.ps1。");
+            EnsureFolder(TableFolder);
+            var expected = new HashSet<string>(StringComparer.Ordinal);
+            bool changed = false;
+            foreach (string file in files)
             {
-                return CreateOrUpdateCollectorSetting();
+                string target = TableFolder + "/" + Path.GetFileName(file) + ".bytes";
+                expected.Add(target);
+                byte[] data = File.ReadAllBytes(file);
+                if (data.Length == 0)
+                    throw new InvalidDataException("空配置表 " + file);
+                if (File.Exists(target) && System.Linq.Enumerable.SequenceEqual(data, File.ReadAllBytes(target)))
+                    continue;
+                File.WriteAllBytes(target, data);
+                changed = true;
             }
-
-            EnsureHotUpdateGroupIfNeeded(existing);
-            return existing;
-        }
-
-        private static void EnsureHotUpdateGroupIfNeeded(AssetBundleCollectorSetting setting)
-        {
-            if (!AssetDatabase.IsValidFolder(HotUpdateBytesFolder) || !FolderHasAssets(HotUpdateBytesFolder, "t:TextAsset"))
+            foreach (string stale in Directory.GetFiles(TableFolder, "*.bin.bytes"))
             {
-                return;
-            }
-
-            AssetBundleCollectorPackage? mainPackage = null;
-            for (int i = 0; i < setting.Packages.Count; i++)
-            {
-                if (string.Equals(setting.Packages[i].PackageName, MainPackageName, StringComparison.Ordinal))
+                string path = stale.Replace('\\', '/');
+                if (!expected.Contains(path))
                 {
-                    mainPackage = setting.Packages[i];
-                    break;
+                    AssetDatabase.DeleteAsset(path);
+                    if (File.Exists(path))
+                        throw new IOException("无法清理过期配置表 " + path);
                 }
             }
-
-            if (mainPackage == null)
-            {
-                return;
-            }
-
-            for (int g = 0; g < mainPackage.Groups.Count; g++)
-            {
-                AssetBundleCollectorGroup group = mainPackage.Groups[g];
-                for (int c = 0; c < group.Collectors.Count; c++)
-                {
-                    if (string.Equals(group.Collectors[c].CollectPath, HotUpdateBytesFolder, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return;
-                    }
-                }
-            }
-
-            mainPackage.Groups.Add(CreateGroup(
-                "HotUpdate", "HybridCLR 热更程序集与 AOT 补充元数据", "hotupdate",
-                new List<string> { HotUpdateBytesFolder }, packSeparately: false, filterRule: nameof(CollectAll)));
-            EditorUtility.SetDirty(setting);
-            AssetDatabase.SaveAssets();
+            if (changed)
+                AssetDatabase.Refresh();
         }
+
+#if UNITY_EDITOR
+        [InitializeOnLoadMethod]
+        private static void PrepareEditorSimulation()
+        {
+            if (!Application.isBatchMode)
+                EditorApplication.playModeStateChanged += state =>
+                {
+                    if (state == PlayModeStateChange.ExitingEditMode)
+                        EnsureCollectorSetting();
+                };
+        }
+#endif
+
+        public static AssetBundleCollectorSetting EnsureCollectorSetting() => CreateOrUpdateCollectorSetting();
 
         /// <summary>解析资源包版本号：显式参数 → 环境变量 <c>AIFW_PACKAGE_VERSION</c> → <c>HotUpdateEntry.Version</c>。</summary>
         public static string ResolvePackageVersion(string? explicitVersion = null)
@@ -391,6 +375,55 @@ namespace AIFramework.Demo.Editor
             return false;
         }
 
+#if UNITY_EDITOR
+        // YooAsset 会警告并跳过无法导入的资源。对照实际文件和发布清单，防止缺包仍报告成功。
+        [Serializable]
+        private sealed class Manifest
+        {
+            public Entry[] AssetList = Array.Empty<Entry>();
+        }
+
+        [Serializable]
+        private sealed class Entry
+        {
+            public string AssetPath = "";
+            public string Address = "";
+        }
+
+        private static void ValidateBusinessManifest(string manifestPath)
+        {
+            var manifest = JsonUtility.FromJson<Manifest>(File.ReadAllText(manifestPath));
+            var published = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (Entry entry in manifest.AssetList)
+                published.Add(entry.AssetPath, entry.Address);
+
+            var rule = new BusinessAddress();
+            int count = 0;
+            foreach (string root in new[] { "Assets/Business", "Assets/AIFrameworkDemo/MineSweeper",
+                PrefabFolder, TableFolder, SceneFolder })
+            {
+                if (root == PrefabFolder && !Directory.Exists(root))
+                    continue;
+                foreach (string file in Directory.GetFiles(root, "*", SearchOption.AllDirectories))
+                {
+                    string path = file.Replace('\\', '/');
+                    string name = Path.GetFileName(path);
+                    if (name.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) || name.StartsWith(".", StringComparison.Ordinal))
+                        continue;
+                    bool scene = root == SceneFolder;
+                    if (scene && (name == BootSceneFileName || !name.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)))
+                        continue;
+                    string address = scene ? Path.GetFileNameWithoutExtension(path)
+                        : rule.GetAssetAddress(new AddressRuleData { CollectPath = root, AssetPath = path });
+                    if (!published.TryGetValue(path, out string actual) || actual != address)
+                        throw new InvalidDataException("业务资源未按预期发布 " + path + " → " + address);
+                    count++;
+                }
+            }
+            Debug.Log("[YooAsset] 业务清单校验通过，共 " + count + " 项。");
+        }
+#endif
+
         /// <summary>构建单个包。返回是否成功。</summary>
         public static bool BuildOnePackage(string packageName, string packageVersion, bool copyToStreamingAssets = true)
         {
@@ -444,6 +477,10 @@ namespace AIFramework.Demo.Editor
                 return false;
             }
 
+#if UNITY_EDITOR
+            if (packageName == MainPackageName)
+                ValidateBusinessManifest(Path.Combine(result.OutputPackageDirectory, packageName + "_" + resolvedVersion + ".json"));
+#endif
             // 首包文件由 YooAsset 自己按 BuildinFileCopyOption 拷进 StreamingAssets，
             // 这里不再手工拷贝：手抄一遍会与它的目录布局（BuildinCatalog.bytes + 哈希 bundle）冲突。
             Debug.Log("[YooAsset] 构建成功 " + packageName + " → " + result.OutputPackageDirectory);

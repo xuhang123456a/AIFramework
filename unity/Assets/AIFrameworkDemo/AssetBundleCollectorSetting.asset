@@ -17,10 +17,9 @@ MonoBehaviour:
   UniqueBundleName: 1
   Packages:
   - PackageName: DefaultPackage
-    PackageDesc: "\u4E3B\u5305\uFF1A\u70ED\u66F4\u573A\u666F\u3001UI \u9884\u5236\u4F53\u4E0E
-      HybridCLR \u70ED\u66F4\u5B57\u8282"
+    PackageDesc: "\u4E1A\u52A1\u573A\u666F\u3001\u8D44\u6E90\u3001\u914D\u7F6E\u4E0E\u70ED\u66F4\u4EE3\u7801"
     EnableAddressable: 1
-    SupportExtensionless: 1
+    SupportExtensionless: 0
     LocationToLower: 0
     IncludeAssetGUID: 0
     AutoCollectShaders: 0
@@ -72,3 +71,24 @@ MonoBehaviour:
         FilterRuleName: CollectAll
         AssetTags: scenes
         UserData: 
+    - GroupName: Business
+      GroupDesc: "\u97F3\u9891\u3001UI\u3001\u7279\u6548\u4E0E\u73A9\u6CD5\u4F9D\u8D56"
+      AssetTags: business
+      ActiveRuleName: EnableGroup
+      Collectors:
+      - CollectPath: Assets/Business
+        CollectorGUID:
+        CollectorType: 0
+        AddressRuleName: BusinessAddress
+        PackRuleName: PackDirectory
+        FilterRuleName: CollectAll
+        AssetTags: business
+        UserData:
+      - CollectPath: Assets/AIFrameworkDemo/MineSweeper
+        CollectorGUID:
+        CollectorType: 0
+        AddressRuleName: BusinessAddress
+        PackRuleName: PackDirectory
+        FilterRuleName: CollectAll
+        AssetTags: business
+        UserData:

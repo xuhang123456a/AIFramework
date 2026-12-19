@@ -150,7 +150,7 @@ pwsh tools/verify-all.ps1 -Unity     # 追加真 Unity 层：场景生成 + Edit
 | 决策 | 理由 |
 |---|---|
 | **AOT 与全量热更边界** | `Boot.AOT`（含 YooAsset/HybridCLR 壳）零引用业务；`Contracts` 到 `Adapters.Unity` 全部 6 个程序集均支持热更 |
-| **YooAsset 2.3.19 管线** | `YooAssetPatchPipeline` 负责版本/清单/下载；`YooAssetProvider`、`YooAssetRawFileLoader` 与 `UnitySceneDirector.LoadAsync` 驱动热更资源与场景 |
+| **YooAsset 2.3.19 管线** | 业务场景、配置表、音频、UI、特效和 6 个热更 DLL 统一发布到 `DefaultPackage`。构建时核对资源地址，Windows 母包仅内置启动场景和离线所需的首版资源包。 |
 | **Unity-First + Pure C# 核心保留** | 放弃多引擎同步交付负担，保留 `netstandard2.1` 零引擎引用核心层以换取毫秒级 `dotnet test` 与 AI 零编辑器迭代 |
 | 开放式卡带与模块注册 | 新增玩法通过 `IGameplayCartridgeRegistry`（`GameplayCartridgeId`）注册，外围切片支持 `IFrameworkModule`，无需修改核心枚举或宿主 |
 | 异步端口 + Unity 引擎辅助 | 字节级异步走 `IAsyncAssetLoader` / `IAsyncBinaryTableLoader`，Unity 对象加载/实例化走 `IUnityAssetProvider`，向量转换走 `UnityMathExtensions` |
@@ -173,8 +173,8 @@ pwsh tools/verify-all.ps1 -Unity     # 追加真 Unity 层：场景生成 + Edit
 ## 六、已知边界（诚实记录）
 
 - **Unity 观感未人眼验收**：脚本生成演示场景使用默认字体与基础布局，中文/符号字形是否缺字需真机确认。
-- **Unity 音频未真机听**：`IAudioService` 与 `AudioSource` 池只过了形状校验。
+- **Unity 音频听感待验收**。自动化测试检查音频采样和播放请求，仍需在目标设备确认听感。
 - **远端校验端口未接真实 HTTP**：`IMatchValidator` 的 HTTP 未接线，Unity 侧远端一律返回 `Unavailable`。
-- **HybridCLR + YooAsset 真机打包与资源收集**：`Boot.AOT` 与 6 个热更程序集拆分、`HybridCLRSettings.asset`、YooAsset 初始化/热更管线及 `HotUpdatePackage` 已通过四工程隔离形状编译与纯 .NET 校验；但实际 IL2CPP 出包、YooAsset AssetBundle Collector 收集规则配置与真机热更回滚仍需在已安装 IL2CPP 模块的 Unity 编辑器内执行闭环（见 [Doc/07](Doc/07_HybridCLR接入方案.md)）。
+- **平台验证范围**。当前构建工具面向 Windows IL2CPP，移动端与正式 CDN 需单独验收。母包与补丁构建命令、资源目录和寻址规则见 [Doc/07](Doc/07_HybridCLR接入方案.md)。
 - **云存档未接真实 HTTP**：`ICloudSaveService` 与合并策略已完成并有覆盖测试，但 Unity 侧是离线模拟（`persistentDataPath/cloudsaves` 文件镜像），远端接口未接线。
 - **帧耗时基线是"整帧间隔"**，不是"本组件耗时"；`GC.GetAllocatedBytesForCurrentThread` 在 IL2CPP 上待真机确认。

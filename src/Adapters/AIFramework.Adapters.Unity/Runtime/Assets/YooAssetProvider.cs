@@ -16,8 +16,8 @@ namespace AIFramework.Adapters.Unity.Assets
     public sealed class YooAssetProvider : IUnityAssetProvider
     {
         private readonly string _packageName;
-        private readonly Dictionary<UnityEngine.Object, AssetHandle> _loadedHandles =
-            new Dictionary<UnityEngine.Object, AssetHandle>();
+        private readonly Dictionary<UnityEngine.Object, Stack<AssetHandle>> _loadedHandles =
+            new Dictionary<UnityEngine.Object, Stack<AssetHandle>>();
         private readonly Dictionary<GameObject, AssetHandle> _instanceHandles =
             new Dictionary<GameObject, AssetHandle>();
 
@@ -29,6 +29,27 @@ namespace AIFramework.Adapters.Unity.Assets
             }
 
             _packageName = packageName.Trim();
+        }
+
+        public T? TryLoad<T>(string key) where T : UnityEngine.Object
+        {
+            string location = NormalizeLocation(key);
+            ResourcePackage package = RequireValidPackage();
+            if (!package.CheckLocationValid(location))
+                return null;
+            AssetHandle handle = package.LoadAssetSync<T>(location);
+            if (handle.Status == EOperationStatus.Succeed && handle.AssetObject is T asset)
+                return Retain(asset, handle);
+            handle.Release();
+            return null;
+        }
+
+        private T Retain<T>(T asset, AssetHandle handle) where T : UnityEngine.Object
+        {
+            if (!_loadedHandles.TryGetValue(asset, out var handles))
+                _loadedHandles.Add(asset, handles = new Stack<AssetHandle>());
+            handles.Push(handle);
+            return asset;
         }
 
         /// <inheritdoc />
@@ -66,17 +87,7 @@ namespace AIFramework.Adapters.Unity.Assets
                     location);
             }
 
-            if (_loadedHandles.ContainsKey(asset))
-            {
-                // 保持与 IUnityAssetProvider 单次 Release 对齐：重复加载同一对象只保留最近句柄或立即归还多余引用。
-                handle.Release();
-            }
-            else
-            {
-                _loadedHandles.Add(asset, handle);
-            }
-
-            return asset;
+            return Retain(asset, handle);
         }
 
         /// <inheritdoc />
@@ -138,41 +149,20 @@ namespace AIFramework.Adapters.Unity.Assets
         /// <inheritdoc />
         public void Release(UnityEngine.Object? asset)
         {
-            if (asset == null)
-            {
+            if (ReferenceEquals(asset, null))
                 return;
-            }
-
-            if (asset is GameObject go)
+            if (asset is GameObject go && _instanceHandles.TryGetValue(go, out var instance))
             {
-                if (_instanceHandles.TryGetValue(go, out AssetHandle instanceHandle))
-                {
-                    _instanceHandles.Remove(go);
+                _instanceHandles.Remove(go);
+                if (go != null)
                     UnityEngine.Object.Destroy(go);
-                    instanceHandle.Release();
-                    return;
-                }
-
-                if (_loadedHandles.TryGetValue(go, out AssetHandle prefabHandle))
-                {
-                    _loadedHandles.Remove(go);
-                    prefabHandle.Release();
-                    return;
-                }
-
-                UnityEngine.Object.Destroy(go);
-                return;
+                instance.Release();
             }
-
-            if (asset is Component)
+            else if (_loadedHandles.TryGetValue(asset!, out var handles))
             {
-                UnityEngine.Object.Destroy(asset);
-                return;
-            }
-
-            if (_loadedHandles.TryGetValue(asset, out AssetHandle handle))
-            {
-                _loadedHandles.Remove(asset);
+                var handle = handles.Pop();
+                if (handles.Count == 0)
+                    _loadedHandles.Remove(asset!);
                 handle.Release();
             }
         }

@@ -13,7 +13,6 @@ namespace AIFramework.Adapters.Unity.Assets
     /// 基于 YooAsset 的字节资源与配置表加载器：
     /// 优先按 <see cref="TextAsset"/> 读取（兼容 <c>ScriptableBuildPipeline</c> 主包），
     /// 失败时回退 <c>RawFile</c>（兼容 <c>RawFileBuildPipeline</c>）；若包未就绪或键未收录，
-    /// 可配合 <see cref="FallbackBinaryTableLoader"/> / <see cref="FallbackAsyncAssetLoader"/> 自动回退到 <c>StreamingAssets</c>。
     /// </summary>
     public sealed class YooAssetRawFileLoader : IAssetLoader, IAsyncAssetLoader, IBinaryTableLoader, IAsyncBinaryTableLoader
     {
@@ -135,12 +134,6 @@ namespace AIFramework.Adapters.Unity.Assets
             if (package.CheckLocationValid(normalized))
             {
                 return normalized;
-            }
-
-            string shortAddress = Path.GetFileNameWithoutExtension(normalized);
-            if (!string.IsNullOrEmpty(shortAddress) && package.CheckLocationValid(shortAddress))
-            {
-                return shortAddress;
             }
 
             return null;
@@ -267,71 +260,6 @@ namespace AIFramework.Adapters.Unity.Assets
             }
 
             return normalized;
-        }
-    }
-
-    /// <summary>组合加载器：优先从主加载器（YooAsset 热更包）读取，缺失时回退到随包备用加载器。</summary>
-    public sealed class FallbackBinaryTableLoader : IBinaryTableLoader, IAsyncBinaryTableLoader
-    {
-        private readonly IBinaryTableLoader _primary;
-        private readonly IBinaryTableLoader _fallback;
-
-        public FallbackBinaryTableLoader(IBinaryTableLoader primary, IBinaryTableLoader fallback)
-        {
-            _primary = primary ?? throw new ArgumentNullException(nameof(primary));
-            _fallback = fallback ?? throw new ArgumentNullException(nameof(fallback));
-        }
-
-        public byte[]? Load(string tableName)
-        {
-            return _primary.Load(tableName) ?? _fallback.Load(tableName);
-        }
-
-        public async Task<byte[]?> LoadAsync(string tableName, CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            byte[]? data = _primary is IAsyncBinaryTableLoader asyncPrimary
-                ? await asyncPrimary.LoadAsync(tableName, cancellationToken).ConfigureAwait(false)
-                : _primary.Load(tableName);
-
-            if (data != null)
-            {
-                return data;
-            }
-
-            return _fallback is IAsyncBinaryTableLoader asyncFallback
-                ? await asyncFallback.LoadAsync(tableName, cancellationToken).ConfigureAwait(false)
-                : _fallback.Load(tableName);
-        }
-    }
-
-    /// <summary>组合异步字节资源加载器：优先走 YooAsset 原生文件，缺失回退本地 <c>StreamingAssets</c>。</summary>
-    public sealed class FallbackAsyncAssetLoader : IAsyncAssetLoader
-    {
-        private readonly IAsyncAssetLoader _primary;
-        private readonly IAsyncAssetLoader _fallback;
-
-        public FallbackAsyncAssetLoader(IAsyncAssetLoader primary, IAsyncAssetLoader fallback)
-        {
-            _primary = primary ?? throw new ArgumentNullException(nameof(primary));
-            _fallback = fallback ?? throw new ArgumentNullException(nameof(fallback));
-        }
-
-        public async Task<byte[]> LoadBytesAsync(string key, CancellationToken cancellationToken = default)
-        {
-            if (await _primary.ExistsAsync(key, cancellationToken).ConfigureAwait(false))
-            {
-                return await _primary.LoadBytesAsync(key, cancellationToken).ConfigureAwait(false);
-            }
-
-            return await _fallback.LoadBytesAsync(key, cancellationToken).ConfigureAwait(false);
-        }
-
-        public async Task<bool> ExistsAsync(string key, CancellationToken cancellationToken = default)
-        {
-            return await _primary.ExistsAsync(key, cancellationToken).ConfigureAwait(false)
-                || await _fallback.ExistsAsync(key, cancellationToken).ConfigureAwait(false);
         }
     }
 }

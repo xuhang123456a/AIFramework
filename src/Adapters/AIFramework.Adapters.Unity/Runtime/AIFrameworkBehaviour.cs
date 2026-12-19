@@ -138,7 +138,7 @@ namespace AIFramework.Adapters.Unity
                 _host = null;
                 _ready = false;
                 Debug.LogError(
-                    "[AIFramework] 装配失败，本组件已停用。请检查 StreamingAssets 子表与 persistentDataPath 写权限。");
+                    "[AIFramework] 装配失败，本组件已停用。请检查 YooAsset 子表与 persistentDataPath 写权限。");
                 Debug.LogException(exception);
             }
         }
