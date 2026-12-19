@@ -25,6 +25,19 @@ namespace AIFramework.Features.Tests.Inventory
         /// <summary>发放/消耗原因标签（本切片不解析，仅验证透传不影响行为）。</summary>
         private const int ReasonTagId = 5001;
 
+        // 01 复现大厅重复回填的调用序列，05 应修复调用时机，保留 Seed 的赋值语义。
+        [Fact]
+        public void Baseline_ReapplyingOldSnapshot_OverwritesNewBalance()
+        {
+            var h = new Harness();
+            h.Handler.Seed(Gold, 1000);
+            int saved = h.Handler.GetCount(Gold);
+            h.Bus.Send(new ConsumeItemCommand(Gold, 100, ReasonTagId));
+            Assert.Equal(900, h.Handler.GetCount(Gold));
+            h.Handler.Seed(Gold, saved);
+            Assert.Equal(1000, h.Handler.GetCount(Gold));
+        }
+
         [Fact]
         public void GrantToExistingLedger_AccumulatesAndPublishesItemGrantedOnce()
         {

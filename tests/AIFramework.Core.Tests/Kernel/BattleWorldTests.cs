@@ -28,6 +28,23 @@ namespace AIFramework.Core.Tests.Kernel
 
         // ── 用例 ────────────────────────────────────────────────────────
 
+        // 01 现状记录。04A 接入技能槽时改为逐持有者断言。
+        [Fact]
+        public void Baseline_DualShield_PipelineSelectsOnlyFirstOwner()
+        {
+            var phase = new OrderProbePhase();
+            var world = CreateWorld(2, new ISkillInteractionPhase[] { phase });
+            var shield = GameplayTagMask.Empty.Add(GameplayTags.UnitShieldActive);
+            var first = world.SpawnUnit(new Vec2(0, 0), 0.5f, 1, 10, shield);
+            var second = world.SpawnUnit(new Vec2(10, 0), 0.5f, 1, 10, shield);
+            Assert.True(first.IsValid && second.IsValid);
+            phase.Mover = first;
+            world.Step(StepSeconds);
+            Assert.Equal(1, phase.ExecuteCount);
+            Assert.Equal(first, phase.LastOwner);
+            Assert.NotEqual(second, phase.LastOwner);
+        }
+
         [Fact]
         public void Step_AdvancesFrameIdAndTurnsIntoNoOpAfterFinish()
         {

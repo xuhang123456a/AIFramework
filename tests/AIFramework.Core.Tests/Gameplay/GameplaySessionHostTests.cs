@@ -12,6 +12,22 @@ namespace AIFramework.Core.Tests.Gameplay
     /// </summary>
     public sealed class GameplaySessionHostTests
     {
+        // 01 现状记录。04B 引入所有权后，旧回调应保留新局。
+        [Fact]
+        public void Baseline_LateRelease_CanDropNextSession()
+        {
+            var host = new GameplaySessionHost(new TurnKernelFactory());
+            var init = new GameplayInitData(1, 7, 2);
+            var old = host.Begin(GameplayKernelType.Turn, in init);
+            Action lateCallback = host.Release;
+            host.Release();
+            var current = host.Begin(GameplayKernelType.Turn, in init);
+            Assert.NotSame(old, current);
+            Assert.Same(current, host.Current);
+            lateCallback();
+            Assert.Null(host.Current);
+        }
+
         [Fact]
         public void Begin_CreatesSessionAndForwardsInitDataToFactory()
         {
