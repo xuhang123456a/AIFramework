@@ -211,48 +211,62 @@ namespace AIFramework.Adapters.Unity
             _busWired = true;
         }
 
-        /// <summary>
-        /// 将内置业务切片统一以 <see cref="IFrameworkModule"/> 注册到 <see cref="FrameworkModuleHost"/>，
-        /// 与外部扩展模块使用同一套装配与缺表降级机制。
-        /// </summary>
-        private void RegisterBuiltInFeatureModules()
+        private void RegisterExperimentModule()
         {
             _modules.Register(new OptionalFeatureModule<ExperimentHandler>(
                 "Feature.Experiment",
                 ctx => { var h = new ExperimentHandler(ctx.Bus, ctx.Tables); h.Register(ctx.Bus); return h; },
                 h => _experiment = h,
                 _ => _experiment = null));
+        }
 
+        private void RegisterVoiceOverModule()
+        {
             _modules.Register(new OptionalFeatureModule<VoiceOverHandler>(
                 "Feature.VoiceOver",
                 ctx => { var h = new VoiceOverHandler(ctx.Bus, ctx.Tables); h.Register(ctx.Bus); return h; },
                 h => _voiceOver = h,
                 _ => _voiceOver = null));
+        }
 
+        private void RegisterLimitedOfferModule()
+        {
             _modules.Register(new OptionalFeatureModule<LimitedOfferHandler>(
                 "Feature.LimitedOffer",
                 ctx => { var h = new LimitedOfferHandler(ctx.Bus, ctx.Time, ctx.Tables); h.Register(ctx.Bus); return h; },
                 h => _limitedOffers = h,
                 _ => _limitedOffers = null));
+        }
 
+        private void RegisterShopModule()
+        {
             _modules.Register(new OptionalFeatureModule<ShopHandler>(
                 "Feature.Shop",
                 ctx => { var h = new ShopHandler(ctx.Bus, ctx.Tables); h.Register(ctx.Bus); return h; },
                 h => _shop = h,
                 _ => _shop = null));
+        }
 
+        private void RegisterQuestModule()
+        {
             _modules.Register(new OptionalFeatureModule<QuestHandler>(
                 "Feature.Quest",
                 ctx => { var h = new QuestHandler(ctx.Bus, ctx.Tables); h.Register(ctx.Bus); return h; },
                 h => _quests = h,
                 _ => _quests = null));
+        }
 
+        private void RegisterAchievementModule()
+        {
             _modules.Register(new OptionalFeatureModule<AchievementHandler>(
                 "Feature.Achievement",
                 ctx => { var h = new AchievementHandler(ctx.Bus, ctx.Tables); h.Register(ctx.Bus); return h; },
                 h => _achievements = h,
                 _ => _achievements = null));
+        }
 
+        private void RegisterSeasonPassModule()
+        {
             _modules.Register(new OptionalFeatureModule<SeasonPassHandler>(
                 "Feature.SeasonPass",
                 ctx =>
@@ -264,25 +278,37 @@ namespace AIFramework.Adapters.Unity
                 },
                 h => _seasonPass = h,
                 _ => _seasonPass = null));
+        }
 
+        private void RegisterGuideModule()
+        {
             _modules.Register(new OptionalFeatureModule<GuideHandler>(
                 "Feature.Guide",
                 ctx => { var h = new GuideHandler(ctx.Bus, ctx.Tables); h.Register(ctx.Bus); return h; },
                 h => _guide = h,
                 _ => _guide = null));
+        }
 
+        private void RegisterMailModule()
+        {
             _modules.Register(new OptionalFeatureModule<MailHandler>(
                 "Feature.Mail",
                 ctx => { var h = new MailHandler(ctx.Bus, ctx.Time, ctx.Tables); h.Register(ctx.Bus); h.SeedRedDot(ctx.Bus); return h; },
                 h => _mails = h,
                 _ => _mails = null));
+        }
 
+        private void RegisterGachaModule()
+        {
             _modules.Register(new OptionalFeatureModule<GachaHandler>(
                 "Feature.Gacha",
                 ctx => { var h = new GachaHandler(ctx.Bus, _random, ctx.Tables); h.Register(ctx.Bus); return h; },
                 h => _gacha = h,
                 _ => _gacha = null));
+        }
 
+        private void RegisterLocalizationModule()
+        {
             _modules.Register(new OptionalFeatureModule<LocalizationHandler>(
                 "Feature.Localization",
                 ctx => { var h = new LocalizationHandler(ctx.Bus, ctx.Tables); h.Register(ctx.Bus); return h; },

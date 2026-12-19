@@ -242,6 +242,7 @@ namespace AIFramework.Features.SliceA
         }
 
         [Theory]
+        [InlineData("AIFramework.Features.Moba_Fireball", "AIFramework.Features.Moba_Shield", 2)]
         [InlineData("AIFramework.Features.SliceA", "AIFramework.Features.Interactions.Example", 2)]
         [InlineData("AIFramework.Features.Interactions.First", "AIFramework.Features.Interactions.Second", 2)]
         [InlineData("AIFramework.Features", "AIFramework.Features.SliceA", 3)]

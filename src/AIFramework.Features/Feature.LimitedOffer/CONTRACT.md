@@ -56,6 +56,6 @@
 ## 6. 验收命令
 
 ```
-dotnet test tests/AIFramework.Features.Tests/AIFramework.Features.Tests.csproj --filter "FullyQualifiedName~LimitedOffer"
+pwsh tools/verify-slice.ps1 -Id LimitedOffer
 dotnet run --project tools/tablegen -- --check
 ```

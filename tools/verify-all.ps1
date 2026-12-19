@@ -64,8 +64,22 @@ Invoke-Gate -Name '1/14 语言层：dotnet build' -Action {
     dotnet build AIFramework.Pure.sln -v q --nologo
 }
 
+Invoke-Gate -Name '切片归属、依赖索引与双宿主注册一致性' -Action {
+    dotnet run --project tools/slicetool -- check
+}
+
 Invoke-Gate -Name '2/14 纯逻辑测试：dotnet test' -Action {
-    dotnet test AIFramework.Pure.sln -v q --nologo
+    $reportName = "slices-$([guid]::NewGuid().ToString('N')).trx"
+    dotnet test AIFramework.Pure.sln -v q --nologo --logger "trx;LogFileName=$reportName"
+    if ($LASTEXITCODE) { throw '无头测试未通过' }
+    [xml]$report = Get-Content -LiteralPath "tests/AIFramework.Features.Tests/TestResults/$reportName" -Raw
+    $passed = @($report.TestRun.Results.UnitTestResult | Where-Object outcome -eq 'Passed')
+    foreach ($slice in (Get-Content artifacts/slices/index.json -Raw | ConvertFrom-Json)) {
+        $prefix = "AIFramework.Features.Tests.$($slice.Id)."
+        if (!($passed | Where-Object { $_.testName.StartsWith($prefix, [StringComparison]::Ordinal) })) {
+            throw "切片没有实际执行的通过用例 $prefix"
+        }
+    }
 }
 
 Invoke-Gate -Name '3/14 生成物一致性：viewgen --all' -Action {

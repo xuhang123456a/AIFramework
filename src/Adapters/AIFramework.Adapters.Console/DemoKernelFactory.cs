@@ -2,13 +2,9 @@
 using System;
 using System.Collections.Generic;
 using AIFramework.Contracts.Gameplay;
-using AIFramework.Contracts.Gameplay.Turn;
 using AIFramework.Contracts.Ports;
 using AIFramework.Core.Gameplay;
-using AIFramework.Features.HeroC_Shield;
 using AIFramework.Kernel.Realtime;
-using AIFramework.Kernel.Turn;
-using AIFramework.Kernel.Turn.MineSweeper;
 
 namespace AIFramework.Adapters.Console
 {
@@ -16,7 +12,7 @@ namespace AIFramework.Adapters.Console
     /// 装配层的内核工厂：基于开放式 <see cref="GameplayCartridgeRegistry"/> 注册全部内置卡带，
     /// 支持外部动态追加新玩法，不再通过封闭枚举与硬编码分支扩展。
     /// </summary>
-    public sealed class DemoKernelFactory : IGameplayKernelFactory, IGameplayCartridgeRegistry
+    public sealed partial class DemoKernelFactory : IGameplayKernelFactory, IGameplayCartridgeRegistry
     {
         private readonly ISpatialQuery _spatial;
         private readonly IReadOnlyList<ISkillInteractionPhase> _phases;
@@ -82,46 +78,6 @@ namespace AIFramework.Adapters.Console
         public IGameplaySession Create(GameplayKernelType type, in GameplayInitData init)
         {
             return _registry.Create(type, in init);
-        }
-
-        private void RegisterBuiltInCartridges()
-        {
-            _registry.Register(new GameplayCartridgeId("Turn"), (in GameplaySessionRequest request) =>
-            {
-                LastRealtime = null;
-                GameplayInitData init = request.Init;
-                return new TurnWorld(in init);
-            });
-
-            _registry.Register(new GameplayCartridgeId("Realtime"), (in GameplaySessionRequest request) =>
-            {
-                GameplayInitData init = request.Init;
-                var world = new BattleWorld(in init, _spatial, _phases);
-                LastRealtime = world;
-                return world;
-            });
-
-            _registry.Register(new GameplayCartridgeId("MineSweeper"), (in GameplaySessionRequest request) =>
-            {
-                LastRealtime = null;
-                GameplayInitData init = request.Init;
-                if (request.Payload is MineSweeperSetupPayload setup)
-                {
-                    return new MineSweeperWorld(in init, setup);
-                }
-
-                return new MineSweeperWorld(in init);
-            });
-        }
-
-        /// <summary>默认战斗阶段：盾牌反射技能切片。</summary>
-        public static IReadOnlyList<ISkillInteractionPhase> DefaultPhases()
-        {
-            ISkillInteractionPhase[] phases = new ISkillInteractionPhase[]
-            {
-                new ShieldReflectSkillStep()
-            };
-            return phases;
         }
     }
 }

@@ -40,6 +40,6 @@
 ## 6. 验收命令
 
 ```
-dotnet test tests/AIFramework.Features.Tests/AIFramework.Features.Tests.csproj --filter "FullyQualifiedName~Achievement"
+pwsh tools/verify-slice.ps1 -Id Achievement
 dotnet run --project tools/tablegen -- --check
 ```

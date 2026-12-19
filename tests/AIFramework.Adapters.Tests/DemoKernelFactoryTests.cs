@@ -10,7 +10,7 @@ namespace AIFramework.Adapters.Tests
     public sealed class DemoKernelFactoryTests
     {
         [Fact]
-        public void BuiltInCartridges_AllThreeRegisteredAndCreatable()
+        public void BuiltInCartridges_BaselineRegisteredAndCreatable()
         {
             var factory = new DemoKernelFactory(new NoOpSpatialQuery(), DemoKernelFactory.DefaultPhases());
 
@@ -19,7 +19,9 @@ namespace AIFramework.Adapters.Tests
                 "Turn", "Realtime", "MineSweeper"
             };
 
-            Assert.Equal(ids.Length, factory.RegisteredIds.Count);
+            var phases = DemoKernelFactory.DefaultPhases();
+            Assert.Contains(phases, p => p is AIFramework.Features.HeroC_Shield.ShieldReflectSkillStep);
+            Assert.NotSame(phases[0], DemoKernelFactory.DefaultPhases()[0]);
 
             var init = new GameplayInitData(1, 2026, 2);
             foreach (string id in ids)

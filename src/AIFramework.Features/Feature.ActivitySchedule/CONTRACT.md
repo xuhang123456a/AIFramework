@@ -53,6 +53,6 @@
 ## 6. 验收命令
 
 ```
-dotnet test tests/AIFramework.Features.Tests/AIFramework.Features.Tests.csproj --filter "FullyQualifiedName~ActivitySchedule"
+pwsh tools/verify-slice.ps1 -Id ActivitySchedule
 dotnet run --project tools/tablegen -- --check
 ```

@@ -35,6 +35,20 @@ namespace AIFramework.Tests.EditMode
         }
 
         [Test]
+        public void GeneratedCatalog_InstallsBaselineAndCreatesIndependentPhases()
+        {
+            using AIFrameworkUnityHost host = CreateHost();
+            foreach (string id in new[] { "Turn", "Realtime", "MineSweeper" })
+                Assert.IsTrue(host.Cartridges.IsRegistered(new GameplayCartridgeId(id)), id);
+            Assert.IsTrue(host.Modules.IsInstalled("Feature.Gacha"));
+            Assert.IsTrue(host.Modules.IsInstalled("Feature.Shop"));
+            var first = UnityKernelFactory.CreateDefaultPhases();
+            var second = UnityKernelFactory.CreateDefaultPhases();
+            Assert.Greater(first.Count, 0);
+            Assert.AreNotSame(first[0], second[0]);
+        }
+
+        [Test]
         public void Host_Initializes_AndLoadsAllSlices()
         {
             using AIFrameworkUnityHost host = CreateHost();

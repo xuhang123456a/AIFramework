@@ -59,6 +59,5 @@
 ## 6. 验收命令
 
 ```
-dotnet build src/AIFramework.Features/AIFramework.Features.csproj -v m
-dotnet test tests/AIFramework.Features.Tests/AIFramework.Features.Tests.csproj -v m
+pwsh tools/verify-slice.ps1 -Id Guide
 ```

@@ -3,6 +3,8 @@
 > **一句话**：**Unity-First（Unity + HybridCLR）+ 纯 C# 核心逻辑**的游戏框架 —— 一套 CQE 契约 + 两套开放式扩展玩法内核（回合 / 实时，通过 `IGameplayCartridgeRegistry` 注册）+ 一组互不引用的业务切片 + `IFrameworkModule` 可插拔装配 + 脚本生成的 Unity 演示场景；
 > `AIFramework.Adapters.Console` 定位为离线无头 CI / 冒烟验收宿主，与 Unity 共享同一份 `StreamingAssets` 二进制表与纯 C# 核心。
 >
+> `unity-next` 是多品类共用的研发分支，`unity-stable-baseline` 保留全业务热更新验收基线。玩法按需选择会话、存档和结算能力。发布包内的业务配置、场景和资源由 YooAsset 加载，StreamingAssets 下的表是构建输入和离线验收数据。详见[改造方案与批次记录](Doc/10_AI友好与多品类玩法扩展改造方案.md)。
+>
 > **状态不写死数字**（规模每轮都在长，写死了没人会回来改）：以命令实测为准——
 > `pwsh tools/verify-all.ps1` 跑离线闸门，加 `-Unity` 追加真 Unity 的场景生成 + EditMode + PlayMode。
 > 逐层证据与"哪些还没验"见 [Doc/08](Doc/08_当前状态与验证证据.md)。平台端口（IAP/广告/排行榜/云存档/埋点/推送契约）全部有假实现与无头测试。
@@ -126,6 +128,9 @@ AIFramework/
 | 工具 | 作用 |
 |---|---|
 | `verify-all.ps1` | **本地提交前体检**，一条命令跑完全部离线闸门（详见下方） |
+| `slice-inspect.ps1 HeroC_Shield -Expand` | 从 ID、文件路径或类型名查实现、契约、表、生成物、消息关系与测试 |
+| `verify-slice.ps1 Gacha` | 执行切片及关联测试，校验 TRX 命中数。涉及共享实现时扩大验收 |
+| `dotnet run --project tools/slicetool -- generate` | 修改 `src/Adapters/Registrations/*.json` 后重建 Unity 和 Console 静态装配代码 |
 | `new-slice.ps1` | 脚手架：生成标准切片目录、命名空间模板、`CONTRACT.md` 占位与测试壳 |
 | `viewgen` | `*.bindings.json` → `I<Panel>View.g.cs` + `<Panel>ViewBinder.g.cs`，`--all` 全仓校验 |
 | `export-tables.ps1` | Luban 从 `tables/*.json` 导出 `.bin` 至 `StreamingAssets/AIFrameworkDemo` 并生成/校验 `Tb*Reader.g.cs` |

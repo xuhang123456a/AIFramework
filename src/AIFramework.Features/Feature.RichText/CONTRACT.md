@@ -55,5 +55,5 @@
 
 ## 10. 验收命令
 ```
-dotnet test tests/AIFramework.Features.Tests/AIFramework.Features.Tests.csproj --filter "FullyQualifiedName~RichText"
+pwsh tools/verify-slice.ps1 -Id RichText
 ```

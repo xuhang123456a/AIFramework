@@ -32,5 +32,5 @@
 ## 5. 验收命令
 
 ```
-dotnet build src/AIFramework.Features/AIFramework.Features.csproj -v m
+pwsh tools/verify-slice.ps1 -Id DailySignIn
 ```

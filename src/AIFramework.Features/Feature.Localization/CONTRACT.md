@@ -46,6 +46,5 @@ Phase 1 本地化：按本切片子表查 `key + 语言` 文案、维护当前�
 ## 6. 验收命令
 
 ```
-dotnet build src/AIFramework.Features/AIFramework.Features.csproj -v m
-dotnet test tests/AIFramework.Features.Tests/AIFramework.Features.Tests.csproj -v m
+pwsh tools/verify-slice.ps1 -Id Localization
 ```

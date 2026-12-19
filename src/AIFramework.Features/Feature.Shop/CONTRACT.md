@@ -39,6 +39,5 @@ Phase 1 商店按本切片子表校验商品和购买数量，委托背包原子
 ## 5. 验收命令
 
 ```
-dotnet build src/AIFramework.Features/AIFramework.Features.csproj -v m
-dotnet test tests/AIFramework.Features.Tests/AIFramework.Features.Tests.csproj -v m
+pwsh tools/verify-slice.ps1 -Id Shop
 ```

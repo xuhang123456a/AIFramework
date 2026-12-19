@@ -2,13 +2,9 @@
 using System;
 using System.Collections.Generic;
 using AIFramework.Contracts.Gameplay;
-using AIFramework.Contracts.Gameplay.Turn;
 using AIFramework.Contracts.Ports;
 using AIFramework.Core.Gameplay;
-using AIFramework.Features.HeroC_Shield;
 using AIFramework.Kernel.Realtime;
-using AIFramework.Kernel.Turn;
-using AIFramework.Kernel.Turn.MineSweeper;
 
 namespace AIFramework.Adapters.Unity
 {
@@ -16,7 +12,7 @@ namespace AIFramework.Adapters.Unity
     /// 装配层的内核工厂：基于开放式 <see cref="GameplayCartridgeRegistry"/> 注册全部内置卡带，
     /// 支持业务或新玩法包通过 <see cref="Register(GameplayCartridgeId, GameplaySessionCreator)"/> 动态扩展。
     /// </summary>
-    public sealed class UnityKernelFactory : IGameplayKernelFactory, IGameplayCartridgeRegistry
+    public sealed partial class UnityKernelFactory : IGameplayKernelFactory, IGameplayCartridgeRegistry
     {
         /// <summary>空间查询端口；<see cref="BattleWorld"/> 每帧按它收集命中。</summary>
         private readonly ISpatialQuery _spatial;
@@ -111,51 +107,6 @@ namespace AIFramework.Adapters.Unity
         public IGameplaySession Create(GameplayKernelType type, in GameplayInitData init)
         {
             return _registry.Create(type, in init);
-        }
-
-        private void RegisterBuiltInCartridges()
-        {
-            _registry.Register(new GameplayCartridgeId("Turn"), (in GameplaySessionRequest request) =>
-            {
-                LastRealtime = null;
-                GameplayInitData init = request.Init;
-                return new TurnWorld(in init);
-            });
-
-            _registry.Register(new GameplayCartridgeId("Realtime"), (in GameplaySessionRequest request) =>
-            {
-                GameplayInitData init = request.Init;
-                var world = new BattleWorld(in init, _spatial, _phases);
-                LastRealtime = world;
-                return world;
-            });
-
-            _registry.Register(new GameplayCartridgeId("MineSweeper"), (in GameplaySessionRequest request) =>
-            {
-                LastRealtime = null;
-                GameplayInitData init = request.Init;
-                if (request.Payload is MineSweeperSetupPayload setup)
-                {
-                    return new MineSweeperWorld(in init, setup);
-                }
-
-                return new MineSweeperWorld(in init);
-            });
-        }
-
-        /// <summary>
-        /// 默认战斗阶段集合：目前只有护盾反射。<b>为什么写成静态工厂而不是常量数组</b>：
-        /// 阶段实例带内部状态（如 <c>ShieldReflectSkillStep.LastSubmittedCount</c>），
-        /// 每局应当拿到新实例，不能跨局共享同一个对象。
-        /// </summary>
-        public static IReadOnlyList<ISkillInteractionPhase> CreateDefaultPhases()
-        {
-            ISkillInteractionPhase[] phases = new ISkillInteractionPhase[]
-            {
-                new ShieldReflectSkillStep()
-            };
-
-            return phases;
         }
     }
 }

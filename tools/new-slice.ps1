@@ -41,7 +41,8 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $sliceDir = Join-Path $repoRoot "src/AIFramework.Features/Feature.$Name"
 $testDir = Join-Path $repoRoot "tests/AIFramework.Features.Tests/Feature.$Name"
 
-if ((Test-Path $sliceDir) -and -not $Force) {
+if ($Name -in 'Interactions','Tests','Fakes') { throw "保留名称 $Name" }
+if (((Test-Path $sliceDir) -or (Test-Path $testDir)) -and -not $Force) {
     throw "切片目录已存在：$sliceDir（如需覆盖请加 -Force）"
 }
 
@@ -50,6 +51,16 @@ function Write-Utf8 {
     $dir = Split-Path -Parent $Path
     if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     Set-Content -LiteralPath $Path -Value $Content -Encoding utf8NoBOM
+    # 业务代码同时由 Unity 作为本地包导入。只给新增文件分配 GUID，-Force 时保留旧引用。
+    if ($dir -eq $sliceDir) {
+        foreach ($asset in @($dir, $Path)) {
+            if (!(Test-Path -LiteralPath "$asset.meta")) {
+                $meta = @('fileFormatVersion: 2', "guid: $([guid]::NewGuid().ToString('N'))")
+                if ($asset -eq $dir) { $meta += 'folderAsset: yes' }
+                Set-Content -LiteralPath "$asset.meta" -Value $meta -Encoding utf8NoBOM
+            }
+        }
+    }
     Write-Host "  + $Path"
 }
 
@@ -77,7 +88,7 @@ $contract = @"
 * 禁止直接扣减道具或读全局 ``Tables`` 单例，必须走 ``Command`` 与切片子表接口。
 
 ## 4. 验收命令
-``dotnet test tests/AIFramework.Features.Tests/AIFramework.Features.Tests.csproj --filter "FullyQualifiedName~$Name"``
+``pwsh tools/verify-slice.ps1 -Id $Name``
 "@
 
 if ($Type -eq 'Meta') {
@@ -150,10 +161,13 @@ namespace AIFramework.Features.Tests.$Name
     public sealed class ${Name}Tests
     {
         [Fact]
-        public void Placeholder_ShouldBeReplaced()
-        {
-            Assert.True(true);
-        }
+        public void NormalPath() => throw new System.NotImplementedException("SLICE_TODO 填写真实行为断言");
+
+        [Fact]
+        public void BoundaryOne() => throw new System.NotImplementedException("SLICE_TODO 填写真实行为断言");
+
+        [Fact]
+        public void BoundaryTwo() => throw new System.NotImplementedException("SLICE_TODO 填写真实行为断言");
     }
 }
 "@
