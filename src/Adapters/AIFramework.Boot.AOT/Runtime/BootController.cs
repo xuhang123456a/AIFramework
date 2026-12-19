@@ -88,15 +88,37 @@ namespace AIFramework.Boot.AOT
 
                 try
                 {
-                    package = await YooAssetPatchPipeline.InitializeAndUpdateAsync(
-                        config,
-                        stage => Debug.Log(LogPrefix + "[YooAsset] " + stage),
-                        (cur, total, curBytes, totalBytes) => Debug.Log(
-                            LogPrefix + "[YooAsset] 下载进度 " + cur + "/" + total + " (" + curBytes + "/" + totalBytes + " B)"),
-                        cancellationToken);
+                    try
+                    {
+                        package = await YooAssetPatchPipeline.InitializeAndUpdateAsync(
+                            config,
+                            stage => Debug.Log(LogPrefix + "[YooAsset] " + stage),
+                            (cur, total, curBytes, totalBytes) => Debug.Log(
+                                LogPrefix + "[YooAsset] 下载进度 " + cur + "/" + total + " (" + curBytes + "/" + totalBytes + " B)"),
+                            cancellationToken);
+                    }
+                    catch (Exception e) when (!(e is OperationCanceledException)
+                        && YooAssetPatchPipeline.ResolvePlayMode(config) == EPlayMode.HostPlayMode
+                        && !string.IsNullOrWhiteSpace(config.FallbackHostServerUrl)
+                        && config.FallbackHostServerUrl != config.HostServerUrl)
+                    {
+                        Debug.LogWarning(LogPrefix + "主站更新失败，重试备用站：" + e.Message);
+                        package = await YooAssetPatchPipeline.RestartAsync(config.PackageName,
+                            stage => Debug.Log(LogPrefix + "[YooAsset] " + stage), cancellationToken,
+                            config.FallbackHostServerUrl);
+                    }
                     yooAssetActive = true;
                 }
-                catch (Exception exception)
+                catch (Exception exception) when (!(exception is OperationCanceledException)
+                    && YooAssetPatchPipeline.ResolvePlayMode(config) == EPlayMode.HostPlayMode)
+                {
+                    // 纯母包只有 BootScene。丢弃远端清单后必须重新挂载内置场景包。
+                    Debug.LogWarning(LogPrefix + "远端更新失败，切回内置资源包：" + exception.Message);
+                    package = await YooAssetPatchPipeline.RestartAsync(
+                        config.PackageName, stage => Debug.Log(LogPrefix + "[YooAsset] " + stage), cancellationToken);
+                    yooAssetActive = true;
+                }
+                catch (Exception exception) when (!(exception is OperationCanceledException))
                 {
                     // YooAsset 资源管线与 HybridCLR 代码热更是两条独立链路：
                     // 资源包缺失/清单 404 只该降级成"用随包资源"，不该连带把热更代码也拦在门外。
@@ -121,6 +143,10 @@ namespace AIFramework.Boot.AOT
         private YooAssetBootConfig BuildBootConfig()
         {
             string[] args = Environment.GetCommandLineArgs();
+            if (Array.IndexOf(args, "-aifw-no-hot-update") >= 0)
+            {
+                return new YooAssetBootConfig { PlayMode = BootPlayMode.Offline, PackageName = packageName };
+            }
             string resolvedHost = ReadArgValue(args, "-aifw-host-url") ?? hostServerUrl;
             string resolvedFallback = ReadArgValue(args, "-aifw-fallback-url") ?? fallbackHostServerUrl;
             BootPlayMode resolvedMode = playMode;

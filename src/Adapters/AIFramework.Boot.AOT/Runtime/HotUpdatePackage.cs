@@ -329,7 +329,8 @@ namespace AIFramework.Boot.AOT
             var aot = new List<string>(aotRaw.Count);
             for (int i = 0; i < aotRaw.Count; i++)
             {
-                if (!(aotRaw[i] is string s) || string.IsNullOrWhiteSpace(s))
+                if (!(aotRaw[i] is string s) || string.IsNullOrWhiteSpace(s)
+                    || Path.GetFileName(s) != s || !s.EndsWith(".dll", StringComparison.Ordinal))
                 {
                     throw new InvalidDataException("aotAssemblies 包含无效项。");
                 }
@@ -348,6 +349,10 @@ namespace AIFramework.Boot.AOT
 
                 string name = parser.ReadRequiredString(obj, "name");
                 string fileName = parser.ReadRequiredString(obj, "fileName");
+                if (fileName != GetAssemblyFileName(name))
+                {
+                    throw new InvalidDataException("热更程序集文件名不匹配：" + name);
+                }
                 string sha256 = parser.ReadRequiredString(obj, "sha256");
                 long byteLength = parser.ReadRequiredInt64(obj, "byteLength");
                 hot.Add(new HotUpdateAssemblyEntry(name, fileName, sha256, byteLength));

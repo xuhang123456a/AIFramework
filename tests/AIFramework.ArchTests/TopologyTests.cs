@@ -145,6 +145,19 @@ namespace AIFramework.ArchTests
         }
 
         [Fact]
+        public void CheckedInBootScene_OnlyBindsAotBootController()
+        {
+            string root = FindRepoRoot();
+            string scene = File.ReadAllText(Path.Combine(root, "unity/Assets/AIFrameworkDemo/Scenes/BootScene.unity"));
+            string meta = File.ReadAllText(Path.Combine(root, "src/Adapters/AIFramework.Boot.AOT/Runtime/BootController.cs.meta"));
+            Match guid = Regex.Match(meta, @"(?m)^guid: ([0-9a-f]{32})");
+            Assert.True(guid.Success);
+            Match script = Assert.Single(Regex.Matches(scene, @"(?m)^  m_Script: [^\r\n]*"));
+            Assert.Contains("guid: " + guid.Groups[1].Value, script.Value);
+            Assert.DoesNotContain("AIFramework.Adapters.Unity::", scene);
+        }
+
+        [Fact]
         public void HybridClrSettings_MustDeclareAllSixHotUpdateAssembliesInOrder()
         {
             string repoRoot = FindRepoRoot();

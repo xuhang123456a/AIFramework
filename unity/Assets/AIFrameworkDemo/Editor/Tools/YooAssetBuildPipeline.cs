@@ -395,6 +395,13 @@ namespace AIFramework.Demo.Editor
         public static bool BuildOnePackage(string packageName, string packageVersion, bool copyToStreamingAssets = true)
         {
             string resolvedVersion = ResolvePackageVersion(packageVersion);
+            // 版本号参与输出目录清理，只允许单级版本标识。
+            if (!System.Text.RegularExpressions.Regex.IsMatch(resolvedVersion, @"\A[a-zA-Z0-9][a-zA-Z0-9._+-]*\z")
+                || resolvedVersion.EndsWith(".", StringComparison.Ordinal)
+                || string.Equals(resolvedVersion, "OutputCache", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException("无效的 YooAsset 版本号：" + resolvedVersion, nameof(packageVersion));
+            }
             var buildParameters = new ScriptableBuildParameters
             {
                 BuildOutputRoot = AssetBundleBuilderHelper.GetDefaultBuildOutputRoot(),

@@ -139,9 +139,71 @@ namespace AIFramework.Demo.Editor
             {
                 PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone, previous);
             }
+            VerifyPatchAgainstPlayer();
             string destination = Path.Combine(Application.dataPath, "../Build/HotUpdatePatch");
             WriteWindowsBundle(destination, includeAotMetadata: File.Exists(GetAotReferencesPath()));
             Debug.Log("[HybridCLR] 本地补丁已导出 " + Path.GetFullPath(destination));
+        }
+
+        private static void VerifyPatchAgainstPlayer()
+        {
+            string stripped = GetTargetDirectory("GetAssembliesPostIl2CppStripDir");
+            if (!File.Exists(Path.Combine(stripped, "mscorlib.dll")))
+            {
+                Debug.LogWarning("[HybridCLR] 未找到 Windows 母包裁剪程序集，无法检查补丁兼容性：" + stripped);
+                return;
+            }
+
+            const string typeName = "HybridCLR.HotUpdate.MissingMetadataChecker";
+            Type checkerType = FindType(typeName) ?? throw new TypeLoadException(typeName);
+            // netstandard 是类型转发门面，Unity 裁剪目录只有实际实现程序集。
+            var excluded = new List<string>(HotUpdatePackage.HotUpdateAssemblies) { "netstandard" };
+            object checker = Activator.CreateInstance(checkerType, stripped, excluded)!;
+            var available = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string dll in Directory.GetFiles(stripped, "*.dll"))
+            {
+                ReadMetadataTypes(dll, false, available);
+            }
+            MethodInfo check = checkerType.GetMethod("Check", new[] { typeof(string) })
+                ?? throw new MissingMethodException(typeName, "Check");
+            string source = GetTargetDirectory("GetHotUpdateDllsOutputDirByTarget");
+            foreach (string name in HotUpdatePackage.HotUpdateAssemblies)
+            {
+                string path = Path.Combine(source, name + ".dll");
+                ReadMetadataTypes(path, true, available);
+                if (!(bool)check.Invoke(checker, new object[] { path })!)
+                {
+                    throw new InvalidDataException("补丁引用了母包缺失的 AOT 元数据：" + name
+                        + "。请检查 Missing Type/Method/Field 日志，调整补丁或重打母包。");
+                }
+            }
+            Debug.Log("[HybridCLR] 6 个热更程序集通过 AOT 元数据检查：" + stripped);
+        }
+
+        private static void ReadMetadataTypes(string path, bool references, HashSet<string> available)
+        {
+            Type moduleType = FindType("dnlib.DotNet.ModuleDefMD") ?? throw new TypeLoadException("dnlib.DotNet.ModuleDefMD");
+            Type options = FindType("dnlib.DotNet.ModuleCreationOptions") ?? throw new TypeLoadException("dnlib.DotNet.ModuleCreationOptions");
+            MethodInfo load = moduleType.GetMethod("Load", new[] { typeof(byte[]), options })!;
+            using var module = (IDisposable)load.Invoke(null, new object?[] { File.ReadAllBytes(path), null })!;
+            string method = references ? "GetTypeRefs" : "GetTypes";
+            var types = (System.Collections.IEnumerable)moduleType.GetMethod(method, Type.EmptyTypes)!.Invoke(module, null)!;
+            foreach (object type in types)
+            {
+                string name = type.ToString()!;
+                if (!references)
+                {
+                    available.Add(name);
+                    continue;
+                }
+
+                object? assembly = type.GetType().GetProperty("DefinitionAssembly")!.GetValue(type);
+                if (assembly?.ToString()?.StartsWith("netstandard,", StringComparison.Ordinal) == true
+                    && !available.Contains(name))
+                {
+                    throw new InvalidDataException("Missing Type: " + name + " in " + path);
+                }
+            }
         }
 
         [MenuItem("AIFramework/HybridCLR/同步热更 DLL 到 YooAsset 目录", priority = 54)]

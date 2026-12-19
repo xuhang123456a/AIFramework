@@ -147,32 +147,47 @@ $hasLog = Test-Path -LiteralPath $logPath -PathType Leaf
 if ($editor.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $output -PathType Leaf) -or
     -not $hasLog -or -not (Select-String -LiteralPath $logPath -Pattern $expectedLog -SimpleMatch -Quiet)) {
     if ($hasLog) {
-        Select-String -LiteralPath $logPath -Pattern 'error|Exception|\[Build\]|\[YooAsset\]|\[HybridCLR\]' |
+        Select-String -LiteralPath $logPath -Pattern 'error|Exception|Missing (Type|Method|Field|AOT Assembly):|\[Build\]|\[YooAsset\]|\[HybridCLR\]' |
             Select-Object -Last 20 | ForEach-Object { Write-Host $_.Line }
     }
 
     throw "Unity 构建失败（进程退出码 $($editor.ExitCode)）。日志 $logPath"
 }
 
-if ($YooPatch) {
-    $bundlesRoot = Join-Path $workProject 'Bundles/StandaloneWindows64/DefaultPackage'
-    if (Test-Path -LiteralPath $bundlesRoot) {
-        $latestDir = Get-ChildItem -LiteralPath $bundlesRoot -Directory | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-        if ($null -ne $latestDir) {
-            $patchOut = Join-Path $repoRoot 'unity/Build/YooPatch/DefaultPackage'
-            New-Item -ItemType Directory -Path $patchOut -Force | Out-Null
-            & robocopy $latestDir.FullName $patchOut /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
-            if ($LASTEXITCODE -ge 8) {
-                throw "复制 YooAsset 热更补丁失败（robocopy 退出码 $LASTEXITCODE）：$($latestDir.FullName)"
-            }
-            $global:LASTEXITCODE = 0
-            Write-Host "YooAsset 远端热更补丁已输出：$patchOut（版本 $($latestDir.Name)）"
-        }
-    }
+if ($isPatchMode -and (Select-String -LiteralPath $logPath -SimpleMatch '无法检查补丁兼容性' -Quiet)) {
+    Write-Warning '未找到 Windows 母包裁剪程序集。本次未验证 AOT 兼容性，请使用目标母包的构建副本导出发布补丁。'
 }
 
-# 仅回写收集规则资产（文本 YAML），不回写编译出来的二进制 .bundle 产物（已在 .gitignore 忽略）。
-if (-not $isPatchMode) {
+if ($YooPatch) {
+    $bundlesRoot = Join-Path $workProject 'Bundles/StandaloneWindows64/DefaultPackage'
+    $result = Select-String -LiteralPath $logPath -Pattern 'YooAsset 热更补丁包导出完成 v(\S+)' | Select-Object -Last 1
+    if (!$result) { throw '未找到本次 YooAsset 构建版本。' }
+    $version = $result.Matches[0].Groups[1].Value
+    if ($version -notmatch '^[a-zA-Z0-9][a-zA-Z0-9._+-]*$') { throw "无效的构建版本：$version" }
+    $packageDir = Join-Path $bundlesRoot $version
+    Assert-LocalDirectory $packageDir
+    foreach ($name in 'DefaultPackage.version', "DefaultPackage_$version.bytes", "DefaultPackage_$version.hash") {
+        $path = Join-Path $packageDir $name
+        if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -eq 0) {
+            throw "补丁产物缺失或为空：$path"
+        }
+    }
+    if ((Get-Content -LiteralPath (Join-Path $packageDir 'DefaultPackage.version') -Raw).Trim() -cne $version) {
+        throw "补丁版本文件与构建版本不符：$version"
+    }
+    $patchOut = Join-Path $repoRoot 'unity/Build/YooPatch/DefaultPackage'
+    Assert-LocalDirectory $patchOut
+    New-Item -ItemType Directory -Path $patchOut -Force | Out-Null
+    & robocopy $packageDir $patchOut /MIR /XJ /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) {
+        throw "复制 YooAsset 热更补丁失败（robocopy 退出码 $LASTEXITCODE）：$packageDir"
+    }
+    $global:LASTEXITCODE = 0
+    Write-Host "YooAsset 远端热更补丁已输出：$patchOut（版本 $version）"
+}
+
+# IL2CPP 副本的规则包含仅在构建期间存在的 HotUpdateBytes，不得写回源工程。
+if (-not $isPatchMode -and !$Il2Cpp -and $env:AIFW_IL2CPP -ne '1') {
     $settingDir = Join-Path $workProject 'Assets/AIFrameworkDemo'
     $settingTarget = Join-Path $repoRoot 'unity/Assets/AIFrameworkDemo'
     New-Item -ItemType Directory -Path $settingTarget -Force | Out-Null

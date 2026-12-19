@@ -130,6 +130,31 @@ namespace AIFramework.Boot.AOT
             return package;
         }
 
+        internal static async Task<ResourcePackage> RestartAsync(
+            string packageName, Action<string> onStage, CancellationToken cancellationToken, string? backupHost = null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ResourcePackage? existing = YooAssets.TryGetPackage(packageName.Trim());
+            if (existing != null)
+            {
+                var destroy = existing.DestroyAsync();
+                await destroy.Task;
+                if (destroy.Status != EOperationStatus.Succeed)
+                {
+                    throw new InvalidOperationException("无法释放远端资源包：" + destroy.Error);
+                }
+            }
+
+            return await InitializeAndUpdateAsync(
+                new YooAssetBootConfig
+                {
+                    PlayMode = backupHost == null ? BootPlayMode.Offline : BootPlayMode.Host,
+                    PackageName = packageName,
+                    HostServerUrl = backupHost ?? string.Empty
+                },
+                onStage, cancellationToken: cancellationToken);
+        }
+
         private static InitializeParameters CreateInitializeParameters(
             EPlayMode mode,
             string packageName,

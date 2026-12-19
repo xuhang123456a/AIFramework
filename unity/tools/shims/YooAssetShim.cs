@@ -182,6 +182,8 @@ namespace YooAsset
         public void Reset() { }
     }
 
+    public sealed class DestroyOperation : AsyncOperationBase { }
+
     public class InitializationOperation : AsyncOperationBase
     {
     }
@@ -324,6 +326,7 @@ namespace YooAsset
 
         public EOperationStatus InitializeStatus => EOperationStatus.Succeed;
         public bool PackageValid => true;
+        public DestroyOperation DestroyAsync() => new DestroyOperation();
 
         public InitializationOperation InitializeAsync(InitializeParameters parameters) => new InitializationOperation();
         public RequestPackageVersionOperation RequestPackageVersionAsync(bool appendTimeTicks = true, int timeout = 60) => new StubRequestPackageVersionOperation();

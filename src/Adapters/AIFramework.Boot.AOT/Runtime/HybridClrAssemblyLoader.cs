@@ -30,19 +30,43 @@ namespace AIFramework.Boot.AOT
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            string[] arguments = Environment.GetCommandLineArgs();
-            if (Array.IndexOf(arguments, "-aifw-no-hot-update") >= 0)
-            {
-                Debug.Log("[HybridCLR] 检测到 -aifw-no-hot-update，跳过外部热更补丁加载。");
-            }
-            else
-            {
 #if ENABLE_IL2CPP && !UNITY_EDITOR
-                await LoadIl2CppHotUpdateAssembliesAsync(package, arguments, cancellationToken);
-#else
-                await Task.CompletedTask;
-#endif
+            string[] arguments = Environment.GetCommandLineArgs();
+            bool bundledOnly = Array.IndexOf(arguments, "-aifw-no-hot-update") >= 0;
+            LoadedHotUpdateBundle? bundle = null;
+            string? local = bundledOnly ? null : ResolveOverrideDirectory(arguments);
+            if (local != null)
+            {
+                try
+                {
+                    bundle = HotUpdatePackage.ReadBundle(local);
+                    Debug.Log("[HybridCLR] 本地补丁校验通过：" + local);
+                }
+                catch (Exception e) when (e is IOException || e is InvalidDataException || e is UnauthorizedAccessException)
+                {
+                    Debug.LogWarning("[HybridCLR] 本地补丁无效，回退到资源包：" + e.Message);
+                }
             }
+
+            if (bundle == null && !bundledOnly && package != null && package.PackageValid)
+            {
+                try
+                {
+                    bundle = await ReadBundleAsync(package, cancellationToken);
+                    Debug.Log("[HybridCLR] YooAsset 热更包校验通过。");
+                }
+                catch (Exception e) when (!(e is OperationCanceledException))
+                {
+                    Debug.LogWarning("[HybridCLR] 热更包无效，切回内置资源包：" + e.Message);
+                    await YooAssetPatchPipeline.RestartAsync(packageName, Debug.Log, cancellationToken);
+                }
+            }
+
+            bundle ??= await ReadBundleAsync(null, cancellationToken);
+            await LoadIl2CppHotUpdateAssembliesAsync(bundle, cancellationToken);
+#else
+            await Task.CompletedTask;
+#endif
 
             Assembly adapterAssembly = FindLoadedAssembly("AIFramework.Adapters.Unity")
                 ?? throw new InvalidOperationException("找不到已加载的 AIFramework.Adapters.Unity 程序集。");
@@ -68,26 +92,43 @@ namespace AIFramework.Boot.AOT
         }
 
 #if ENABLE_IL2CPP && !UNITY_EDITOR
-        private static async Task LoadIl2CppHotUpdateAssembliesAsync(
-            ResourcePackage? package,
-            string[] arguments,
-            CancellationToken cancellationToken)
+        // Assembly.Load 无法撤销。先从同一来源取齐并校验全部 DLL，再开始加载。
+        private static async Task<LoadedHotUpdateBundle> ReadBundleAsync(
+            ResourcePackage? package, CancellationToken cancellationToken)
         {
-            string? overrideDir = ResolveOverrideDirectory(arguments);
-            string manifestJson = await ReadHotUpdateTextAsync(
-                overrideDir,
-                package,
-                HotUpdatePackage.DirectoryName + "/" + HotUpdatePackage.ManifestFileName,
-                cancellationToken);
+            HotUpdateBundleManifest manifest = await ReadManifestAsync(package, cancellationToken);
+            var payloads = new HotUpdateAssemblyPayload[manifest.HotUpdateAssemblies.Count];
+            for (int i = 0; i < payloads.Length; i++)
+            {
+                HotUpdateAssemblyEntry entry = manifest.HotUpdateAssemblies[i];
+                byte[] bytes = await ReadHotUpdateBytesAsync(package,
+                    HotUpdatePackage.DirectoryName + "/" + entry.FileName, cancellationToken);
+                HotUpdatePackage.VerifyAssemblyBytes(bytes, entry.Sha256, entry.ByteLength, entry.Name);
+                payloads[i] = new HotUpdateAssemblyPayload(entry.Name, bytes);
+            }
 
-            HotUpdateBundleManifest manifest = HotUpdatePackage.ParseManifest(manifestJson);
+            return new LoadedHotUpdateBundle(manifest, payloads);
+        }
 
+        private static async Task<HotUpdateBundleManifest> ReadManifestAsync(
+            ResourcePackage? package, CancellationToken cancellationToken)
+        {
+            byte[] bytes = await ReadHotUpdateBytesAsync(package,
+                HotUpdatePackage.DirectoryName + "/" + HotUpdatePackage.ManifestFileName, cancellationToken);
+            return HotUpdatePackage.ParseManifest(Encoding.UTF8.GetString(bytes));
+        }
+
+        private static async Task LoadIl2CppHotUpdateAssembliesAsync(
+            LoadedHotUpdateBundle bundle, CancellationToken cancellationToken)
+        {
+            // 补丁独立编译时可能没有 AOT 清单。元数据必须与当前母包的裁剪结果匹配。
+            HotUpdateBundleManifest manifest = await ReadManifestAsync(null, cancellationToken);
             for (int i = 0; i < manifest.AotAssemblies.Count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 string aotName = manifest.AotAssemblies[i];
                 string relativePath = HotUpdatePackage.DirectoryName + "/" + HotUpdatePackage.AotDirectoryName + "/" + aotName + ".bytes";
-                byte[] metadata = await ReadHotUpdateBytesAsync(overrideDir, package, relativePath, cancellationToken);
+                byte[] metadata = await ReadHotUpdateBytesAsync(null, relativePath, cancellationToken);
                 LoadImageErrorCode code = RuntimeApi.LoadMetadataForAOTAssembly(metadata, HomologousImageMode.SuperSet);
                 if (code != LoadImageErrorCode.OK && code != LoadImageErrorCode.HOMOLOGOUS_ASSEMBLY_HAS_LOADED)
                 {
@@ -95,19 +136,12 @@ namespace AIFramework.Boot.AOT
                 }
             }
 
+            manifest = bundle.Manifest;
             for (int i = 0; i < manifest.HotUpdateAssemblies.Count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 HotUpdateAssemblyEntry entry = manifest.HotUpdateAssemblies[i];
-                if (FindLoadedAssembly(entry.Name) != null)
-                {
-                    continue;
-                }
-
-                string relativePath = HotUpdatePackage.DirectoryName + "/" + entry.FileName;
-                byte[] dllBytes = await ReadHotUpdateBytesAsync(overrideDir, package, relativePath, cancellationToken);
-                HotUpdatePackage.VerifyAssemblyBytes(dllBytes, entry.Sha256, entry.ByteLength, entry.Name);
-                Assembly loaded = Assembly.Load(dllBytes);
+                Assembly loaded = Assembly.Load(bundle.Assemblies[i].Bytes);
                 if (!string.Equals(loaded.GetName().Name, entry.Name, StringComparison.Ordinal))
                 {
                     throw new InvalidDataException("加载后的热更程序集名称不匹配：" + loaded.GetName().Name);
@@ -128,41 +162,16 @@ namespace AIFramework.Boot.AOT
             return null;
         }
 
-        private static async Task<string> ReadHotUpdateTextAsync(
-            string? overrideDir,
-            ResourcePackage? package,
-            string relativePath,
-            CancellationToken cancellationToken)
-        {
-            byte[] bytes = await ReadHotUpdateBytesAsync(overrideDir, package, relativePath, cancellationToken);
-            return Encoding.UTF8.GetString(bytes);
-        }
-
         private static async Task<byte[]> ReadHotUpdateBytesAsync(
-            string? overrideDir,
             ResourcePackage? package,
             string relativePath,
             CancellationToken cancellationToken)
         {
-            if (overrideDir != null)
+            cancellationToken.ThrowIfCancellationRequested();
+            if (package != null)
             {
-                string fileName = relativePath.StartsWith(HotUpdatePackage.DirectoryName + "/", StringComparison.Ordinal)
-                    ? relativePath.Substring(HotUpdatePackage.DirectoryName.Length + 1)
-                    : relativePath;
-                string overridePath = Path.Combine(overrideDir, fileName.Replace('/', Path.DirectorySeparatorChar));
-                if (File.Exists(overridePath))
-                {
-                    return File.ReadAllBytes(overridePath);
-                }
-            }
-
-            if (package != null && package.PackageValid)
-            {
-                byte[]? yooBytes = await TryLoadFromYooAssetAsync(package, relativePath, cancellationToken);
-                if (yooBytes != null && yooBytes.Length > 0)
-                {
-                    return yooBytes;
-                }
+                return await TryLoadFromYooAssetAsync(package, relativePath, cancellationToken)
+                    ?? throw new FileNotFoundException("资源包缺少热更文件：" + relativePath);
             }
 
             string streamingPath = Path.Combine(

@@ -43,6 +43,28 @@ namespace AIFramework.Adapters.Tests
         }
 
         [Fact]
+        public void StandalonePatchWithoutAotMetadata_RoundTripsAllAssemblies()
+        {
+            HotUpdatePackage.WriteBundle(_package.FullName, "0.2.1", Array.Empty<string>(), BuildCanonicalPayloads());
+            LoadedHotUpdateBundle patch = HotUpdatePackage.ReadBundle(_package.FullName);
+            Assert.Empty(patch.Manifest.AotAssemblies);
+            Assert.Equal(6, patch.Assemblies.Count);
+            Assert.Equal("0.2.1", patch.Manifest.Version);
+        }
+
+        [Theory]
+        [InlineData("AIFramework.Core.dll.bytes", "AIFramework.Contracts.dll.bytes")]
+        [InlineData("mscorlib.dll", "../mscorlib.dll")]
+        [InlineData("mscorlib.dll", "mscorlib.txt")]
+        public void Manifest_RejectsMisdirectedFiles(string original, string replacement)
+        {
+            var manifest = HotUpdatePackage.WriteBundle(
+                _package.FullName, "0.2.0", new[] { "mscorlib.dll" }, BuildCanonicalPayloads());
+            string json = HotUpdatePackage.SerializeManifest(manifest).Replace(original, replacement);
+            Assert.Throws<InvalidDataException>(() => HotUpdatePackage.ParseManifest(json));
+        }
+
+        [Fact]
         public void ReadBundle_RejectsTamperedAssemblyBytes()
         {
             var payloads = BuildCanonicalPayloads();

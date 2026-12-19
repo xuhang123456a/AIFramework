@@ -796,6 +796,7 @@ namespace UnityEngine
 
     public static class Application
     {
+        public static bool CanStreamedLevelBeLoaded(string sceneName) => true;
         public static RuntimePlatform platform = RuntimePlatform.WindowsPlayer;
 
         public static string streamingAssetsPath = string.Empty;

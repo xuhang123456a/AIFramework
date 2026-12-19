@@ -88,6 +88,13 @@ namespace AIFramework.Adapters.Unity.Scene
                 return false;
             }
 
+            // Player 在场景缺失时可能只记录错误并正常返回，不能据此宣告切换成功。
+            if (!Application.CanStreamedLevelBeLoaded(sceneName))
+            {
+                LogError("场景未内置且未加载对应资源包：" + sceneName);
+                return false;
+            }
+
             try
             {
                 SceneManager.LoadScene(sceneName);
