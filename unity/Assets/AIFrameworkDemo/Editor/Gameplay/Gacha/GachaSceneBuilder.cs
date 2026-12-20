@@ -122,6 +122,7 @@ namespace AIFramework.Demo.Editor
             var cameraGo = new GameObject("Main Camera");
             cameraGo.transform.position = new Vector3(0f, 0f, -10f);
             cameraGo.AddComponent<Camera>();
+            cameraGo.AddComponent<AudioListener>();
         }
 
         private static void EnsureEventSystem()

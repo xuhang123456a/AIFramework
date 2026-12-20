@@ -1,5 +1,4 @@
 using System.Collections;
-using System.Collections.Generic;
 using AIFramework.Adapters.Unity;
 using AIFramework.Adapters.Unity.Localization;
 using AIFramework.Contracts.Localization;
@@ -24,30 +23,14 @@ namespace AIFramework.Tests.PlayMode
     /// "热切换器把刷新分发给了登记的面板"。所以这里用记录型面板做断言，另外再加一条真实 HUD 的文本断言。
     /// </para>
     /// </summary>
-    public sealed class LocalizationHotSwitchTests
+    public sealed class LocalizationHotSwitchTests : AdditiveSceneTest
     {
         [UnityTest]
         public IEnumerator LobbyHotSwitcher_BindsAndRefreshesRegisteredPanel()
         {
-            var errors = new List<string>();
-            void OnLogReceived(string message, string stackTrace, LogType type)
-            {
-                if (type == LogType.Error || type == LogType.Exception || type == LogType.Assert)
-                {
-                    errors.Add("[" + type + "] " + message);
-                }
-            }
-
-            bool previousIgnore = LogAssert.ignoreFailingMessages;
-            LogAssert.ignoreFailingMessages = true;
-            Application.logMessageReceived += OnLogReceived;
-
-            AsyncOperation load = SceneManager.LoadSceneAsync("LobbyScene", LoadSceneMode.Additive);
-            Assert.IsNotNull(load, "LobbyScene 不在 Build Settings 里。");
-            yield return load;
+            yield return LoadTestScene("LobbyScene");
 
             Scene scene = SceneManager.GetSceneByName("LobbyScene");
-            Assert.IsTrue(scene.IsValid() && scene.isLoaded, "LobbyScene 加载失败。");
 
             yield return null;
             yield return null;
@@ -72,19 +55,12 @@ namespace AIFramework.Tests.PlayMode
             var back = new SetLanguageCommand(GameLanguage.ChineseSimplified);
             host.Bus.Send(in back);
             Assert.AreEqual(2, recording.RefreshCount, "再次切语言应再次刷新。");
-
-            Application.logMessageReceived -= OnLogReceived;
-            LogAssert.ignoreFailingMessages = previousIgnore;
-
-            Assert.IsEmpty(errors, "热切换过程不应产生 Error/Exception 日志：" + string.Join(" | ", errors));
         }
 
         [UnityTest]
         public IEnumerator LobbyHotSwitcher_RefreshesRealHudText()
         {
-            AsyncOperation load = SceneManager.LoadSceneAsync("LobbyScene", LoadSceneMode.Additive);
-            Assert.IsNotNull(load);
-            yield return load;
+            yield return LoadTestScene("LobbyScene");
 
             Scene scene = SceneManager.GetSceneByName("LobbyScene");
             yield return null;

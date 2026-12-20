@@ -1,5 +1,4 @@
 using System.Collections;
-using System.Collections.Generic;
 using AIFramework.Adapters.Unity.Lobby;
 using AIFramework.Features.Guide;
 using NUnit.Framework;
@@ -19,30 +18,14 @@ namespace AIFramework.Tests.PlayMode
     /// 其中事件在总线派发时组件是否还活着、未激活子物体上的引用是否可写，都是 Unity 语义。
     /// </para>
     /// </summary>
-    public sealed class GuideHighlightTests
+    public sealed class GuideHighlightTests : AdditiveSceneTest
     {
         [UnityTest]
         public IEnumerator LobbyGuideHighlight_RendersAndUpdatesOnAdvance()
         {
-            var errors = new List<string>();
-            void OnLogReceived(string message, string stackTrace, LogType type)
-            {
-                if (type == LogType.Error || type == LogType.Exception || type == LogType.Assert)
-                {
-                    errors.Add("[" + type + "] " + message);
-                }
-            }
-
-            bool previousIgnore = LogAssert.ignoreFailingMessages;
-            LogAssert.ignoreFailingMessages = true;
-            Application.logMessageReceived += OnLogReceived;
-
-            AsyncOperation load = SceneManager.LoadSceneAsync("LobbyScene", LoadSceneMode.Additive);
-            Assert.IsNotNull(load, "LobbyScene 不在 Build Settings 里。");
-            yield return load;
+            yield return LoadTestScene("LobbyScene");
 
             Scene scene = SceneManager.GetSceneByName("LobbyScene");
-            Assert.IsTrue(scene.IsValid() && scene.isLoaded, "LobbyScene 加载失败。");
 
             yield return null;
             yield return null;
@@ -68,11 +51,6 @@ namespace AIFramework.Tests.PlayMode
             Assert.AreEqual(0, hud.StepId, "跳过全部后不应再显示当前步。");
             Assert.IsFalse(hud.HighlightVisible, "引导结束后高亮块必须关闭。");
             Assert.IsTrue(hud.LastTitle.Contains("引导完成"), "结束态标题应包含「引导完成」，实际：" + hud.LastTitle);
-
-            Application.logMessageReceived -= OnLogReceived;
-            LogAssert.ignoreFailingMessages = previousIgnore;
-
-            Assert.IsEmpty(errors, "引导高亮过程不应产生 Error/Exception 日志：" + string.Join(" | ", errors));
         }
 
         private static T FindInScene<T>(Scene scene)

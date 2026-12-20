@@ -93,6 +93,7 @@ namespace AIFramework.Demo.Editor
             Text status = CreateStatusLabel(canvas.transform);
 
             var profilerGo = new GameObject("Profiler");
+            profilerGo.AddComponent<AudioListener>();
             var profiler = profilerGo.AddComponent<FrameProfiler>();
             var hud = profilerGo.AddComponent<PerformanceHud>();
 

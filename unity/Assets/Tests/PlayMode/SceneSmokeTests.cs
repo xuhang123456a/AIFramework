@@ -89,11 +89,15 @@ namespace AIFramework.Tests.PlayMode
                 yield return null;
 
                 var found = new List<TComponent>();
+                int listeners = 0;
                 GameObject[] roots = scene.GetRootGameObjects();
                 for (int i = 0; i < roots.Length; i++)
                 {
                     found.AddRange(roots[i].GetComponentsInChildren<TComponent>(true));
+                    foreach (var listener in roots[i].GetComponentsInChildren<AudioListener>())
+                        if (listener.isActiveAndEnabled) listeners++;
                 }
+                Assert.AreEqual(1, listeners, sceneName + " 必须有且仅有一个有效的声音监听器。");
 
                 Assert.GreaterOrEqual(found.Count, 1, sceneName + " 里找不到 " + typeof(TComponent).Name + "（装配脚本没跑或字段没注入）");
 
