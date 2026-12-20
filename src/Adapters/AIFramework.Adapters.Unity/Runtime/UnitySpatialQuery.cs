@@ -195,11 +195,6 @@ namespace AIFramework.Adapters.Unity
             int written = 0;
             for (int i = 0; i < hitCount; i++)
             {
-                if (written >= results.Length)
-                {
-                    break;
-                }
-
                 Collider collider = _buffer[i];
                 if (collider == null)
                 {
@@ -212,8 +207,18 @@ namespace AIFramework.Adapters.Unity
                     continue;
                 }
 
-                results[written] = handle;
-                written++;
+                // PhysX 返回顺序不稳定。在命中缓冲内保留槽号最小的不同飞行物。
+                int insert = written;
+                while (insert > 0 && results[insert - 1].Index > handle.Index) insert--;
+                if (insert == results.Length || (insert > 0 && results[insert - 1] == handle)) continue;
+
+                if (written < results.Length) written++;
+                for (int j = written - 1; j > insert; j--)
+                {
+                    results[j] = results[j - 1];
+                }
+
+                results[insert] = handle;
             }
 
             return written;

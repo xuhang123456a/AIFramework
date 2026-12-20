@@ -40,6 +40,8 @@
 | 5 | `StageMovementArbitration` | 仲裁移动 |
 | 6 | `StageCleanupAndSnapshot` | 清理并生成快照 |
 
+阶段 3 按存活单位槽升序、装配列表下标升序调用，列表下标即技能槽。由技能根据持有者快照判断是否生效。阶段 4 首条有效反射意图获胜。仅实现 `ISkillInteractionPhase` 的行为必须无状态。存在可变字段时实现 `IStatefulSkillPhase`，建局按单位容量和技能槽创建独立实例，每次占槽时重置，禁止跨世代继承。运行时移除单位使用 `BattleWorld.DespawnUnit`，已提交的旧句柄不会命中新单位。
+
 技能和 Buff 通过 [阶段契约](../src/AIFramework.Contracts/Gameplay/Phase.cs) 读取视图，向预分配缓冲提交 `Intent` 或 `Modifier`。使用 `GameplayTag`、`ProjectileHandle` 和 `IProjectileReadView` 表达打断、免疫与反射。出伤和打断由纯数据 `FrameData` 驱动。例见 [护盾反射](../src/AIFramework.Features/Feature.HeroC_Shield/ShieldReflectSkillStep.cs)。
 
 - 空间查询由调用方提供 `Span<THandle>`，返回有效数量。禁止在帧内返回新数组或 `List<T>`。缓冲有容量上限时明确截断、排序和溢出行为。

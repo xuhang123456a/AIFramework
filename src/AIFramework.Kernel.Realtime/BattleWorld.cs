@@ -68,7 +68,8 @@ namespace AIFramework.Kernel.Realtime
 
         private readonly ProjectileSlot[] _projectiles;
 
-        /// <summary>构造期注入的阶段数组（由 <see cref="IReadOnlyList{T}"/> 拷贝而来，帧内用下标 for 遍历）。</summary>
+        // 按单位槽、技能槽展开。相同原型重复注册也对应不同技能槽。
+        private readonly int _skillCount;
         private readonly ISkillInteractionPhase[] _phases;
 
         private readonly ISpatialQuery _spatial;
@@ -113,8 +114,8 @@ namespace AIFramework.Kernel.Realtime
         /// <summary>所有已占用单位里的最大半径，用于给空间查询算外包圆。</summary>
         private float _maxUnitRadius;
 
-        /// <summary>主角槽位：首个成功 <see cref="SpawnUnit"/> 的单位；-1 表示尚无单位。</summary>
-        private int _protagonistSlot;
+        /// <summary>主角世代句柄：首个成功 <see cref="SpawnUnit"/> 的单位，复用槽位不继承主角身份。</summary>
+        private UnitHandle _protagonist;
 
         /// <summary>Phase 1 本帧结算的控制意图数（诊断计数，不参与玩法）。</summary>
         private int _appliedControlIntentCount;
@@ -134,7 +135,7 @@ namespace AIFramework.Kernel.Realtime
 
         public BattleWorld(
             in GameplayInitData init,
-            ISpatialQuery spatial,
+            ISpatialQuery? spatial,
             IReadOnlyList<ISkillInteractionPhase> phases)
         {
             int unitCapacity = ResolveUnitCapacity(init.UnitCount);
@@ -142,7 +143,8 @@ namespace AIFramework.Kernel.Realtime
 
             _units = new UnitSlot[unitCapacity];
             _projectiles = new ProjectileSlot[projectileCapacity];
-            _phases = CopyPhases(phases);
+            _skillCount = phases?.Count ?? 0;
+            _phases = CreatePhases(phases, unitCapacity);
             _spatial = spatial != null ? spatial : (ISpatialQuery)new LinearSpatialQuery(this);
 
             _controlIntents = new IntentBuffer<ControlIntent>(ControlIntentCapacity);
@@ -161,7 +163,7 @@ namespace AIFramework.Kernel.Realtime
             _interruptedCount = 0;
             _reflectedCount = 0;
             _maxUnitRadius = 0f;
-            _protagonistSlot = -1;
+            _protagonist = default;
             _appliedControlIntentCount = 0;
             _stagedMoveIntentCount = 0;
             _committedMoveCount = 0;
@@ -236,11 +238,19 @@ namespace AIFramework.Kernel.Realtime
                 }
 
                 float safeRadius = radius > 0f ? radius : 0f;
+                for (int skill = 0; skill < _skillCount; skill++)
+                {
+                    if (_phases[i * _skillCount + skill] is IStatefulSkillPhase instance)
+                    {
+                        instance.Reset();
+                    }
+                }
+
                 int generation = _units[i].Generation + 1;
                 _units[i].Occupy(generation, in position, safeRadius, armorLevel, hp, tags);
-                if (_protagonistSlot < 0)
+                if (!_protagonist.IsValid)
                 {
-                    _protagonistSlot = i;
+                    _protagonist = _units[i].ToHandle(i);
                 }
 
                 _unitCount++;
@@ -376,9 +386,7 @@ namespace AIFramework.Kernel.Realtime
             }
 
             // Phase 1 约定：0 号单位（首个 SpawnUnit 的单位）为主角，主角存活即胜利；无单位则无主角、判负。
-            bool isVictory = victory ?? (_protagonistSlot >= 0
-                && _units[_protagonistSlot].Active
-                && _units[_protagonistSlot].Hp > 0);
+            bool isVictory = victory ?? (TryGetUnit(_protagonist, out UnitReadView hero) && hero.Hp > 0);
 
             IReadOnlyList<LootItem> loots = isVictory
                 ? new LootItem[] { new LootItem(2001, 1) }
@@ -429,21 +437,44 @@ namespace AIFramework.Kernel.Realtime
             return capacity > MaxUnitCapacity ? MaxUnitCapacity : capacity;
         }
 
-        /// <summary>把注入的阶段列表拷贝进定长数组，帧内不再触碰 <see cref="IReadOnlyList{T}"/>。</summary>
-        private static ISkillInteractionPhase[] CopyPhases(IReadOnlyList<ISkillInteractionPhase> phases)
+        /// <summary>显式移除单位，旧世代的挂起意图由句柄校验拒绝。</summary>
+        public bool DespawnUnit(UnitHandle handle)
+        {
+            int slot = ResolveUnitSlot(handle);
+            if (slot < 0) return false;
+
+            _units[slot].Release();
+            _unitCount--;
+            return true;
+        }
+
+        private static ISkillInteractionPhase[] CreatePhases(
+            IReadOnlyList<ISkillInteractionPhase>? phases, int capacity)
         {
             if (phases == null || phases.Count == 0)
             {
                 return Array.Empty<ISkillInteractionPhase>();
             }
 
-            ISkillInteractionPhase[] copy = new ISkillInteractionPhase[phases.Count];
-            for (int i = 0; i < copy.Length; i++)
+            var instances = new ISkillInteractionPhase[checked(capacity * phases.Count)];
+            for (int i = 0; i < instances.Length; i++)
             {
-                copy[i] = phases[i];
+                var phase = phases[i % phases.Count];
+                if (phase is IStatefulSkillPhase prototype)
+                {
+                    var instance = prototype.CreateInstance();
+                    if (instance == null || ReferenceEquals(instance, prototype))
+                    {
+                        throw new InvalidOperationException("技能原型必须创建独立实例。");
+                    }
+
+                    phase = instance;
+                }
+
+                instances[i] = phase;
             }
 
-            return copy;
+            return instances;
         }
 
         /// <summary>句柄 → 槽位下标；句柄失效（越界 / 空槽 / 世代不符）返回 -1。</summary>

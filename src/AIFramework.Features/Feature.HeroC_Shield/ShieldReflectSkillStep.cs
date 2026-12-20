@@ -8,7 +8,7 @@ namespace AIFramework.Features.HeroC_Shield
     /// 护盾反射技能的交互阶段：护盾单位在自身判定圈内收集飞行物，按标签过滤后逐条提交反射意图。
     /// 本类只认标签与句柄，<b>不含任何英雄专名与具体类型判断</b>；<see cref="Execute"/> 零堆分配。
     /// </summary>
-    public sealed class ShieldReflectSkillStep : ISkillInteractionPhase
+    public sealed class ShieldReflectSkillStep : IStatefulSkillPhase
     {
         /// <summary>单帧最多处理 8 个飞行物（栈上定长缓冲，超出按容量截断）。</summary>
         private const int MaxProjectilesPerStep = 8;
@@ -26,6 +26,10 @@ namespace AIFramework.Features.HeroC_Shield
         {
             get { return _lastSubmittedCount; }
         }
+
+        public IStatefulSkillPhase CreateInstance() => new ShieldReflectSkillStep(_queryRadiusPadding);
+
+        public void Reset() => _lastSubmittedCount = 0;
 
         /// <inheritdoc />
         public void Execute(in PhaseContext context, IIntentWriter writer)

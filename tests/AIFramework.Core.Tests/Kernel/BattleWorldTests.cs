@@ -28,9 +28,8 @@ namespace AIFramework.Core.Tests.Kernel
 
         // ── 用例 ────────────────────────────────────────────────────────
 
-        // 01 现状记录。04A 接入技能槽时改为逐持有者断言。
         [Fact]
-        public void Baseline_DualShield_PipelineSelectsOnlyFirstOwner()
+        public void DualShield_ExecutesInUnitSlotOrder()
         {
             var phase = new OrderProbePhase();
             var world = CreateWorld(2, new ISkillInteractionPhase[] { phase });
@@ -40,9 +39,8 @@ namespace AIFramework.Core.Tests.Kernel
             Assert.True(first.IsValid && second.IsValid);
             phase.Mover = first;
             world.Step(StepSeconds);
-            Assert.Equal(1, phase.ExecuteCount);
-            Assert.Equal(first, phase.LastOwner);
-            Assert.NotEqual(second, phase.LastOwner);
+            Assert.Equal(2, phase.ExecuteCount);
+            Assert.Equal(second, phase.LastOwner);
         }
 
         [Fact]
@@ -401,6 +399,7 @@ namespace AIFramework.Core.Tests.Kernel
 
             public void Execute(in PhaseContext context, IIntentWriter writer)
             {
+                if (!context.Owner.Tags.Has(GameplayTags.UnitShieldActive)) return;
                 ExecuteCount++;
                 LastFrameId = context.FrameId;
                 LastOwner = context.Owner.Handle;

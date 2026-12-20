@@ -43,4 +43,15 @@ namespace AIFramework.Contracts.Gameplay
     {
         void Execute(in PhaseContext context, IIntentWriter writer);
     }
+
+    /// <summary>
+    /// 有可变状态的阶段必须实现此接口。装配列表提供原型，每次创建独立实例，
+    /// 仅复制配置。每次单位占槽时清空运行状态，Reset 不得分配或提交意图。
+    /// 仅实现 ISkillInteractionPhase 的行为按无状态共享。
+    /// </summary>
+    public interface IStatefulSkillPhase : ISkillInteractionPhase
+    {
+        IStatefulSkillPhase CreateInstance();
+        void Reset();
+    }
 }

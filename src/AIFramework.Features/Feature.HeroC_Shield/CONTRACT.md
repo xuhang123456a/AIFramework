@@ -3,11 +3,11 @@
 ## 1. 职责定位
 
 护盾反射技能的单帧交互阶段：持有 `UnitShieldActive` 标签的单位在自身判定圈内收集飞行物，
-按标签过滤后逐条提交反射意图。不含飞行物归属改写、伤害结算、反射特效与动画事件。
+按标签过滤后逐条提交反射意图。每个持有者每个技能槽先取空间查询返回的前 8 个候选，再过滤标签和来源，不补位。内置线性查询按投射物槽升序，Unity 在物理命中缓冲内按槽升序去重，物理缓冲溢出时无法保证全局顺序。不含飞行物归属改写、伤害结算、反射特效与动画事件。
 
 ## 2. 跨模块契约依赖（唯一合法入口）
 
-* **实现接口（In）**：`ISkillInteractionPhase`，由强实时内核固定管线按帧驱动（本切片不引用内核程序集）
+* **实现接口（In）**：`IStatefulSkillPhase`（继承 `ISkillInteractionPhase`，提交计数按世界、单位世代和技能槽隔离），由强实时内核固定管线按帧驱动（本切片不引用内核程序集）
 * **帧内只读（In）**：`PhaseContext`（`Owner` / `World` / `Projectiles` / `Spatial`），全部为只读视图
 * **写入通道（Out）**：`IIntentWriter.Submit(in ReflectProjectileIntent)`，只提交意图不改世界
 * **标签仲裁（In）**：`GameplayTags.UnitShieldActive`、`GameplayTags.ProjUnreflectable`、`GameplayTags.ProjReflected`

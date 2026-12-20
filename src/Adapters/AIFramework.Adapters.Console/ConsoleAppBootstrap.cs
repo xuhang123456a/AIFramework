@@ -57,7 +57,6 @@ namespace AIFramework.Adapters.Console
         private GuideHandler? _guide;
         private readonly InventoryHandler _inventory;
         private readonly RedDotTree _redDots;
-        private readonly MockSpatialWorld _spatial;
         private readonly string _storageDirectory;
         private readonly FileSystemStoragePort _storage;
         private readonly CqeBus _innerBus;
@@ -75,7 +74,6 @@ namespace AIFramework.Adapters.Console
             _tables = new DirectoryBinaryTableLoader(ResolveDemoTablesDirectory());
             _inventory = new InventoryHandler();
             _redDots = new RedDotTree();
-            _spatial = new MockSpatialWorld();
             _storageDirectory = Path.Combine(
                 Path.GetTempPath(), "aiframework-smoke", Guid.NewGuid().ToString("N"));
             _storage = new FileSystemStoragePort(_storageDirectory);
@@ -84,7 +82,7 @@ namespace AIFramework.Adapters.Console
             int adapterTagId = _registry.Register("adapter.console");
             _bus = new LoggingCqeBus(_innerBus, _log, _registry, adapterTagId);
 
-            _factory = new DemoKernelFactory(_spatial, DemoKernelFactory.DefaultPhases(), _tables);
+            _factory = new DemoKernelFactory(new MockSpatialWorld(), DemoKernelFactory.DefaultPhases(), _tables);
             _host = new GameplaySessionHost(_factory);
         }
 
@@ -222,16 +220,9 @@ namespace AIFramework.Adapters.Console
             var init = new GameplayInitData(2, 777, 2);
             IGameplaySession session = _host.Begin(GameplayKernelType.Realtime, in init);
 
-            // 只走 Contracts：会话按 IRealtimeSandbox 布场，只读视图按接口绑定空间查询，
-            // 适配层不需要知道内核具体类型（也就不会把 BattleWorld 引脚泄漏出去）。
+            // 通过沙盒布场，空间查询由本局内核持有。
             IRealtimeSandbox sandbox = _host.Current as IRealtimeSandbox
                 ?? throw new InvalidOperationException("Realtime 内核未实现 IRealtimeSandbox。");
-            IUnitWorldReadView units = session as IUnitWorldReadView
-                ?? throw new InvalidOperationException("Realtime 内核未实现 IUnitWorldReadView。");
-            IProjectileWorldReadView projectiles = session as IProjectileWorldReadView
-                ?? throw new InvalidOperationException("Realtime 内核未实现 IProjectileWorldReadView。");
-            _spatial.Bind(units, projectiles);
-
             GameplayTagMask shieldTags = GameplayTagMask.Empty.Add(GameplayTags.UnitShieldActive);
             sandbox.SpawnUnit(new Vec2(0f, 0f), 1f, 5, 100, shieldTags);
             UnitHandle attacker = sandbox.SpawnUnit(new Vec2(0f, 3f), 1f, 1, 5, GameplayTagMask.Empty);

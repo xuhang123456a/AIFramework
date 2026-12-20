@@ -14,7 +14,7 @@ namespace AIFramework.Adapters.Console
     /// </summary>
     public sealed partial class DemoKernelFactory : IGameplayKernelFactory, IGameplayCartridgeRegistry
     {
-        private readonly ISpatialQuery _spatial;
+        private readonly ISpatialQuery? _spatial;
         private readonly IReadOnlyList<ISkillInteractionPhase> _phases;
         private readonly GameplayCartridgeRegistry _registry;
 
@@ -24,7 +24,9 @@ namespace AIFramework.Adapters.Console
             IBinaryTableLoader? tableLoader = null)
         {
             _ = tableLoader;
-            _spatial = spatial ?? throw new ArgumentNullException(nameof(spatial));
+            // MockSpatialWorld 只能绑定一局。默认使用每局自有的线性查询，保留外部查询注入。
+            if (spatial == null) throw new ArgumentNullException(nameof(spatial));
+            _spatial = spatial is MockSpatialWorld ? null : spatial;
             _phases = phases;
             _registry = new GameplayCartridgeRegistry();
             RegisterBuiltInCartridges();

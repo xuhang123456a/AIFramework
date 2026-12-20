@@ -1,6 +1,6 @@
 # 框架研发路线图
 
-**下一批为 04A。** 先解决可复现的所有权和规则边界问题，再用不同运行模型检验扩展成本。这里的候选方案和验收目标不授予修改公共契约的权限，现行约束见 [AGENTS.md](../AGENTS.md)。
+**下一批为 04B。** 先解决可复现的所有权和规则边界问题，再用不同运行模型检验扩展成本。这里的候选方案和验收目标不授予修改公共契约的权限，现行约束见 [AGENTS.md](../AGENTS.md)。
 
 ## 已落地的基础
 
@@ -15,12 +15,9 @@
 
 ## 04A 多持有者技能与局内状态
 
-[现状测试](../tests/AIFramework.Core.Tests/Kernel/BattleWorldTests.cs) `Baseline_DualShield_PipelineSelectsOnlyFirstOwner` 证明两个带盾单位只触发一个持有者的阶段。[StageSkillTimeline](../src/AIFramework.Kernel.Realtime/BattleWorld.Pipeline.cs) 选择同一个 Owner，[CopyPhases](../src/AIFramework.Kernel.Realtime/BattleWorld.cs) 复制阶段引用。两次构造默认列表得到不同实例，仍不能证明同一工厂创建的世界互相隔离。
+[内核](../src/AIFramework.Kernel.Realtime/BattleWorld.Pipeline.cs) 按单位槽、技能槽执行，局内可变状态按世界和单位世代隔离。见 [阶段约束](02_CSharp编码规范.md) 和 [多持有者集成测试](../tests/AIFramework.Adapters.Tests/BattleWorldSkillTests.cs)。测试覆盖不同生成顺序、同帧争用、7/8/9 目标、槽位复用、同一工厂交错推进、逐帧指纹和 1000 帧分配。独立位移技能通过已有意图接入。
 
-- 候选方案是按单位世代句柄、技能槽和行为绑定局内状态。无状态行为可共享，世界持有可变实例或缓冲。确定同帧冲突顺序，保留现有六阶段和预分配约束。
-- 建立 A、B 带盾且 C 无盾的反例，分别放置互不重叠的投射物。交换生成顺序，销毁 A 后复用槽位，再交错推进两个世界。断言实际反射目标、来源和状态互不污染。
-- 当前护盾缓冲上限为 8。用 7、8、9 个目标验证容量边界，明确超限时的取舍和稳定顺序。验证回放指纹和连续 1000 帧零分配。
-- 检验使用现有意图接入独立技能时，无需修改其他技能、战斗世界和宿主工厂手写区。新增通用消息需先审契约。
+Unity 的同一宿主仍只维护一套场景碰撞体映射。并行物理场景和宿主资源生命周期留给 04B 核对。
 
 ## 04B 会话和资源归属
 

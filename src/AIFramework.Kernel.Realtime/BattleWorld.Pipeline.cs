@@ -67,48 +67,23 @@ namespace AIFramework.Kernel.Realtime
         // ────────────────────────────────────────────────────────────────
 
         /// <summary>
-        /// 阶段 3：遍历构造期注入的 <see cref="ISkillInteractionPhase"/>，逐个构造
-        /// <see cref="PhaseContext"/> 并调用 <see cref="ISkillInteractionPhase.Execute"/>。
-        /// owner 取「带 <see cref="GameplayTags.UnitShieldActive"/> 标签的第一个单位」，没有则取第 0 个单位（首个占用槽位）。
+        /// 阶段 3：按单位槽、技能槽升序执行。标签条件由技能判断，反射由阶段 4 先到先得。
         /// </summary>
         private void StageSkillTimeline()
         {
-            int ownerSlot = FindShieldOwnerSlot();
-            UnitReadView ownerView = ownerSlot >= 0 ? _units[ownerSlot].ToView(ownerSlot) : default;
+            if (_skillCount == 0) return;
 
-            for (int i = 0; i < _phases.Length; i++)
+            for (int slot = 0; slot < _units.Length; slot++)
             {
-                ISkillInteractionPhase phase = _phases[i];
-                if (phase == null)
-                {
-                    continue;
-                }
+                if (!_units[slot].Active || _units[slot].Hp <= 0) continue;
 
-                PhaseContext context = new PhaseContext(_frameId, in ownerView, this, this, _spatial);
-                phase.Execute(in context, this);
-            }
-        }
-
-        /// <summary>取带护盾标签的首个单位槽位；没有则退回首个占用槽位；空战场返回 -1。</summary>
-        private int FindShieldOwnerSlot()
-        {
-            for (int i = 0; i < _units.Length; i++)
-            {
-                if (_units[i].Active && _units[i].Tags.Has(GameplayTags.UnitShieldActive))
+                UnitReadView owner = _units[slot].ToView(slot);
+                var context = new PhaseContext(_frameId, in owner, this, this, _spatial);
+                for (int skill = 0; skill < _skillCount; skill++)
                 {
-                    return i;
+                    _phases[slot * _skillCount + skill]?.Execute(in context, this);
                 }
             }
-
-            for (int i = 0; i < _units.Length; i++)
-            {
-                if (_units[i].Active)
-                {
-                    return i;
-                }
-            }
-
-            return -1;
         }
 
         // ────────────────────────────────────────────────────────────────
