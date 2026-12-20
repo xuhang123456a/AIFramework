@@ -11,7 +11,7 @@
 | 03 | 独立声明生成两端卡带和技能装配，保留 Unity 可选模块的安装顺序与失败策略 | [声明](../src/Adapters/Registrations/) 和 [生成器测试](../tests/AIFramework.ArchTests/SliceToolTests.cs) |
 | 03B | 收敛工程规范，明确现行约束、具体实现和待验证能力 | [仓库入口](../README.md) 和 [工程约束](../AGENTS.md) |
 
-`unity-stable-baseline` 的 `3fc6c8d` 保留 Windows 热更新对照。`unity-next` 在 `7632673` 对应阶段用原母包验证过本地 HTTP 的 `0.2.3` 资源补丁、六个热更程序集加载及服务不可用时回到内置包。这些证据只覆盖当时的 Windows 验证环境。
+Tag `unity-stable-baseline`（`3fc6c8d`）保留 Windows 热更新对照。`unity-only`（原 `unity-next`）在 `7632673` 对应阶段用原母包验证过本地 HTTP 的 `0.2.3` 资源补丁、六个热更程序集加载及服务不可用时回到内置包。这些证据只覆盖当时的 Windows 验证环境。
 
 ## 04A 多持有者技能与局内状态
 
