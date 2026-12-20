@@ -8,7 +8,7 @@ using Xunit;
 namespace AIFramework.Features.Tests.DailySignIn
 {
     /// <summary>
-    /// 签到业务规则验收（<c>Doc/02 §六</c>）：真实 <c>CqeBus</c> + 桩端口，
+    /// 签到业务规则验收使用真实 <c>CqeBus</c> + 桩端口，
     /// 断言只落在"切片发出了什么消息"与"状态快照"两处。
     /// </summary>
     public sealed class DailySignInHandlerTests

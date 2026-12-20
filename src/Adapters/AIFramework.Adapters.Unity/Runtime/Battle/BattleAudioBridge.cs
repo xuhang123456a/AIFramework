@@ -9,8 +9,8 @@ namespace AIFramework.Adapters.Unity.Battle
     /// <summary>
     /// 战斗音效桥：把"内核状态帧差"翻成 cue，再落到 <see cref="IAudioService.PlaySfx"/>。
     /// <para>
-    /// <b>为什么是普通 C# 类而不是 MonoBehaviour</b>：本框架禁止业务逻辑依赖引擎生命周期回调
-    /// （见 AGENTS.md 三·4）；桥只需要一个 <see cref="IAudioService"/> 和一个纯逻辑选择器，
+    /// 音频桥是独立的 C# 对象，业务选择逻辑可脱离引擎验证。
+    /// 桥只需要一个 <see cref="IAudioService"/> 和一个纯逻辑选择器，
     /// 由 <see cref="ArenaController"/> 持有并在 <c>Update</c> 里显式 <see cref="Tick"/>，
     /// 因此它不会在场景卸载/暂停的时序里偷偷继续跑，也能被无头测试直接构造。
     /// </para>

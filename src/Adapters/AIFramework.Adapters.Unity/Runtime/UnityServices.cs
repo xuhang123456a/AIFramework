@@ -33,7 +33,7 @@ namespace AIFramework.Adapters.Unity
     /// <summary>
     /// Unity 音频服务：AudioSource 池 + YooAsset 剪辑加载，把 <see cref="IAudioService"/> 落到引擎侧。
     /// <para>
-    /// <b>为什么是普通类而不是 MonoBehaviour</b>：本框架禁止依赖引擎生命周期回调（见 AGENTS.md 三·4），
+    /// 服务由常驻宿主持有，生命周期独立于业务场景。
     /// 装配层 <c>new</c> 出来即可用；它自己 <c>new GameObject</c> 挂音源并挂到传入的父节点下，
     /// 因此"谁创建、谁 Dispose"边界清晰，也不需要场景里预放 8 个空 AudioSource。
     /// </para>

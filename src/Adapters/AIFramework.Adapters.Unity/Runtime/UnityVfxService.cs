@@ -15,7 +15,7 @@ namespace AIFramework.Adapters.Unity
     /// <summary>
     /// Unity 特效服务：定长对象池 + YooAsset 预制体加载，把 <see cref="IVfxService"/> 落到引擎侧。
     /// <para>
-    /// <b>为什么是普通类而不是 MonoBehaviour</b>：本框架禁止依赖引擎生命周期回调（见 AGENTS.md 三·4），
+    /// 服务由常驻宿主持有，生命周期独立于业务场景。
     /// 装配层 <c>new</c> 出来即可用：构造期建好 <see cref="PoolSize"/> 个槽位，"谁创建、谁
     /// <see cref="Dispose"/> 销毁"边界清晰，也就不需要在场景里预放 16 个空物体。
     /// 代价是"到期回收"没有引擎回调可挂——见下一段。

@@ -15,7 +15,7 @@ namespace AIFramework.ArchTests
 {
     /// <summary>
     /// 程序集依赖拓扑守卫（纯反射，不引入 NetArchTest）：读编译出的程序集元数据里的引用表，
-    /// 过滤 <c>AIFramework.</c> 前缀后逐个断言，验证 AGENTS.md §二 的"平行单向依赖 Contracts"。
+    /// 过滤 <c>AIFramework.</c> 前缀后逐个断言，验证各运行库对 Contracts 的单向依赖。
     /// </summary>
     public sealed class TopologyTests
     {

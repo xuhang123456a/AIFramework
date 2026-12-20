@@ -5,7 +5,7 @@ using AIFramework.Contracts.Ports;
 namespace AIFramework.Features.Tests.Fakes
 {
     /// <summary>
-    /// 二进制表加载桩：按 <c>Doc/03 §5.4</c> 的 Phase 1 夹具格式造字节。
+    /// 二进制表加载桩。签到夹具按实际表布局构造测试数据。
     /// 布局：<c>[int32 rowCount]</c> + <c>rowCount × { int32 dayIndex; int32 itemId; int32 itemCount; }</c>，全部小端，单行 12 字节。
     /// </summary>
     public sealed class FakeTableLoader : IBinaryTableLoader

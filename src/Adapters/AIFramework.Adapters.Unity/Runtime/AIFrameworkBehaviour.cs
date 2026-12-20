@@ -12,9 +12,9 @@ using UnityEngine;
 namespace AIFramework.Adapters.Unity
 {
     /// <summary>
-    /// 场景入口：挂在任意 GameObject 上即可把整个框架跑起来。
+    /// DemoScene 的实时演示入口。
     /// <para>
-    /// <b>它只做三件事</b>：<c>Awake</c> 装配 <see cref="AIFrameworkUnityHost"/>；<c>Start</c> 跑一次签到演示；
+    /// <c>Awake</c> 通过 <c>AIFrameworkApp.EnsureHost()</c> 借用 <see cref="AIFrameworkUnityHost"/>。<c>Start</c> 展示签到状态。
     /// <c>Update</c> 按 <c>Time.deltaTime</c> 推进当前实时会话。<b>业务规则一律不写在这里</b>——
     /// 这里是引擎生命周期与纯逻辑世界之间的唯一缝隙，写得越薄，换引擎/换 UI 时越不用动。
     /// </para>

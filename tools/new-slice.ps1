@@ -69,25 +69,27 @@ $ns = "AIFramework.Features.$Name"
 $contract = @"
 # Feature.$Name 切片边界契约
 
-## 1. 职责定位
-（一句话写清本切片负责什么、不负责什么。）
+## 职责与状态
 
-## 2. 跨模块契约依赖（唯一合法入口）
-* **订阅事件（In）**：（如 ``DayChangedEvent``，无则写"无"）
-* **处理指令（In）**：（如 ``ClaimXxxCommand``）
-* **只读查询（Out）**：（如 ``IInventoryQuery``）
-* **独立子表（Config）**：（如 ``TbXxxReward``，无则写"无"）
-* **发出指令（Out）**：（如 ``GrantItemCommand``、``ConsumeItemCommand``）
-* **广播事件（Out）**：（如 ``XxxClaimedEvent``）
-* **UI 视图契约**：（如 ``IXxxView``，无则写"无"）
+- 本切片负责哪些行为，哪些行为由其他模块负责？
+- 哪些状态由本切片写入，何时初始化、重置和释放？
 
-## 3. 绝对禁区
-* 禁止引用或 ``using`` 任何其他 ``AIFramework.Features.*`` 命名空间（``Interactions`` 除外）。
-* 禁止引用 ``AIFramework.Core``、``AIFramework.Kernel.*``、``AIFramework.Adapters.*``。
-* 禁止引用 ``UnityEngine``、协程或 ``DateTime.Now``（时间必须通过 ``ITimeProvider`` 获取）。
-* 禁止直接扣减道具或读全局 ``Tables`` 单例，必须走 ``Command`` 与切片子表接口。
+## 输入与输出
 
-## 4. 验收命令
+- 列出实际处理的命令、查询、事件或只读阶段视图。
+- 列出发出的命令、事件或意图，说明失败时允许发生的变化。
+- 写明配置表、视图接口和必要的装配入口。没有依赖的项可删除。
+
+## 禁止事项
+
+- 禁止直接引用其他切片，包括 ``Interactions``。双边特例需在独立互动命名空间显式授权。
+- 仅依赖 ``AIFramework.Contracts`` 中的框架端口。禁止依赖 Core、内核、适配层、Unity 或协程。
+- 时间与随机性由注入端口或明确输入提供。禁止直接修改其他模块的状态。
+
+## 验收
+
+说明一个正常路径和至少两个边界反例的可观察结果。
+
 ``pwsh tools/verify-slice.ps1 -Id $Name``
 "@
 

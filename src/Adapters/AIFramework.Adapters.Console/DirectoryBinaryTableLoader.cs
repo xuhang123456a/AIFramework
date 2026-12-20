@@ -8,11 +8,11 @@ using System.Threading.Tasks;
 namespace AIFramework.Adapters.Console
 {
     /// <summary>
-    /// 目录版配置表加载器：按 <c>&lt;目录&gt;/&lt;表名&gt;.bin</c> 读字节（与 <c>Doc/03</c> §5.4 的路径约定一致，
-    /// 也与 Unity 侧 <c>StreamingAssets/AIFrameworkDemo/</c> 完全同构）。
+    /// 目录版配置表加载器按 <c>&lt;目录&gt;/&lt;表名&gt;.bin</c> 读字节，
+    /// 目录结构与 Unity 的导表输入 <c>StreamingAssets/AIFrameworkDemo/</c> 一致。
     /// <para>
     /// <b>为什么不再用内存表</b>：Console 与 Unity 必须读同一份字节，否则会出现"命令行冒烟通过、
-    /// 真机数值是另一套"的假阳性。夹具由 <c>tools/fixtures</c> 生成，两边共用。
+    /// 真机数值是另一套"的假阳性。两端共用 <c>tools/export-tables.ps1</c> 的导出结果。
     /// </para>
     /// </summary>
     public sealed class DirectoryBinaryTableLoader : IBinaryTableLoader, IAsyncBinaryTableLoader

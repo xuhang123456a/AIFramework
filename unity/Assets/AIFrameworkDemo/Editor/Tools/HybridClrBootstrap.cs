@@ -422,7 +422,7 @@ namespace AIFramework.Demo.Editor
                 return 4;
             }
 
-            Debug.Log("[HybridCLR] 自检通过：安装态就绪（下一步是热更程序集配置 + IL2CPP 出包，见 Doc/07）。");
+            Debug.Log("[HybridCLR] 安装状态自检通过。程序集配置与 IL2CPP 构建见 Doc/05_资源与热更新规范.md。");
             return 0;
         }
 

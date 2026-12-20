@@ -34,7 +34,7 @@ namespace AIFramework.Kernel.Realtime
 
         /// <summary>
         /// 逻辑帧上限：<see cref="FrameId"/> 触达该值即视为对局结束。
-        /// 必须大于 <c>Doc/03</c> 要求的"预热后连续 Step 1000 帧"测量窗口，否则测量会被截断成 no-op。
+        /// 上限必须覆盖预热和后续 1000 个测量帧，避免把结束后的空调用计入测量。
         /// </summary>
         private const int MaxFrames = 1200;
 

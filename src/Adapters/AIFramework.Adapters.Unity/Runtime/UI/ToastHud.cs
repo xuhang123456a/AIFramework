@@ -10,7 +10,7 @@ namespace AIFramework.Adapters.Unity.Ui
     /// <para>
     /// <b>为什么不用协程</b>：协程在 <c>SetActive(false)</c> 时会被连同物体一起停掉，
     /// "文字还没到点就被关掉"这种 bug 只会出现在真机上；<see cref="Update"/> 里减一个 float 是零分配的，
-    /// 停止条件与显示状态严格一一对应（见 AGENTS.md 三·4 禁用协程的纪律）。
+    /// 停止条件与显示状态严格一一对应。
     /// </para>
     /// <para>
     /// <b>为什么不在 Update 里拼字符串</b>：每帧 <c>text = ...</c> 会触发 UGUI 重建（Canvas 重批 + 网格重建），

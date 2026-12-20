@@ -14,7 +14,7 @@ namespace AIFramework.Adapters.Unity.Ui
     /// <para>
     /// <b>为什么用 Update 里的状态机而不是协程</b>：同 <see cref="ToastHud"/> 的注释——协程会被
     /// <c>SetActive(false)</c> 静默打断，且异常难在无头测试里复现；这里只有"两个计时器 + 三个状态"，
-    /// 用 Update 反而更短、更可预测（AGENTS.md 三·4）。
+    /// 用 Update 反而更短、更可预测。
     /// </para>
     /// <para>
     /// <b>它不参与业务</b>：演示结束就停在 <see cref="Phase.Done"/>，不再碰任何 UI；

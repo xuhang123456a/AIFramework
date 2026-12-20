@@ -293,7 +293,7 @@ namespace UnityEngine
         public bool enabled = true;
 
         /// <summary>
-        /// 启动协程（形状桩）。框架已放开表现层协程（<c>AGENTS.md</c> §三.4），
+        /// 启动协程（形状桩）。Unity 表现层允许使用协程，
         /// 编译校验需要能识别 <c>StartCoroutine</c> 的调用形状。
         /// </summary>
         public Coroutine StartCoroutine(System.Collections.IEnumerator routine)
@@ -489,7 +489,7 @@ namespace UnityEngine
     }
 
     /// <summary>
-    /// 协程等待指令（形状桩）：框架已放开表现层协程（<c>AGENTS.md</c> §三.4），
+    /// 协程等待指令（形状桩）。Unity 表现层允许使用协程，
     /// 编译校验需要能识别 <c>yield return new WaitForSeconds(...)</c>。
     /// </summary>
     public class YieldInstruction

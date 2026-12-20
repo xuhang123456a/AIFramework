@@ -15,7 +15,7 @@ namespace AIFramework.Boot.AOT
     /// <summary>
     /// HybridCLR 热更程序集加载与反射启动器：
     /// 1. 优先读命令行 <c>-aifw-hot-update-dir</c> 本地调试补丁；
-    /// 2. 否则从 YooAsset 原生文件管线（失败回退 <c>StreamingAssets</c>）加载；
+    /// 2. 校验 YooAsset 热更包。校验失败时重启内置资源包，并读取母包的热更启动副本。
     /// 3. 注入全部裁剪后 AOT 元数据，再按拓扑序加载 6 个热更 DLL；
     /// 4. 最后反射调用 <c>AIFramework.Adapters.Unity.HotUpdateEntry.StartAsync</c> 移交控制权。
     /// </summary>

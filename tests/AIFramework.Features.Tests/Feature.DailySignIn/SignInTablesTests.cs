@@ -7,7 +7,7 @@ using Xunit;
 namespace AIFramework.Features.Tests.DailySignIn
 {
     /// <summary>
-    /// 子表加载校验（<c>Doc/03 §5.4</c>）：表缺失、长度不符、行数不符都必须显式抛异常，
+    /// 子表加载校验。表缺失、长度不符、行数不符都必须显式抛异常，
     /// 禁止静默按空表继续。
     /// </summary>
     public sealed class SignInTablesTests

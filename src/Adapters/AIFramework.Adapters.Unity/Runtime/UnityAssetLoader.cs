@@ -10,20 +10,9 @@ using UnityEngine.Networking;
 namespace AIFramework.Adapters.Unity
 {
     /// <summary>
-    /// 资源加载端口：把 key 当成 <c>Application.streamingAssetsPath</c> 下的相对路径直读字节。
-    /// <para>
-    /// <b>为什么只用它做打包期/开发期通道</b>：<c>StreamingAssets</c> 在编辑器与 PC/主机上是普通目录，
-    /// 但在 <b>Android 上它位于 APK 内部的 jar 里，不是文件系统路径</b>，必须经 UnityWebRequest 或
-    /// AssetBundle 才能读；iOS 同样不保证是普通文件。所以本类在真机上迟早要整体替换成
-    /// YooAsset / Addressables 实现——接口 <see cref="IAssetLoader"/> 不变，调用方一行都不用改。
-    /// </para>
-    /// <para>
-    /// 失败语义与 <see cref="UnityStoragePort"/> 刻意不同：资源缺失属于"打包/部署问题"，
-    /// 按契约直接抛 <see cref="FileNotFoundException"/> 在装配期炸出来，<b>绝不返回空数组兜底</b>。
-    /// </para>
-    /// <para>
-    /// 线程模型：单线程、无状态、无缓存，不做并发控制（真机替换实现后另说）。
-    /// </para>
+    /// 编辑器直接预览业务场景时，按相对于 <c>Application.streamingAssetsPath</c> 的路径读取字节。
+    /// 缺少文件时抛出 <see cref="FileNotFoundException"/>。发布包的资源运行时使用
+    /// YooAsset，不能在业务文件缺失时回退到本加载器。
     /// </summary>
     public sealed class UnityAssetLoader : IAssetLoader, IAsyncAssetLoader
     {
