@@ -1,33 +1,39 @@
 ﻿<#
 .SYNOPSIS
-    一条命令跑完 AIFramework 的验证流水线（五层闸门）。
+    一条命令跑完 AIFramework 的验证流水线（14 组闸门 + 切片归属/注册检查）。
 
 .DESCRIPTION
     按"越靠后越贵、越接近真机"的顺序执行，任一闸门失败立即停止并打印失败层：
 
-      1. 语言层        dotnet build AIFramework.Pure.sln   （0 警告 0 错误）
-      2. 纯逻辑测试    dotnet test  AIFramework.Pure.sln   （全部用例）
-      3. 生成物一致性  dotnet run --project tools/viewgen -- --all
-      4. 配置表一致性  pwsh tools/export-tables.ps1 -Check
-      5. 数值体检      dotnet run --project tools/tablecheck -- --tables tables
-      6. 本地化完整性  dotnet run --project tools/loccheck -- --tables tables
-      7. 运营排期      dotnet run --project tools/opcheck -- --tables tables
-      8. 波次节奏      dotnet run --project tools/wavecheck -- --tables tables
-      9. 本地化转换    dotnet run --project tools/locconvert -- --tables tables --check
-     10. 适配层形状    pwsh unity/tools/check-adapter-compile.ps1
-     11. 真 Unity      场景生成 + 装配校验 / EditMode / PlayMode（需 -Unity 开关）
+      1/14  语言层：dotnet build（0 警告 0 错误）
+            切片归属、依赖索引与双宿主注册一致性（slicetool check）
+      2/14  纯逻辑测试：dotnet test（含 TRX 逐切片命中校验）
+      3/14  生成物一致性：viewgen --all
+      4/14  配置表读取器一致性：tablegen --check-code
+      5/14  配置表一致性：Luban 导出比对
+      6/14  数值体检：tablecheck
+      7/14  本地化完整性：loccheck
+      8/14  运营排期：opcheck
+      9/14  波次节奏：wavecheck --check
+     10/14  本地化转换：locconvert --check
+     11/14  技能表：skillcheck --check
+     12/14  埋点契约：analyticscheck --check
+     13/14  适配层形状：check-adapter-compile
+     14/14a 真 Unity：场景生成 + 装配校验（需 -Unity，结果回写来源工程）
+     14/14b 真 Unity：EditMode 测试（需 -Unity 且未指定 -SkipUnityTests）
+     14/14c 真 Unity：PlayMode 测试（需 -Unity 且未指定 -SkipUnityTests）
 
-    第 11 层跑在临时副本工程里（robocopy /MIR + 保留 Library），不影响正在使用的编辑器。
+    第 14 组跑在临时副本工程里（robocopy /MIR + 保留 Library），场景生成结果会回写来源工程。
     用户开着 Unity 编辑器时也能跑，但**单机同一时间只应有一个 Unity batchmode**。
 
 .NOTES
-    - 默认不跑第 11 层（秒级反馈）；发布前用 `-Unity` 跑全量。
+    - 默认只跑离线闸门（第 1～13 组）；发布或涉及 Unity 改动时加 `-Unity`。
     - 依赖已安装的 Unity 6000.3.21f1（可用 -UnityPath 覆盖）。
 
 .EXAMPLE
     pwsh tools/verify-all.ps1
     pwsh tools/verify-all.ps1 -Unity
-    pwsh tools/verify-all.ps1 -Unity -PlayModeOnly:$false
+    pwsh tools/verify-all.ps1 -Unity -SkipUnityTests
 #>
 [CmdletBinding()]
 param(
