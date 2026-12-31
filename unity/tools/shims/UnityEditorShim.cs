@@ -68,9 +68,19 @@ namespace UnityEditor
         Android = 7,
     }
 
+    /// <summary>HTTP 明文策略（形状桩）。</summary>
+    public enum InsecureHttpOption
+    {
+        NotAllowed = 0,
+        DevelopmentOnly = 1,
+        AlwaysAllowed = 2,
+    }
+
     /// <summary>项目设置（形状桩）。</summary>
     public static class PlayerSettings
     {
+        public static InsecureHttpOption insecureHttpOption;
+
         public static class Android
         {
             public static AndroidArchitecture targetArchitectures;

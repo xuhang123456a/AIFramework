@@ -803,6 +803,12 @@ namespace UnityEngine
     {
         public static bool isPlaying => true;
         public static NetworkReachability internetReachability => NetworkReachability.ReachableViaLocalAreaNetwork;
+        public delegate void LowMemoryCallback();
+        public static event LowMemoryCallback? lowMemory
+        {
+            add { }
+            remove { }
+        }
         public static bool CanStreamedLevelBeLoaded(string sceneName) => true;
         public static RuntimePlatform platform = RuntimePlatform.WindowsPlayer;
 

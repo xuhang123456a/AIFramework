@@ -91,6 +91,11 @@ namespace AIFramework.Demo.Editor
             ScriptingImplementation previousBackend = PlayerSettings.GetScriptingBackend(namedTarget);
             bool previousBuildAppBundle = EditorUserBuildSettings.buildAppBundle;
             AndroidArchitecture previousAndroidArchitectures = PlayerSettings.Android.targetArchitectures;
+            InsecureHttpOption previousInsecureHttp = PlayerSettings.insecureHttpOption;
+            bool allowCleartext = string.Equals(
+                Environment.GetEnvironmentVariable("AIFW_ALLOW_CLEARTEXT_HTTP"),
+                "1",
+                StringComparison.Ordinal);
 #if UNITY_EDITOR_WIN
             bool previousCreateSolution = UnityEditor.WindowsStandalone.UserBuildSettings.createSolution;
 #endif
@@ -104,6 +109,11 @@ namespace AIFramework.Demo.Editor
                     // Android 母包固定 ARM64 + APK（非 AAB），与 HotUpdateTarget.AndroidArm64 对齐。
                     PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
                     EditorUserBuildSettings.buildAppBundle = false;
+                    if (allowCleartext)
+                    {
+                        PlayerSettings.insecureHttpOption = InsecureHttpOption.AlwaysAllowed;
+                        Debug.Log("[Build] Android 本地回环尖峰已临时启用 InsecureHttpOption.AlwaysAllowed（出包后恢复）。");
+                    }
                 }
 #if UNITY_EDITOR_WIN
                 if (target == BuildTarget.StandaloneWindows64)
@@ -123,6 +133,7 @@ namespace AIFramework.Demo.Editor
 #endif
                 if (target == BuildTarget.Android)
                 {
+                    PlayerSettings.insecureHttpOption = previousInsecureHttp;
                     EditorUserBuildSettings.buildAppBundle = previousBuildAppBundle;
                     PlayerSettings.Android.targetArchitectures = previousAndroidArchitectures;
                 }

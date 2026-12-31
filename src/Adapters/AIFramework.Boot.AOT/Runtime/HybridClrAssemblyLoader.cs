@@ -112,7 +112,7 @@ namespace AIFramework.Boot.AOT
             string resolvedNextScene = string.IsNullOrWhiteSpace(nextScene) ? "LobbyScene" : nextScene.Trim();
 
 #if ENABLE_IL2CPP && !UNITY_EDITOR
-            string[] arguments = Environment.GetCommandLineArgs();
+            string[] arguments = BootController.ResolveBootArguments();
             bool forceBuiltinOnly = context.ForceBuiltinOnly || Array.IndexOf(arguments, NoHotUpdateArg) >= 0;
             bool simulateActivationCrash = Array.IndexOf(arguments, SimulateActivationCrashArg) >= 0;
             string? overrideDirectory = ResolveOverrideDirectory(arguments) ?? context.OverrideDirectory;

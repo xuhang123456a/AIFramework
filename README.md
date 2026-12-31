@@ -2,10 +2,10 @@
 
 面向 AI 协作的 Unity 游戏开发框架。玩法规则用纯 C# 编写，可在命令行验证。Unity 负责装配、输入和表现，HybridCLR 加载热更代码，YooAsset 分发业务资源。
 
-**当前处于框架底座研发期（研发期直接重构，不背历史兼容包袱；首个真机目标平台为 Android）。** 仓库目前同时包含三层内容：
-- **框架核心原语**：`Contracts`、`Core`、`Kernel.*`、`Analyzer` 与切片/代码生成工具链。
+**框架底座轨（`06A`～`07C`）已全部落地并达成底座冻结线（首个真机目标平台为 Android，已完成真机尖峰验证）。** 仓库目前同时包含三层内容：
+- **框架核心原语**：`Contracts`、`Core`、`Kernel.*`、`Analyzer` 与切片/代码生成工具链（含 `07A` 关联诊断脱敏与 `07B` 最小受治理 HTTP 传输层）。
 - **Unity 适配与演示应用**：已在 `06A` 同程序集内拆清通用 `AIFrameworkUnityHost` 适配原语与 `AIFrameworkDemoCompositionRoot` 演示组合根；`AIFrameworkApp.EnsureMinimalHost` 支持零 Demo 依赖启动，竞技场奖励结算由 `ArenaDemoSettlement` 独立编排。
-- **演示样例与离线桩**：全仓现有 18 个 `Feature.*` 切片（含竞技场、抽卡及 11 个 Unity 侧示例模块）以及位于 `Kernel.Turn` 的扫雷样例，均用于验证框架能力，不属于底座公共承诺；云存档已具备纯逻辑同步底座（`CloudSaveSyncClient`），但生产 HTTP 传输尚未实现，账号、云存档适配、IAP、社交、推送与排行榜当前均为本地离线模拟实现。
+- **演示样例与离线桩**：全仓现有 18 个 `Feature.*` 切片（含竞技场、抽卡及 11 个 Unity 侧示例模块）以及位于 `Kernel.Turn` 的扫雷样例，均用于验证框架能力，不属于底座公共承诺；云存档已具备纯逻辑同步底座（`CloudSaveSyncClient`），具体产品后端对账与账号/IAP/社交/推送/排行榜 SDK 均按产品触发轨（`P1`/`P3`）接入，当前默认提供本地离线模拟实现。
 
 | 引用 | 用途 |
 | --- | --- |
@@ -26,7 +26,7 @@ pwsh tools/verify-all.ps1
 pwsh tools/verify-all.ps1 -Unity
 ```
 
-Unity 工程说明见 [unity/README.md](unity/README.md)。早期 Windows 验证阶段曾用 IL2CPP 原母包验证过本地 HTTP 差异更新及回退内置包，**不代表当前 HEAD 或 Android 真机已完成发布验证**；详见 [资源与热更新规范](Doc/05_资源与热更新规范.md) 和 [测试与验收规范](Doc/06_测试与验收规范.md)。
+Unity 工程说明见 [unity/README.md](unity/README.md)。Android ARM64 真机 9 场景技术风险尖峰（[verify-07c-android-device.ps1](tools/verify-07c-android-device.ps1)）已在当前 `07C` AOT 母包通过；Windows64 IL2CPP 10 场景故障矩阵（[verify-06b-patch-matrix.ps1](tools/verify-06b-patch-matrix.ps1)）在 `06B-2` 基线（commit `de65e23`）通过，本轮 `07C` AOT 改动后尚未在 Windows 侧重跑；多机型兼容矩阵与正式商店提审属产品触发轨 `P5`，详见 [资源与热更新规范](Doc/05_资源与热更新规范.md) 和 [测试与验收规范](Doc/06_测试与验收规范.md)。
 
 ## 定位代码和规范
 

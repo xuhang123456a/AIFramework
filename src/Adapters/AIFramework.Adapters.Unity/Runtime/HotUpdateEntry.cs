@@ -1,11 +1,18 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using AIFramework.Adapters.Unity.Assets;
+using AIFramework.Adapters.Unity.Http;
 using AIFramework.Contracts.Cqe;
 using AIFramework.Contracts.Gameplay;
+using AIFramework.Contracts.Meta;
+using AIFramework.Contracts.Services;
 using AIFramework.Core.Cqe;
+using AIFramework.Core.Services;
 using UnityEngine;
 
 namespace AIFramework.Adapters.Unity
@@ -80,6 +87,18 @@ namespace AIFramework.Adapters.Unity
 
             Debug.Log("[HotUpdate] 启动完成 " + Describe() + " → " + target
                 + "（YooAsset=" + useYooAsset + ", SceneLoaded=" + loaded + "）");
+
+            string[] probeArgs = ReadProbeArguments();
+            if (HasFlag(probeArgs, "-aifw-storage-probe"))
+            {
+                MobileLifecycleMonitor.RunStoragePermissionProbe();
+            }
+
+            string? httpProbeUrl = ReadFlagValue(probeArgs, "-aifw-http-probe-url");
+            if (!string.IsNullOrWhiteSpace(httpProbeUrl))
+            {
+                await RunHttpSpikeProbeSafeAsync(host, httpProbeUrl!, cancellationToken);
+            }
         }
 
         private static void EnsureQualityTierAdapter()
@@ -87,6 +106,152 @@ namespace AIFramework.Adapters.Unity
             var runtimeRoot = new GameObject("AIFramework.QualityTierRuntime");
             UnityEngine.Object.DontDestroyOnLoad(runtimeRoot);
             runtimeRoot.AddComponent<QualityTierAutoAdapter>();
+            runtimeRoot.AddComponent<MobileLifecycleMonitor>();
+        }
+
+        /// <summary>
+        /// 汇总命令行与可选的 <c>persistentDataPath/aifw-boot/v1/boot-args.txt</c> 参数（空格/制表符分 token，不支持含空格值；
+        /// 与 <c>BootController.ResolveBootArguments</c> 保持相同拆分与 <c>#</c> 注释约定）。
+        /// </summary>
+        private static string[] ReadProbeArguments()
+        {
+            var tokens = new List<string>(Environment.GetCommandLineArgs());
+            string persistentRoot = Application.persistentDataPath;
+            if (string.IsNullOrWhiteSpace(persistentRoot))
+            {
+                return tokens.ToArray();
+            }
+
+            string argsFile = Path.Combine(persistentRoot, "aifw-boot", "v1", "boot-args.txt");
+            if (!File.Exists(argsFile))
+            {
+                return tokens.ToArray();
+            }
+
+            try
+            {
+                string[] lines = File.ReadAllLines(argsFile);
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    string line = lines[i].Trim();
+                    if (line.Length == 0 || line[0] == '#') continue;
+                    tokens.AddRange(line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries));
+                }
+            }
+            catch (Exception)
+            {
+                // 探针参数文件读取失败静默忽略，绝不阻断正常启动。
+            }
+
+            return tokens.ToArray();
+        }
+
+        private static bool HasFlag(string[] args, string flag)
+        {
+            return Array.IndexOf(args, flag) >= 0;
+        }
+
+        private static string? ReadFlagValue(string[] args, string flag)
+        {
+            int index = Array.IndexOf(args, flag);
+            if (index >= 0 && index + 1 < args.Length && !string.IsNullOrWhiteSpace(args[index + 1]))
+            {
+                return args[index + 1].Trim();
+            }
+
+            return null;
+        }
+
+        private static async Task RunHttpSpikeProbeSafeAsync(
+            AIFrameworkUnityHost host,
+            string baseUrl,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                await RunHttpSpikeProbeAsync(host, baseUrl, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[AIFramework/HttpProbe] 探针执行异常（不影响已提交的启动结果）：" + ex.GetType().Name + ": " + ex.Message);
+                Debug.Log("[AIFramework/HttpProbe] RESULT retryOk=False retryStatus=0 retryAttempts=0 oversizeKind=Unknown oversizeBodyLen=0 redacted=False chainCount=0 cid=error");
+            }
+        }
+
+        private static async Task RunHttpSpikeProbeAsync(
+            AIFrameworkUnityHost host,
+            string baseUrl,
+            CancellationToken cancellationToken)
+        {
+            var raw = new UnityWebRequestRawTransport(baseUrl, host.Time);
+            var transport = new GovernedHttpTransport(
+                raw,
+                host.Time,
+                host.Correlation,
+                host.Diagnostics,
+                connectivity: new UnityConnectivityProbe(),
+                baseBackoffMs: 100,
+                maxBackoffMs: 500);
+
+            CorrelationId cid = host.Correlation.NextId("android-spike");
+            using (host.Correlation.BeginScope(cid))
+            {
+                HttpTransportResponse retryRes = await transport.SendAsync(new HttpTransportRequest(
+                    HttpMethodKind.Post,
+                    "/probe/retry",
+                    headers: new[] { new HttpHeader("Authorization", "Bearer android-secret-token-07c") },
+                    body: Encoding.UTF8.GetBytes("{\"probe\":true}"),
+                    contentType: "application/json",
+                    timeoutMs: 5000,
+                    idempotencyKey: new OperationId("android-spike:1"),
+                    maxRetries: 2), cancellationToken);
+
+                HttpTransportResponse oversizeRes = await transport.SendAsync(new HttpTransportRequest(
+                    HttpMethodKind.Get,
+                    "/probe/oversize",
+                    timeoutMs: 5000,
+                    maxResponseBytes: 64,
+                    maxRetries: 0), cancellationToken);
+
+                // 主动向 07A 诊断日志写入一条带测试伪凭据的条目，实际验证真机环境下 PrivacyRedactor 脱敏生效。
+                host.Diagnostics.Log(
+                    DiagnosticLogLevel.Info,
+                    "http",
+                    "http.probe",
+                    "Authorization: Bearer android-secret-token-07c",
+                    cid);
+
+                IReadOnlyList<DiagnosticLogEntry> chain = host.Diagnostics.ExportByCorrelation(cid);
+                bool sawRedacted = false;
+                bool leakedRawSecret = false;
+                for (int i = 0; i < chain.Count; i++)
+                {
+                    string message = chain[i].Message ?? string.Empty;
+                    if (message.IndexOf("[REDACTED]", StringComparison.Ordinal) >= 0)
+                    {
+                        sawRedacted = true;
+                    }
+
+                    if (message.IndexOf("android-secret-token-07c", StringComparison.Ordinal) >= 0)
+                    {
+                        leakedRawSecret = true;
+                    }
+                }
+
+                bool redacted = chain.Count > 0 && sawRedacted && !leakedRawSecret;
+                Debug.Log("[AIFramework/HttpProbe] RESULT retryOk=" + retryRes.IsSuccess
+                    + " retryStatus=" + retryRes.StatusCode
+                    + " retryAttempts=" + retryRes.AttemptCount
+                    + " oversizeKind=" + oversizeRes.ErrorKind
+                    + " oversizeBodyLen=" + oversizeRes.Body.Length
+                    + " redacted=" + redacted
+                    + " chainCount=" + chain.Count
+                    + " cid=" + cid.Value);
+            }
         }
 
         private readonly struct SelfCheckEvent : IEvent

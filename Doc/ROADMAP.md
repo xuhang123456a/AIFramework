@@ -1,8 +1,8 @@
 # 框架研发路线图
 
-**下一批为 `07C`（Android 真机技术风险尖峰）。** 路线分为**轨 1（框架底座必做轨）**和**轨 2（产品触发轨）**。底座冻结前不批量实现玩法或内容切片；研发期发现公共契约或宿主边界问题**直接重构，不做双轨兼容**。这里的候选方案不自动授予修改公共契约的权限，修改 `Contracts` 前仍须按 [AGENTS.md](../AGENTS.md) 评审确认。
+**轨 1（框架底座必做轨 `06A`～`07C`）已全部落地并达成底座冻结线；可据此接入首个 Android 商业项目，后续按产品需求进入轨 2（`P1`～`P5`）。** 路线分为**轨 1（框架底座必做轨）**和**轨 2（产品触发轨）**。底座冻结前不批量实现玩法或内容切片；研发期发现公共契约或宿主边界问题**直接重构，不做双轨兼容**。这里的候选方案不自动授予修改公共契约的权限，修改 `Contracts` 前仍须按 [AGENTS.md](../AGENTS.md) 评审确认。
 
-## 已落地的基础（01～07B）
+## 已落地的基础（01～07C）
 
 | 批次 | 当前结果 | 证据 |
 | --- | --- | --- |
@@ -17,6 +17,7 @@
 | 06B | `06B-1` 与 `06B-2` 全部落地：极薄并行/故障注入/1-10-100 扩展实证、防变砖两阶段启动协议 v2、Windows64/Android 显式多平台构建、10 组 Windows64 真实 IL2CPP Player 故障矩阵与真实 Android ARM64 IL2CPP APK/补丁校验 | [扩展实证脚本](../tools/verify-06b-scale.ps1)、[防变砖守卫](../src/Adapters/AIFramework.Boot.AOT/Runtime/BootHealthGuard.cs)、[多平台构建](../unity/tools/build-player.ps1)、[补丁矩阵脚本](../tools/verify-06b-patch-matrix.ps1) |
 | 07A | 最小关联诊断与日志落地：`CorrelationId`/`ICorrelationContext`/`IDiagnosticLogger`、`PrivacyRedactor` 脱敏、定长环形缓冲、错误聚合关联及 Unity/Console 全链路接线 | [诊断契约](../src/AIFramework.Contracts/Services/DiagnosticsContracts.cs)、[环形日志](../src/AIFramework.Core/Services/StructuredDiagnosticLogger.cs)、[隐私脱敏](../src/AIFramework.Core/Services/PrivacyRedactor.cs)、[关联测试](../tests/AIFramework.Core.Tests/Services/DiagnosticsCorrelationTests.cs) |
 | 07B | 最小 HTTP 传输与请求治理落地：`IHttpTransport`/`IHttpRawTransport`、`GovernedHttpTransport`（超时/退避重试/幂等键复用/401 单次刷新/响应上限/取消/脱敏）、Console `HttpClient` 与 Unity `UnityWebRequest` 实现及本地 TCP 故障注入测试 | [HTTP 契约](../src/AIFramework.Contracts/Services/HttpTransportContracts.cs)、[治理层](../src/AIFramework.Core/Services/GovernedHttpTransport.cs)、[Console 实现](../src/Adapters/AIFramework.Adapters.Console/Http/HttpClientRawTransport.cs)、[Unity 实现](../src/Adapters/AIFramework.Adapters.Unity/Runtime/Http/UnityWebRequestRawTransport.cs)、[故障注入测试](../tests/AIFramework.Adapters.Tests/HttpTransportFaultTests.cs) |
+| 07C | Android 真机技术风险尖峰通过（Xiaomi `2407FRK8EC` / Android 17 API 37 / `arm64-v8a`）：9/9 真机场景全绿，验证 AOT+6 段 HybridCLR、YooAsset 远端补丁/503 回退/崩溃隔离与 `0.2.2` 恢复、`07B` 真实 HTTP 治理与流式截断、前后台/`lowMemory`/存储权限，并回修 HybridCLR 热更层隐藏 `ACCESS_NETWORK_STATE` 的 AOT 权限缺陷 | [真机验收脚本](../tools/verify-07c-android-device.ps1)、[启动控制器](../src/Adapters/AIFramework.Boot.AOT/Runtime/BootController.cs)、[移动生命周期监控](../src/Adapters/AIFramework.Adapters.Unity/Runtime/MobileLifecycleMonitor.cs) |
 
 Tag `unity-stable-baseline`（`3fc6c8d`）保留历史 Windows 热更新对照；早期 Windows 验证阶段曾用原母包验证过本地 HTTP `0.2.3` 补丁、六个热更程序集加载与内置包回退，仅代表当时 Windows 验证环境。
 
@@ -59,18 +60,22 @@ Tag `unity-stable-baseline`（`3fc6c8d`）保留历史 Windows 热更新对照�
 - **退出证据**：[GovernedHttpTransportTests](../tests/AIFramework.Core.Tests/Services/GovernedHttpTransportTests.cs) 与本地回环 TCP 故障注入服务器测试 [HttpTransportFaultTests](../tests/AIFramework.Adapters.Tests/HttpTransportFaultTests.cs) 全绿，实测覆盖 401 单次刷新、403/409 不重试、5xx/超时退避重试复用同一幂等键与 `CorrelationId`、无幂等键 POST 不重试、响应体超限拦截、TCP 半截响应拒绝、取消立即停止与敏感头脱敏。
 - **可推翻条件**：若首个产品需要长连接推送/弱网双工，则在 `07B` 完成后按协议需求追加 WebSocket 传输端口，不提前做大而全协议栈。
 
-### 07C Android 技术风险尖峰（首个目标真机前置验证）
+### 07C Android 技术风险尖峰（已落地）
 
-- **进入条件**：`06B` 热更启动协议就绪（解除原 08 与 11 的逆序依赖）；其中“最小 HTTP 请求联通”验收项需等待 `07B` 最小传输实现就绪。
-- **核心任务**：固定最小 Android IL2CPP 母包与 HybridCLR 裁剪元数据，在真实 Android 设备验证：AOT + 六段热更程序集加载、YooAsset 远端补丁下载与断网回退内置包、坏补丁下次启动恢复、最小 HTTP 请求联通、以及前后台切换/低内存/目录权限等移动生命周期基础表现。
-- **退出证据**：记录真机型号、Android 版本、母包哈希、裁剪元数据哈希、资源与代码版本、内存与启动采样及故障恢复实测日志。
-- **可推翻条件**：若尖峰暴露 HybridCLR 泛型裁剪、Unity 包体或移动存储权限限制，优先回修底座再宣布底座冻结。
+- **进入条件**：`06B` 热更启动协议就绪（解除原 08 与 11 的逆序依赖）；其中“最小 HTTP 请求联通”验收项等待 `07B` 最小传输实现就绪。
+- **核心任务（已落地）**：固定 Android ARM64 IL2CPP 母包（`motherId=mother-androidarm64-1bcce4c3a65f`，`aotDigest=1BCCE4C3A65F7EBB1717CB43EEA89EDC14DDE56EBAFE7EFE81C957BD05BEB0DE`，APK SHA-256 `ff8c753d2a887506752c870649e2bb3e292dd9af52ce691e5dd52363389c7ebe`，内置版本 `0.2.0`），在真机 **Xiaomi `2407FRK8EC`（Android 17 / API 37 / `arm64-v8a`）** 经 [verify-07c-android-device.ps1](../tools/verify-07c-android-device.ps1) 完成 9/9 真机场景实测：
+  - `A0` 权限审计：`android.permission.INTERNET` 与 `android.permission.ACCESS_NETWORK_STATE` 均已授予；
+  - `A1` 与 `A1-Life`：离线冷启 `3.41s` 进入 `LobbyScene`（`jar:file://` 锚点 + 6 段 HybridCLR 热更 DLL + `STORAGE_PROBE ok=True`），`dumpsys meminfo` 采样 `TOTAL PSS 249,058 KB / Native Heap 21,667 KB`；前后台切换（`PAUSE paused=True/False`）与 `am send-trim-memory RUNNING_LOW` 触发 `Application.lowMemory` 回调且进程存活（PID 不变、零崩溃）；
+  - `A2`：YooAsset 远端补丁 `0.2.1` 下载激活，并经 `adb reverse` 实测 `07B` `UnityWebRequestRawTransport` + `GovernedHttpTransport`（503 退避重试复用同一 `Idempotency-Key` 与 `X-Correlation-Id`、流式 `BoundedDownloadHandler` 在 ARM64 HybridCLR 下拦截超限响应返回 `ResponseTooLarge` 且 0 字节、敏感 `Authorization` 头在 `07A` 诊断链中完全脱敏）；
+  - `A3` 与 `A4a`～`A4d`：远端 503 自动回退内置 `0.2.0`；激活崩溃留存 `Pending` → 下次冷启动 0 HTTP 强制内置并隔离 `0.2.1` → 再次启动命中 `QUARANTINED_SKIP`（0 `.bundle` 下载）→ 发版 `0.2.2` 解除停更并完成 Android 文件系统多次 `File.Replace` 账本替换。
+- **真机暴露并回修的底座缺陷**：首轮真机实测暴露 `Application.internetReachability` 仅存在于热更程序集 `AIFramework.Adapters.Unity.dll` 时，Unity Android 清单生成器不会注入 `ACCESS_NETWORK_STATE` 权限，导致真机联网状态下 `UnityConnectivityProbe` 恒判 `Offline`。已在 `Boot.AOT` 的 [BootController](../src/Adapters/AIFramework.Boot.AOT/Runtime/BootController.cs) 冷启动路径显式读取 `Application.internetReachability`（自动触发权限声明），并在 `A0` 权限审计中固化防回归；本次 AOT 改动已同步重打 Android 母包与补丁并复测全绿。
+- **退出证据**：真机自动化验收脚本 [verify-07c-android-device.ps1](../tools/verify-07c-android-device.ps1)（9/9 PASS）与完整运行报告（本机落盘 `artifacts/reports/07C-android-device-report.md`，`artifacts/` 默认不入库）。
 
-### 底座冻结门禁（轨 1 全部完成的判定标准）
+### 底座冻结门禁（轨 1 已达成）
 
 1. `06A`～`07C` 每一项退出证据均已落盘并可复核；
 2. 根目录 `pwsh tools/verify-all.ps1 -Unity` 零错误、零代码警告、全量通过；
-3. `07C` Android 真机尖峰全部验证项通过且无未决阻断缺陷。
+3. `07C` Android 真机尖峰 9/9 验证项全部通过且暴露缺陷已回修并复测通过。
 
 ---
 

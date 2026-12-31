@@ -98,7 +98,8 @@ namespace AIFramework.Boot.AOT
                 : packageName.Trim();
 
             // ---- 冷启动第一步：在任何 YooAsset 网络请求之前完成健康账本裁决 ----
-            string healthDirectory = ReadArgValue(Environment.GetCommandLineArgs(), HealthDirArg)
+            string[] bootArgs = ResolveBootArguments();
+            string healthDirectory = ReadArgValue(bootArgs, HealthDirArg)
                 ?? Path.Combine(Application.persistentDataPath, "aifw-boot", "v1", "health");
             var store = new BootHealthStore(healthDirectory);
             IDisposable bootLock;
@@ -184,6 +185,9 @@ namespace AIFramework.Boot.AOT
                 }
             }
 
+            // 在 AOT 层显式读取 Application.internetReachability，确保 Unity Android 清单生成器自动声明
+            // android.permission.ACCESS_NETWORK_STATE（热更 DLL 内的引用不会被母包构建期扫描到）。
+            NetworkReachability reachability = Application.internetReachability;
             Debug.Log(LogPrefix + "冷启动裁决 reason=" + decision.Reason
                 + ", forceBuiltinOnly=" + decision.ForceBuiltinOnly
                 + ", ledgerChanged=" + decision.LedgerChanged
@@ -191,7 +195,8 @@ namespace AIFramework.Boot.AOT
                     ? string.Empty
                     : ", quarantinedVersion=" + decision.QuarantinedVersion)
                 + ", quarantined=" + ledger.Quarantined.Count
-                + ", corrupted=" + loadResult.Corrupted);
+                + ", corrupted=" + loadResult.Corrupted
+                + ", reachability=" + reachability);
 
             YooAssetBootConfig config = BuildBootConfig();
             if (decision.ForceBuiltinOnly && YooAssetPatchPipeline.ResolvePlayMode(config) == EPlayMode.HostPlayMode)
@@ -368,7 +373,7 @@ namespace AIFramework.Boot.AOT
 
         private YooAssetBootConfig BuildBootConfig()
         {
-            string[] args = Environment.GetCommandLineArgs();
+            string[] args = ResolveBootArguments();
             if (Array.IndexOf(args, NoHotUpdateArg) >= 0)
             {
                 return new YooAssetBootConfig { PlayMode = BootPlayMode.Offline, PackageName = packageName };
@@ -396,6 +401,49 @@ namespace AIFramework.Boot.AOT
                 HostServerUrl = resolvedHost,
                 FallbackHostServerUrl = resolvedFallback
             };
+        }
+
+        internal static string[] ResolveBootArguments()
+        {
+            string[] cliArgs = Environment.GetCommandLineArgs();
+            string persistentRoot = Application.persistentDataPath;
+            if (string.IsNullOrWhiteSpace(persistentRoot))
+            {
+                return cliArgs;
+            }
+
+            string argsFile = Path.Combine(persistentRoot, "aifw-boot", "v1", "boot-args.txt");
+            if (!File.Exists(argsFile))
+            {
+                return cliArgs;
+            }
+
+            try
+            {
+                string[] lines = File.ReadAllLines(argsFile);
+                var combined = new System.Collections.Generic.List<string>(cliArgs.Length + lines.Length * 2);
+                combined.AddRange(cliArgs);
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    string line = lines[i].Trim();
+                    if (line.Length == 0 || line[0] == '#')
+                    {
+                        continue;
+                    }
+
+                    string[] parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                    for (int j = 0; j < parts.Length; j++)
+                    {
+                        combined.Add(parts[j]);
+                    }
+                }
+
+                return combined.ToArray();
+            }
+            catch (Exception)
+            {
+                return cliArgs;
+            }
         }
 
         private static string? ReadArgValue(string[] args, string flag)

@@ -39,7 +39,8 @@ param(
     [switch]$MotherOnly,
     [switch]$PatchOnly,
     [switch]$YooPatch,
-    [string]$PackageVersion = ''
+    [string]$PackageVersion = '',
+    [switch]$AllowCleartextHttp
 )
 
 $ErrorActionPreference = 'Stop'
@@ -209,8 +210,12 @@ $arguments = @('-batchmode', '-nographics', '-quit', '-buildTarget', $targetInfo
 $prevVersion = $env:AIFW_PACKAGE_VERSION
 $prevBuildTarget = $env:AIFW_BUILD_TARGET
 $prevJavaToolOptions = $env:JAVA_TOOL_OPTIONS
+$prevAllowCleartext = $env:AIFW_ALLOW_CLEARTEXT_HTTP
 try {
     $env:AIFW_BUILD_TARGET = $Target
+    if ($AllowCleartextHttp) {
+        $env:AIFW_ALLOW_CLEARTEXT_HTTP = '1'
+    }
     if (-not [string]::IsNullOrWhiteSpace($PackageVersion)) {
         $env:AIFW_PACKAGE_VERSION = $PackageVersion.Trim()
     }
@@ -236,6 +241,7 @@ try {
     $env:AIFW_PACKAGE_VERSION = $prevVersion
     $env:AIFW_BUILD_TARGET = $prevBuildTarget
     $env:JAVA_TOOL_OPTIONS = $prevJavaToolOptions
+    $env:AIFW_ALLOW_CLEARTEXT_HTTP = $prevAllowCleartext
 }
 
 $hasLog = Test-Path -LiteralPath $logPath -PathType Leaf
