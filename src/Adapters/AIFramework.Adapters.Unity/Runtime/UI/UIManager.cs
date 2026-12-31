@@ -9,7 +9,7 @@ using UnityEngine;
 namespace AIFramework.Adapters.Unity.Ui
 {
     /// <summary>
-    /// 轻量 UI 窗口栈管理器：基于 <see cref="IUnityAssetProvider"/>（YooAsset / Resources）
+    /// 轻量 UI 窗口栈管理器：基于 <see cref="IUnityAssetProvider"/>
     /// 异步加载预制体并按 <see cref="UiLayerKind"/> 分层排序，统一管理打开、关闭、栈顶回退与释放。
     /// <para>
     /// 设计边界：保持薄胶水定位（不做重型相机遮挡或复杂生命周期状态机），
@@ -22,6 +22,7 @@ namespace AIFramework.Adapters.Unity.Ui
         private readonly Transform? _root;
         private readonly List<PanelEntry> _stack = new List<PanelEntry>();
         private bool _disposed;
+        private ulong _generation;
 
         /// <summary>构造窗口管理器。</summary>
         /// <param name="assets">Unity 预制体资源提供器。</param>
@@ -58,12 +59,16 @@ namespace AIFramework.Adapters.Unity.Ui
                 throw new ArgumentException("UI asset key cannot be empty.", nameof(assetKey));
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
+            ulong generation = _generation;
             GameObject instance = await _assets.InstantiateAsync(assetKey.Trim(), _root, cancellationToken);
-            if (_disposed || cancellationToken.IsCancellationRequested)
+            if (_disposed || cancellationToken.IsCancellationRequested || generation != _generation ||
+                (!ReferenceEquals(_root, null) && _root == null))
             {
                 _assets.Release(instance);
                 cancellationToken.ThrowIfCancellationRequested();
-                throw new ObjectDisposedException(nameof(UIManager));
+                if (_disposed) throw new ObjectDisposedException(nameof(UIManager));
+                throw new OperationCanceledException("窗口加载期间已关闭所有窗口或父节点已销毁。");
             }
 
             TPanel? panel = instance.GetComponent<TPanel>();
@@ -116,15 +121,31 @@ namespace AIFramework.Adapters.Unity.Ui
             return true;
         }
 
-        /// <summary>按后进先出顺序关闭并释放所有窗口。</summary>
+        /// <summary>使在途打开请求失效，按后进先出释放调用时已打开的窗口。</summary>
         public void CloseAll()
         {
-            for (int i = _stack.Count - 1; i >= 0; i--)
+            _generation++;
+            if (_stack.Count == 0) return;
+            // 释放回调可能再次关闭或打开窗口。先移交旧栈，避免误操作下一批窗口。
+            PanelEntry[] closing = _stack.ToArray();
+            _stack.Clear();
+            List<Exception>? errors = null;
+            for (int i = closing.Length - 1; i >= 0; i--)
             {
-                _assets.Release(_stack[i].Instance);
+                try
+                {
+                    _assets.Release(closing[i].Instance);
+                }
+                catch (Exception error)
+                {
+                    (errors ??= new List<Exception>()).Add(error);
+                }
             }
 
-            _stack.Clear();
+            if (errors == null) return;
+            if (errors.Count == 1)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(errors[0]).Throw();
+            throw new AggregateException(errors);
         }
 
         /// <summary>释放管理器并关闭所有窗口；重复调用安全。</summary>
