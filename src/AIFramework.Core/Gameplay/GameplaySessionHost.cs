@@ -22,6 +22,7 @@ namespace AIFramework.Core.Gameplay
         private readonly IDiagnosticLogger? _diagnostics;
         private readonly uint _hostScopeId;
         private IGameplaySession? _session;
+        private bool _creating;
         private GameplayCartridgeId? _currentCartridgeId;
         private GameSessionId _currentSessionId;
         private int _nextSessionSequence;
@@ -233,6 +234,8 @@ namespace AIFramework.Core.Gameplay
         private IGameplaySession BeginUnlocked(in GameplaySessionRequest request)
         {
             if (_disposed) throw new ObjectDisposedException(nameof(GameplaySessionHost));
+            // lock 允许同线程重入。工厂完成前不能再向同一宿主申请会话。
+            if (_creating) throw new InvalidOperationException("Gameplay session creation is already in progress.");
             if (_session != null)
             {
                 throw new InvalidOperationException(
@@ -253,7 +256,18 @@ namespace AIFramework.Core.Gameplay
                 in init,
                 request.Payload,
                 sessionId);
-            IGameplaySession session = _registry.Create(in effectiveRequest);
+            IGameplaySession session;
+            _creating = true;
+            try
+            {
+                session = _registry.Create(in effectiveRequest)
+                    ?? throw new InvalidOperationException("Registry returned no session for " + request.CartridgeId.Value);
+                if (_disposed) throw new ObjectDisposedException(nameof(GameplaySessionHost));
+            }
+            finally
+            {
+                _creating = false;
+            }
 
             _session = session;
             _currentCartridgeId = request.CartridgeId;

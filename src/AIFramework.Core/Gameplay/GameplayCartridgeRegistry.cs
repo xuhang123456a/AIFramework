@@ -79,7 +79,7 @@ namespace AIFramework.Core.Gameplay
 
             if (_creators.TryGetValue(request.CartridgeId, out GameplaySessionCreator? creator))
             {
-                session = creator(in request);
+                session = CreateChecked(creator, in request);
                 return true;
             }
 
@@ -97,10 +97,16 @@ namespace AIFramework.Core.Gameplay
 
             if (_creators.TryGetValue(request.CartridgeId, out GameplaySessionCreator? creator))
             {
-                return creator(in request);
+                return CreateChecked(creator, in request);
             }
 
             throw new InvalidOperationException("未注册玩法卡带：" + request.CartridgeId.Value + "。");
+        }
+
+        private static IGameplaySession CreateChecked(GameplaySessionCreator creator, in GameplaySessionRequest request)
+        {
+            return creator(in request)
+                ?? throw new InvalidOperationException("玩法工厂返回了空会话：" + request.CartridgeId.Value);
         }
     }
 }

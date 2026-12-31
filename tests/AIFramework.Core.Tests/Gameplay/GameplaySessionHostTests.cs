@@ -16,6 +16,51 @@ namespace AIFramework.Core.Tests.Gameplay
     public sealed class GameplaySessionHostTests
     {
         [Fact]
+        public void Factory_ReentrantBeginCannotReplaceAnotherLease_AndFailureAllowsRetry()
+        {
+            var registry = new GameplayCartridgeRegistry();
+            using var host = new GameplaySessionHost(registry);
+            var init = new GameplayInitData(1, 7, 2);
+            var other = new GameplayCartridgeId("other");
+            registry.Register(other, (in GameplaySessionRequest _) => new FakeSession());
+            registry.Register(GameplayCartridgeId.Turn, (in GameplaySessionRequest _) =>
+                host.Begin(other, init));
+
+            Assert.Throws<InvalidOperationException>(() => host.BeginOwned(GameplayCartridgeId.Turn, init));
+            Assert.False(host.HasActiveSession);
+            Assert.Equal(GameSessionId.None, host.CurrentSessionId);
+            using var lease = host.BeginOwned(other, init);
+            Assert.IsType<FakeSession>(lease.Session);
+        }
+
+        [Fact]
+        public void Factory_DisposingHostCannotPublishSessionAfterDisposal()
+        {
+            var registry = new GameplayCartridgeRegistry();
+            var host = new GameplaySessionHost(registry);
+            registry.Register(GameplayCartridgeId.Turn, (in GameplaySessionRequest _) =>
+            {
+                host.Dispose();
+                return new FakeSession();
+            });
+            var init = new GameplayInitData(1, 7, 2);
+            Assert.Throws<ObjectDisposedException>(() => host.Begin(GameplayCartridgeId.Turn, init));
+            Assert.False(host.HasActiveSession);
+        }
+
+        [Fact]
+        public void Factory_NullSessionCannotBeReportedAsCreated()
+        {
+            var registry = new GameplayCartridgeRegistry();
+            registry.Register(GameplayCartridgeId.Turn, (in GameplaySessionRequest _) => null!);
+            var request = new GameplaySessionRequest(GameplayCartridgeId.Turn, new GameplayInitData(1, 7, 2));
+            Assert.Throws<InvalidOperationException>(() => registry.TryCreate(request, out _));
+            using var host = new GameplaySessionHost(registry);
+            Assert.Throws<InvalidOperationException>(() => host.BeginOwned(request));
+            Assert.Equal(GameSessionId.None, host.CurrentSessionId);
+        }
+
+        [Fact]
         public void LateCallbacks_CannotReleaseOrCollectReusedSession()
         {
             var factory = new FakeRegistryFactory();
