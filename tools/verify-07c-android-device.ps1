@@ -22,11 +22,12 @@ param(
     [string]$PatchRoot = (Join-Path ([IO.Path]::GetTempPath()) 'aifw-07c-patches'),
     [string]$PackageId = 'com.DefaultCompany.unity',
     [string]$Activity = 'com.unity3d.player.UnityPlayerGameActivity',
-    [string]$ReportPath = 'artifacts/reports/07C-android-device-report.md',
+    [string]$ReportPath,
     [int]$BootTimeoutSeconds = 40,
     [switch]$SkipInstall,
     [string]$Serial = $env:ANDROID_SERIAL,
-    [switch]$CheckDeviceOnly
+    [switch]$CheckDeviceOnly,
+    [switch]$Emulator
 )
 
 $ErrorActionPreference = 'Stop'
@@ -34,7 +35,7 @@ $ErrorActionPreference = 'Stop'
 $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$reportFull = if ([IO.Path]::IsPathRooted($ReportPath)) { $ReportPath } else { Join-Path $repoRoot $ReportPath }
+
 $apkPath = Join-Path $WorkDirAndroid 'unity\Build\Android-IL2CPP\AIFramework.apk'
 $metaPath = Join-Path $WorkDirAndroid 'unity\Build\Android-IL2CPP\mother-meta.json'
 $patch1Dir = Join-Path $PatchRoot '0.2.1'
@@ -71,7 +72,20 @@ $androidRelease = ((Invoke-Adb @('shell', 'getprop', 'ro.build.version.release')
 $androidSdk = ((Invoke-Adb @('shell', 'getprop', 'ro.build.version.sdk')).Text).Trim()
 $abi = ((Invoke-Adb @('shell', 'getprop', 'ro.product.cpu.abi')).Text).Trim()
 
-Write-Host "[07C] 真机：$manufacturer $model (Android $androidRelease / API $androidSdk / $abi / serial=$deviceSerial)"
+$machine = (Invoke-Adb @('shell', 'uname', '-m')).Text.Trim()
+$bridge = (Invoke-Adb @('shell', 'getprop', 'ro.dalvik.vm.native.bridge')).Text.Trim()
+if (-not $Emulator -and ($Serial -like 'emulator-*' -or $abi -match '^x86' -or $machine -match '^(x86|i686)')) {
+    throw '检测到模拟器或非 ARM 设备。请使用 -Emulator，不能计作 ARM64 真机验收。'
+}
+$kind = if ($Emulator) { '模拟器' } else { '真机' }
+if (-not $ReportPath) {
+    $ReportPath = if ($Emulator) { 'artifacts/reports/08-android-emulator-report.md' } else { 'artifacts/reports/07C-android-device-report.md' }
+}
+$reportFull = [IO.Path]::GetFullPath($ReportPath, $repoRoot)
+if ($Emulator -and $reportFull -eq [IO.Path]::GetFullPath('artifacts/reports/07C-android-device-report.md', $repoRoot)) {
+    throw '模拟器报告不能覆盖默认真机报告。'
+}
+Write-Host "[07C] ${kind}：$manufacturer $model (Android $androidRelease / API $androidSdk / $abi / serial=$deviceSerial)"
 if ($CheckDeviceOnly) { return }
 
 foreach ($required in @($apkPath, $metaPath, $patch1Dir, $patch2Dir)) {
@@ -525,7 +539,7 @@ try {
         ($httpLine2 -match 'redacted=True') -and
         $sameIdem -and $sameCid -and
         ($null -ne $ledger2) -and ($ledger2.lastKnownGood.packageVersion -ceq '0.2.1') -and ($null -eq $ledger2.pending)
-    Record-Scenario 'A2' '远端补丁 0.2.1 + 07B HTTP 治理真机联通' $a2Ok "patchReqs=$($patchReqs2.Count) httpReqs=$($httpReqs2.Count) sameIdem=$sameIdem sameCid=$sameCid; $httpLine2"
+    Record-Scenario 'A2' '远端补丁 0.2.1 + 07B HTTP 治理联通' $a2Ok "patchReqs=$($patchReqs2.Count) httpReqs=$($httpReqs2.Count) sameIdem=$sameIdem sameCid=$sameCid; $httpLine2"
 
     # ---- A3：远端 503 不可用 → 回退内置包 0.2.0 ----
     Write-Host "`n=== A3：远端 503 不可用 → 回退内置包 0.2.0 ==="
@@ -616,21 +630,21 @@ try {
     $httpServer.Dispose()
 }
 
-$allPassed = (@($scenarios | Where-Object { -not $_.Ok }).Count -eq 0) -and ($scenarios.Count -ge 7)
+$allPassed = (@($scenarios | Where-Object { -not $_.Ok }).Count -eq 0) -and (($scenarios.Id -join ',') -ceq 'A0,A1,A1-Life,A2,A3,A4a,A4b,A4c,A4d')
 $commit = ((git -C $repoRoot rev-parse --short HEAD) 2>$null | Select-Object -First 1)
 $sb = New-Object System.Text.StringBuilder
-[void]$sb.AppendLine('# 07C Android 真机技术风险尖峰实测报告')
+[void]$sb.AppendLine("# Android ${kind}验收报告")
 [void]$sb.AppendLine('')
 [void]$sb.AppendLine("- 生成时间：$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')")
-[void]$sb.AppendLine("- 仓库基线：分支 ``unity-only`` / commit ``$commit``")
+[void]$sb.AppendLine("- 仓库基线：分支 ``$(git -C $repoRoot branch --show-current)`` / commit ``$commit``")
 [void]$sb.AppendLine("- 总体结果：$(if ($allPassed) { 'PASS' } else { 'FAIL' })")
 [void]$sb.AppendLine('')
-[void]$sb.AppendLine('## 真机与母包元数据')
+[void]$sb.AppendLine('## 设备与母包元数据')
 [void]$sb.AppendLine('')
 [void]$sb.AppendLine('| 项目 | 值 |')
 [void]$sb.AppendLine('| --- | --- |')
 [void]$sb.AppendLine("| 设备型号 | $manufacturer $model（serial: $deviceSerial） |")
-[void]$sb.AppendLine("| 系统版本 / ABI | Android $androidRelease（API $androidSdk）/ $abi |")
+[void]$sb.AppendLine("| 系统版本 / ABI | Android $androidRelease（API $androidSdk）/ $abi，内核 $machine，Native Bridge $bridge |")
 [void]$sb.AppendLine("| 应用包名 / Activity | ``$PackageId`` / ``$Activity`` |")
 [void]$sb.AppendLine("| 母包 ID（motherId） | ``$($motherMeta.motherId)`` |")
 [void]$sb.AppendLine("| AOT 裁剪元数据摘要（aotDigest） | ``$($motherMeta.aotDigest)`` |")
@@ -639,7 +653,7 @@ $sb = New-Object System.Text.StringBuilder
 [void]$sb.AppendLine("| 冷启动首场景耗时采样（A1） | $bootLatencySample |")
 [void]$sb.AppendLine("| 内存采样（dumpsys meminfo） | $memSample |")
 [void]$sb.AppendLine('')
-[void]$sb.AppendLine('## 真机实测场景明细')
+[void]$sb.AppendLine('## 设备实测场景明细')
 [void]$sb.AppendLine('')
 [void]$sb.AppendLine('| 场景 | 验收项 | 结果 | 实测证据 |')
 [void]$sb.AppendLine('| --- | --- | --- | --- |')
@@ -651,11 +665,11 @@ foreach ($s in $scenarios) {
 $reportDir = Split-Path -Parent $reportFull
 if (-not (Test-Path -LiteralPath $reportDir)) { New-Item -ItemType Directory -Path $reportDir -Force | Out-Null }
 [System.IO.File]::WriteAllText($reportFull, $sb.ToString(), [System.Text.UTF8Encoding]::new($false))
-Write-Host "`n[07C] 真机报告已写入：$reportFull"
+Write-Host "`n[07C] ${kind}报告已写入：$reportFull"
 
 if (-not $allPassed) {
-    Write-Error '07C Android 真机尖峰存在失败项，详见报告。'
+    Write-Error "Android ${kind}验收存在失败项，详见报告。"
     exit 1
 }
-Write-Host '[07C] Android 真机尖峰全部通过！'
+Write-Host "[07C] Android ${kind}验收全部通过！"
 exit 0

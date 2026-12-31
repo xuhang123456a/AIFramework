@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     在副本工程中按显式目标平台构建 Player（Windows64 / Android），或导出对应平台的热更补丁。
 
@@ -44,6 +44,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$buildTimer = [Diagnostics.Stopwatch]::StartNew()
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 
 # 找出"正在占用指定副本工程"的 Unity 编辑器进程。
@@ -235,8 +236,10 @@ try {
     }
 
     Write-Host "在副本工程执行 $entry（target=$Target，Unity -buildTarget $($targetInfo.UnityBuildTarget)），日志 $logPath"
+    $beforeEditor = $buildTimer.Elapsed.TotalSeconds
     $editor = Start-Process -FilePath $UnityPath -ArgumentList $arguments -WindowStyle Hidden -PassThru
     $editor.WaitForExit()
+    $afterEditor = $buildTimer.Elapsed.TotalSeconds
 } finally {
     $env:AIFW_PACKAGE_VERSION = $prevVersion
     $env:AIFW_BUILD_TARGET = $prevBuildTarget
@@ -270,11 +273,6 @@ if (-not $isPatchMode -and $isIl2CppBuild) {
         throw "母包档案缺失：$profileSource"
     }
 
-    $motherOut = Join-Path $repoRoot "unity/Build/Mother/$Target"
-    New-Item -ItemType Directory -Path $motherOut -Force | Out-Null
-    Copy-Item -LiteralPath $metaSource -Destination (Join-Path $motherOut 'mother-meta.json') -Force
-    Copy-Item -LiteralPath $profileSource -Destination (Join-Path $motherOut "MotherProfile-$($targetInfo.HotUpdateTarget).json") -Force
-
     $meta = Get-Content -LiteralPath $metaSource -Raw | ConvertFrom-Json
     $profile = Get-Content -LiteralPath $profileSource -Raw | ConvertFrom-Json
     $artifactSha = Get-FileSha256 -path $output
@@ -284,6 +282,18 @@ if (-not $isPatchMode -and $isIl2CppBuild) {
     if ($meta.motherId -cne $profile.motherId -or $meta.aotDigest -cne $profile.aotDigest) {
         throw "mother-meta.json 与 MotherProfile-$($targetInfo.HotUpdateTarget).json 不一致：motherId/aotDigest 不匹配。"
     }
+
+    if ($meta.target -cne $targetInfo.HotUpdateTarget -or $profile.target -cne $meta.target -or
+        [string]::IsNullOrWhiteSpace($meta.motherId) -or [string]::IsNullOrWhiteSpace($meta.aotDigest) -or
+        [string]::IsNullOrWhiteSpace($meta.version) -or $profile.version -cne $meta.version -or
+        ($PackageVersion.Trim() -and $meta.version -cne $PackageVersion.Trim())) {
+        throw "母包平台、标识、版本或摘要无效，未同步到仓库。"
+    }
+
+    $motherOut = Join-Path $repoRoot "unity/Build/Mother/$Target"
+    New-Item -ItemType Directory -Path $motherOut -Force | Out-Null
+    Copy-Item -LiteralPath $metaSource -Destination (Join-Path $motherOut 'mother-meta.json') -Force
+    Copy-Item -LiteralPath $profileSource -Destination (Join-Path $motherOut "MotherProfile-$($targetInfo.HotUpdateTarget).json") -Force
 
     Write-Host "母包档案已同步：$motherOut（motherId=$($meta.motherId) aotDigest=$($meta.aotDigest) version=$($meta.version)）"
 }
@@ -334,4 +344,6 @@ if (-not $isPatchMode -and -not $isIl2CppBuild -and $Target -eq 'Windows64') {
     Write-Host "收集规则已回写仓库（二进制资源包不入库）。"
 }
 
+$totalSeconds = $buildTimer.Elapsed.TotalSeconds
+Write-Host ('[BuildTiming] target={0} entry={1} prepare={2:F2}s editor={3:F2}s publish={4:F2}s total={5:F2}s' -f $Target, $entry, $beforeEditor, ($afterEditor - $beforeEditor), ($totalSeconds - $afterEditor), $totalSeconds)
 Write-Host "构建成功 target=$Target $output"
