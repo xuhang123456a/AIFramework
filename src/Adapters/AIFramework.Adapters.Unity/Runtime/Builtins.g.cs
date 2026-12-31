@@ -17,17 +17,20 @@ namespace AIFramework.Adapters.Unity
             _registry.Register(GameplayCartridgeId.Turn, (in GameplaySessionRequest request) =>
             {
                 var init = request.Init;
+                if (request.Payload != null) throw new System.ArgumentException("卡带 Turn 不接受此类型的开局载荷。", nameof(request));
                 return new global::AIFramework.Kernel.Turn.TurnWorld(in init, sessionId: request.SessionId, cartridgeId: request.CartridgeId);
             });
             _registry.Register(GameplayCartridgeId.Realtime, (in GameplaySessionRequest request) =>
             {
                 var init = request.Init;
+                if (request.Payload != null) throw new System.ArgumentException("卡带 Realtime 不接受此类型的开局载荷。", nameof(request));
                 return new global::AIFramework.Kernel.Realtime.BattleWorld(in init, _spatial, _phases, sessionId: request.SessionId, cartridgeId: request.CartridgeId);
             });
             _registry.Register(GameplayCartridgeId.MineSweeper, (in GameplaySessionRequest request) =>
             {
                 var init = request.Init;
                 if (request.Payload is global::AIFramework.Contracts.Gameplay.Turn.MineSweeperSetupPayload setup) return new global::AIFramework.Kernel.Turn.MineSweeper.MineSweeperWorld(in init, setup, sessionId: request.SessionId, cartridgeId: request.CartridgeId);
+                if (request.Payload != null) throw new System.ArgumentException("卡带 MineSweeper 不接受此类型的开局载荷。", nameof(request));
                 return new global::AIFramework.Kernel.Turn.MineSweeper.MineSweeperWorld(in init, sessionId: request.SessionId, cartridgeId: request.CartridgeId);
             });
         }

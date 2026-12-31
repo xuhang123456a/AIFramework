@@ -9,6 +9,26 @@ namespace AIFramework.Adapters.Tests
 {
     public sealed class DemoKernelFactoryTests
     {
+        [Theory]
+        [InlineData("Turn")]
+        [InlineData("Realtime")]
+        [InlineData("MineSweeper")]
+        public void GeneratedCartridges_RejectForeignPayloadAndAllowRetry(string id)
+        {
+            var factory = new DemoKernelFactory(new NoOpSpatialQuery(), DemoKernelFactory.DefaultPhases());
+            using var host = new AIFramework.Core.Gameplay.GameplaySessionHost(factory);
+            var key = new GameplayCartridgeId(id);
+            var init = new GameplayInitData(1, 77, 2);
+            var invalid = new GameplaySessionRequest(key, in init, new object());
+            var error = Assert.Throws<ArgumentException>(() => host.BeginOwned(invalid));
+            Assert.Contains(id, error.Message);
+            Assert.False(host.HasActiveSession);
+            Assert.Equal(GameSessionId.None, host.CurrentSessionId);
+            Assert.Throws<ArgumentException>(() => factory.TryCreate(invalid, out _));
+            using var lease = host.BeginOwned(key, init);
+            Assert.True(lease.IsCurrent);
+        }
+
         [Fact]
         public void BuiltInCartridges_BaselineRegisteredAndCreatable()
         {

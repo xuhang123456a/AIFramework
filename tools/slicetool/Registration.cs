@@ -135,14 +135,13 @@ public sealed record Registration(string Id, string Kind, string Type, int Order
             Line($"            _registry.Register({CartridgeIdExpression(r.Id)}, (in GameplaySessionRequest request) =>");
             Line("            {");
             Line("                var init = request.Init;");
+            if (r.Payload != null)
+                Line($"                if (request.Payload is global::{r.Payload} setup) return new global::{r.Type}(in init, setup, sessionId: request.SessionId, cartridgeId: request.CartridgeId);");
+            Line($"                if (request.Payload != null) throw new System.ArgumentException(\"卡带 {r.Id} 不接受此类型的开局载荷。\", nameof(request));");
             if (r.Kind == "Realtime")
                 Line($"                return new global::{r.Type}(in init, _spatial, _phases, sessionId: request.SessionId, cartridgeId: request.CartridgeId);");
             else
-            {
-                if (r.Payload != null)
-                    Line($"                if (request.Payload is global::{r.Payload} setup) return new global::{r.Type}(in init, setup, sessionId: request.SessionId, cartridgeId: request.CartridgeId);");
                 Line($"                return new global::{r.Type}(in init, sessionId: request.SessionId, cartridgeId: request.CartridgeId);");
-            }
             Line("            });");
         }
         Line("        }");

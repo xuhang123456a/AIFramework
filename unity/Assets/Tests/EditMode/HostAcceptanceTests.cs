@@ -102,6 +102,25 @@ namespace AIFramework.Tests.EditMode
             host.Dispose();
         }
 
+        [TestCase("Turn")]
+        [TestCase("Realtime")]
+        [TestCase("MineSweeper")]
+        public void DemoCartridge_RejectsForeignPayloadBeforeOpeningSession(string id)
+        {
+            using AIFrameworkUnityHost host = AIFrameworkDemoCompositionRoot.CreateHost(new AIFrameworkHostOptions
+            {
+                StorageSubDirectory = NewStorageDir("payload")
+            });
+            host.Initialize();
+            var key = new GameplayCartridgeId(id);
+            var init = new GameplayInitData(1, 77, 2);
+            var request = new GameplaySessionRequest(key, in init, new object());
+            Assert.Throws<ArgumentException>(() => host.Sessions.BeginOwned(request));
+            Assert.IsFalse(host.Sessions.HasActiveSession);
+            using var lease = host.Sessions.BeginOwned(key, in init);
+            Assert.IsTrue(lease.IsCurrent);
+        }
+
         [Test]
         public void DemoCompositionRoot_CreateHost_InstallsDemoModulesCartridgesAndMocks()
         {
@@ -112,7 +131,9 @@ namespace AIFramework.Tests.EditMode
             host.Initialize();
 
             Assert.Greater(host.Modules.InstalledCount, 0, "Demo 组合根应安装内置模块。");
-            Assert.AreEqual(3, host.Cartridges.RegisteredIds.Count, "Demo 组合根应安装 3 个内置卡带。");
+            Assert.IsTrue(host.Cartridges.IsRegistered(GameplayCartridgeId.Turn));
+            Assert.IsTrue(host.Cartridges.IsRegistered(GameplayCartridgeId.Realtime));
+            Assert.IsTrue(host.Cartridges.IsRegistered(GameplayCartridgeId.MineSweeper));
             Assert.IsNotNull(host.Account);
             Assert.IsNotNull(host.Iap);
             Assert.IsNotNull(host.Social);
