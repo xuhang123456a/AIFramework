@@ -155,6 +155,82 @@ namespace AIFramework.Features.Tests.Mail
             Assert.IsType<RedDotDeltaCommand>(harness.Journal[2]);
         }
 
+        private sealed class ClaimCallback : AIFramework.Contracts.Cqe.IEventHandler<MailClaimedEvent>
+        {
+            private readonly Action _callback;
+            public ClaimCallback(Action callback) => _callback = callback;
+            public void Handle(in MailClaimedEvent evt) => _callback();
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ClaimCallback_CannotClaimOrDeleteTheSameMail(bool delete)
+        {
+            var harness = MailHarness.CreateWithDefaultTable(StartUtc);
+            int id = MailFixture.TodayMailId;
+            int callbacks = 0;
+            harness.Bus.Subscribe(new ClaimCallback(() =>
+            {
+                if (++callbacks != 1) return;
+                if (delete) harness.SendDelete(id);
+                else harness.SendClaim(id);
+            }));
+            harness.SendClaim(id);
+            Assert.Single(harness.Grants.Items);
+            Assert.Single(harness.RedDots.Items);
+            Assert.Equal(1, callbacks);
+            Assert.Equal(MailState.Claimed, harness.Handler.GetState(id));
+        }
+
+        [Fact]
+        public void ClaimCallback_FailureAfterGrantDoesNotAllowAnotherGrant()
+        {
+            var harness = MailHarness.CreateWithDefaultTable(StartUtc);
+            int id = MailFixture.TodayMailId;
+            harness.Bus.Subscribe(new ClaimCallback(() => throw new InvalidOperationException("listener")));
+            Assert.Throws<InvalidOperationException>(() => harness.SendClaim(id));
+            harness.SendClaim(id);
+            Assert.Single(harness.Grants.Items);
+            Assert.Single(harness.RedDots.Items);
+            Assert.Equal(MailState.Claimed, harness.Handler.GetState(id));
+        }
+
+        [Fact]
+        public void MissingGrantHandler_DoesNotConsumeMailOrNotify_AndCanRetry()
+        {
+            var bus = new CqeBus();
+            var handler = new MailHandler(bus, new FakeMailTimeProvider(StartUtc), FakeMailTableLoader.WithDefaultMailTable());
+            handler.Register(bus);
+            var journal = new System.Collections.Generic.List<object>();
+            bus.RegisterCommandHandler(new RecordingCommandHandler<RedDotDeltaCommand>(journal));
+            bus.Subscribe(new RecordingEventHandler<MailClaimedEvent>(journal));
+            var claim = new ClaimMailCommand(MailFixture.TodayMailId);
+            Assert.Throws<InvalidOperationException>(() => bus.Send(claim));
+            Assert.Empty(journal);
+            Assert.Equal(MailState.Unread, handler.GetState(MailFixture.TodayMailId));
+
+            bus.RegisterCommandHandler(new RecordingCommandHandler<GrantItemCommand>(journal));
+            bus.Send(claim);
+            Assert.Equal(3, journal.Count);
+            Assert.Equal(MailState.Claimed, handler.GetState(MailFixture.TodayMailId));
+        }
+
+        [Fact]
+        public void ClaimCallback_CanClaimAnotherMail()
+        {
+            var harness = MailHarness.CreateWithDefaultTable(StartUtc);
+            int callbacks = 0;
+            harness.Bus.Subscribe(new ClaimCallback(() =>
+            {
+                if (++callbacks == 1) harness.SendClaim(MailFixture.RecentMailId);
+            }));
+            harness.SendClaim(MailFixture.TodayMailId);
+            Assert.Equal(2, harness.Grants.Count);
+            Assert.Equal(2, harness.RedDots.Count);
+            Assert.Equal(MailState.Claimed, harness.Handler.GetState(MailFixture.RecentMailId));
+        }
+
         [Fact]
         public void ClaimSameMailTwice_IsRejectedSilently()
         {

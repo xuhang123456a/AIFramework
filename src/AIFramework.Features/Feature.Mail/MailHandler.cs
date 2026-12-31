@@ -115,16 +115,33 @@ namespace AIFramework.Features.Mail
             }
 
             MailSlot slot = _slots[index];
-            if (slot.Claimed || IsExpired(slot, TodayDayIndex))
+            if (slot.Claimed || slot.Claiming || IsExpired(slot, TodayDayIndex))
             {
                 // 已领或过期：静默拒绝，不发奖励、不发事件、不动红点。
                 return;
             }
 
-            _bus.Send(new GrantItemCommand(slot.RewardItemId, slot.RewardCount, ClaimReasonTagId));
-            _bus.Publish(new MailClaimedEvent(slot.MailId, slot.RewardItemId, slot.RewardCount));
-            _bus.Send(new RedDotDeltaCommand(RedDotNodeIds.Mail, -1));
-            slot.Claimed = true;
+            // 总线同步派发，发奖和通知期间都不能重入同一封邮件。
+            slot.Claiming = true;
+            bool grantDispatched = false;
+            try
+            {
+                _bus.Send(new GrantItemCommand(slot.RewardItemId, slot.RewardCount, ClaimReasonTagId));
+                grantDispatched = true;
+                try
+                {
+                    _bus.Publish(new MailClaimedEvent(slot.MailId, slot.RewardItemId, slot.RewardCount));
+                }
+                finally
+                {
+                    _bus.Send(new RedDotDeltaCommand(RedDotNodeIds.Mail, -1));
+                }
+            }
+            finally
+            {
+                slot.Claimed = grantDispatched;
+                slot.Claiming = false;
+            }
         }
 
         /// <summary>
@@ -139,7 +156,7 @@ namespace AIFramework.Features.Mail
             }
 
             MailSlot slot = _slots[index];
-            if (slot.Claimed)
+            if (slot.Claimed || slot.Claiming)
             {
                 // 规则只定义了"存在且未领取"这一条删除路径；已领取邮件的删除属未定义项，
                 // 这里按静默拒绝处理（不删、不发红点），等产品确认后再放开。
@@ -271,6 +288,7 @@ namespace AIFramework.Features.Mail
             internal int SentDayIndex { get; }
 
             internal bool Claimed { get; set; }
+            internal bool Claiming { get; set; }
         }
     }
 }
