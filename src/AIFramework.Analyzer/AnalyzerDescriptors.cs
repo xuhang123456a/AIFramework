@@ -41,7 +41,7 @@ namespace AIFramework.Analyzer
         internal static readonly DiagnosticDescriptor NonDeterministicApi = new DiagnosticDescriptor(
             id: DiagnosticIds.NonDeterministicApi,
             title: "禁止非确定性系统 API",
-            messageFormat: "逻辑层禁止直接调用 '{0}'，时间与随机必须走 ITimeProvider / IRandomSource",
+            messageFormat: "逻辑层禁止直接访问 '{0}'，时间、计时与随机/唯一 ID 必须改由注入端口或显式输入提供",
             category: Category,
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);

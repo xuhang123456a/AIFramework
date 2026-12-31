@@ -18,14 +18,20 @@ function Invoke-SliceTests {
     if (!(Test-Path -LiteralPath $output)) { throw "测试未生成报告 $output" }
     [xml]$report = Get-Content -LiteralPath $output -Raw
     $counts = $report.TestRun.ResultSummary.Counters
-    $runs = @($report.TestRun.Results.UnitTestResult | Where-Object { $_.outcome -in 'Passed','Failed' })
+    $all = @($report.TestRun.Results.UnitTestResult)
+    $runs = @($all | Where-Object { $_.outcome -in 'Passed','Failed' })
     foreach ($run in $runs) { Write-Host "$($run.outcome) $($run.testName) $($run.duration)" }
     if ($code -or [int]$counts.failed -or [int]$counts.executed -lt 1 -or !$runs.Count) {
         throw "测试失败或零命中，查看堆栈与失败文件 $output"
     }
+    $notExecuted = @($all | Where-Object { $_.outcome -eq 'NotExecuted' -or $_.outcome -eq 'Skipped' })
+    if ($notExecuted.Count -or [int]$counts.notExecuted -or [int]$counts.inconclusive) {
+        throw "测试存在未执行或跳过项（$($notExecuted.Count) 条），禁止绕过，查看 $output"
+    }
     foreach ($ns in $RequiredNamespaces) {
-        if (!($runs | Where-Object { $_.testName.StartsWith($ns, [StringComparison]::Ordinal) })) {
-            throw "测试零命中 $ns $output"
+        $passed = @($runs | Where-Object { $_.outcome -eq 'Passed' -and $_.testName.StartsWith($ns, [StringComparison]::Ordinal) })
+        if ($passed.Count -lt 3) {
+            throw "测试通过数不足 $ns：$($passed.Count) < 3，报告 $output"
         }
     }
     Write-Host "实际执行 $($counts.executed) 例，报告 $output"
@@ -38,21 +44,33 @@ try {
     $results = Join-Path (Get-Location) "artifacts/slices/$($slice.Id)/$([guid]::NewGuid().ToString('N'))"
     $changed = @()
     if (Test-Path .git) {
-        $changed += git -c core.quotepath=false diff --name-only HEAD --
+        $changed += @(git -c core.quotepath=false diff --name-only HEAD -- | ForEach-Object { $_ -replace '\\', '/' })
         if ($LASTEXITCODE) { throw '无法读取变更范围' }
-        $changed += git -c core.quotepath=false ls-files --others --exclude-standard
+        $changed += @(git -c core.quotepath=false ls-files --others --exclude-standard | ForEach-Object { $_ -replace '\\', '/' })
         if ($LASTEXITCODE) { throw '无法读取新增文件' }
     } else { $Full = $true; Write-Host '无 Git 变更信息，扩大到离线全量。' }
+    $changed = @($changed | Where-Object { $_ } | Sort-Object -Unique)
     if ($changed -match '^(unity/|src/Adapters/AIFramework\.(Adapters\.Unity|Boot\.AOT)/|.*\.prefab$)') {
         $Unity = $true
         Write-Host '涉及 Unity 代码或资源，扩大到场景和引擎测试。'
     }
-    if ($info.Unknown.Count -or ($slice.Tests -notmatch '^tests/AIFramework.Features.Tests/Feature\.') -or
-        ($changed -match '^(src/AIFramework\.(Contracts|Core|Kernel\.|Analyzer)|src/Adapters/|tools/|tests/AIFramework.Features.Tests/Fakes/|Directory\.Build)')) {
+    # 本切片自己的注册 JSON（命中 `$slice.Assembly`）留在局部验收；其余 src/Adapters 改动扩圈。
+    $adapterOutside = @($changed | Where-Object { $_ -match '^src/Adapters/' -and $_ -notin @($slice.Assembly) })
+    $foreignFeature = @($changed | Where-Object {
+        $_ -match '^src/AIFramework\.Features/Interactions/' -or
+        $_ -match '^tests/AIFramework\.Features\.Tests/Interactions/' -or
+        ($_ -match '^src/AIFramework\.Features/(Feature\.[^/]+)/' -and $Matches[1] -ne "Feature.$($slice.Id)") -or
+        ($_ -match '^tests/[^/]+/(Feature\.[^/]+)/' -and $Matches[1] -ne "Feature.$($slice.Id)")
+    })
+    if ($info.Unknown.Count -or ($slice.Tests -notmatch '^tests/AIFramework.Features.Tests/Feature\.') -or $adapterOutside.Count -or $foreignFeature.Count -or
+        ($changed -match '^(src/AIFramework\.(Contracts|Core|Kernel\.|Analyzer)|tools/|tests/AIFramework.Features.Tests/Fakes/|Directory\.Build)')) {
         $Full = $true
-        Write-Host "共享实现、额外测试或未解析消息，扩大到离线全量。$($info.Unknown -join ', ')"
+        Write-Host "共享实现、额外测试、其他切片改动或未解析消息，扩大到离线全量。$($info.Unknown -join ', ')"
+        if ($adapterOutside.Count) { Write-Host "其他适配层改动：$($adapterOutside -join ', ')" }
+        if ($foreignFeature.Count) { Write-Host "其他切片或交互目录改动：$($foreignFeature -join ', ')" }
     }
-    if ($changed -match '^tables/' -and ($changed -match '^tables/' | Where-Object { $_ -notin $slice.Data })) {
+    $tableOutside = @($changed | Where-Object { $_ -match '^tables/' -and $_ -notin @($slice.Data) })
+    if ($tableOutside.Count) {
         Write-Host '涉及本切片之外的配置表，扩大到离线全量。'
         $Full = $true
     }

@@ -78,12 +78,27 @@ Invoke-Gate -Name '2/14 纯逻辑测试：dotnet test' -Action {
     $reportName = "slices-$([guid]::NewGuid().ToString('N')).trx"
     dotnet test AIFramework.Pure.sln -v q --nologo --logger "trx;LogFileName=$reportName"
     if ($LASTEXITCODE) { throw '无头测试未通过' }
-    [xml]$report = Get-Content -LiteralPath "tests/AIFramework.Features.Tests/TestResults/$reportName" -Raw
-    $passed = @($report.TestRun.Results.UnitTestResult | Where-Object outcome -eq 'Passed')
+    $reportFiles = @(Get-ChildItem -Path tests -Recurse -Filter $reportName -File | Sort-Object FullName)
+    if ($reportFiles.Count -eq 0) { throw "未找到任何 TRX 测试报告：$reportName" }
+    $featuresPassed = $null
+    foreach ($file in $reportFiles) {
+        [xml]$report = Get-Content -LiteralPath $file.FullName -Raw
+        $trxResults = @($report.TestRun.Results.UnitTestResult)
+        $counts = $report.TestRun.ResultSummary.Counters
+        $badOutcomes = @($trxResults | Where-Object { $_.outcome -eq 'NotExecuted' -or $_.outcome -eq 'Skipped' -or $_.outcome -eq 'Inconclusive' -or $_.outcome -eq 'Failed' })
+        if ($badOutcomes.Count -or [int]$counts.failed -or [int]$counts.notExecuted -or [int]$counts.inconclusive -or [int]$counts.error -or [int]$counts.aborted) {
+            throw "存在失败、未执行或跳过用例（$($badOutcomes.Count) 条），查看 $($file.FullName)"
+        }
+        if ($file.FullName.Replace('\', '/') -like '*/tests/AIFramework.Features.Tests/TestResults/*') {
+            $featuresPassed = @($trxResults | Where-Object outcome -eq 'Passed')
+        }
+    }
+    if ($null -eq $featuresPassed) { throw "缺少 Features 测试报告：$reportName" }
     foreach ($slice in (Get-Content artifacts/slices/index.json -Raw | ConvertFrom-Json)) {
         $prefix = "AIFramework.Features.Tests.$($slice.Id)."
-        if (!($passed | Where-Object { $_.testName.StartsWith($prefix, [StringComparison]::Ordinal) })) {
-            throw "切片没有实际执行的通过用例 $prefix"
+        $slicePassed = @($featuresPassed | Where-Object { $_.testName.StartsWith($prefix, [StringComparison]::Ordinal) })
+        if ($slicePassed.Count -lt 3) {
+            throw "切片通过用例不足 $prefix：$($slicePassed.Count) < 3"
         }
     }
 }

@@ -20,6 +20,7 @@ public sealed record Registration(string Id, string Kind, string Type, int Order
             if (item.Slice != null && (!Identifier(item.Slice) ||
                 !Directory.Exists("src/AIFramework.Features/Feature." + item.Slice)))
                 throw new InvalidDataException($"无效切片 {path}");
+            ValidateOwnership(item);
             return item;
         }).ToArray();
     }
@@ -28,6 +29,29 @@ public sealed record Registration(string Id, string Kind, string Type, int Order
         value != null && Regex.IsMatch(value, @"\A[A-Za-z][A-Za-z0-9_]*\z");
 
     private static bool TypeName(string? value) => value != null && value.Split('.').All(Identifier);
+
+    // 完整 Feature 类型名必须声明所属 Slice；非安装器填写 Slice 时目标类型必须归属该切片。
+    private static void ValidateOwnership(Registration r)
+    {
+        if (r.Kind == "UnityInstaller") return; // 安装入口 Type 是宿主方法名，归属由 Boundaries.CheckUnityInstallers 校验
+        string? owner = SliceOf(r.Type);
+        if (owner != null && r.Slice != owner)
+            throw new InvalidDataException($"注册 {r.Id} 的类型属于切片 {owner}，须声明 Slice={owner}");
+        if (r.Slice != null && r.Kind != "UnityInstaller" && owner != r.Slice)
+            throw new InvalidDataException($"注册 {r.Id} 声明属于切片 {r.Slice}，但类型 {r.Type} 不属于该切片的 Feature 类型");
+    }
+
+    // 完整类型名 AIFramework.Features.<X>.* 归切片 X（拒绝 global:: 前缀与嵌套泛型写法）。
+    public static string? SliceOf(string type)
+    {
+        const string prefix = "AIFramework.Features.";
+        if (!type.StartsWith(prefix, StringComparison.Ordinal)) return null;
+        string rest = type[prefix.Length..];
+        int dot = rest.IndexOf('.');
+        if (dot <= 0 || dot == rest.Length - 1) return null;
+        string slice = rest[..dot];
+        return Identifier(slice) && rest[(dot + 1)..].Split('.').All(Identifier) ? slice : null;
+    }
 
     // After 仅约束同一安装阶段的顺序。先按依赖拓扑，再按 Order 和 ID 消除目录枚举顺序的影响。
     public static Registration[] Sort(IEnumerable<Registration> input, string host)
@@ -39,8 +63,10 @@ public sealed record Registration(string Id, string Kind, string Type, int Order
                 r.Host is not ("Both" or "Unity" or "Console") ||
                 r.Kind is not ("World" or "Realtime" or "Skill" or "Provider" or "UnityInstaller" or "UnityModule") ||
                 (r.Kind.StartsWith("Unity", StringComparison.Ordinal) && r.Host != "Unity") ||
-                (r.Payload != null && (r.Kind != "World" || !TypeName(r.Payload))))
+                (r.Payload != null && (r.Kind != "World" || !TypeName(r.Payload))) ||
+                (r.Kind == "UnityInstaller" && !Identifier(r.Type)))
                 throw new InvalidDataException($"无效注册 {r.Id}");
+            ValidateOwnership(r);
             if (!map.TryAdd(r.Id, r)) throw new InvalidDataException($"重复注册 {r.Id}");
         }
 

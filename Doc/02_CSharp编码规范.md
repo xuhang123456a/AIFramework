@@ -25,7 +25,7 @@
 - 状态写入前检查所有前置条件，失败路径验证余额、库存、冷却等是否保持约定值。避免将未提交的变更广播为成功事件。
 - 可取消操作透传 `CancellationToken`。等待返回后重新检查取消状态与对象有效性。用 `finally` 或明确的释放路径归还句柄、移除订阅。外部调用失败时分清取消、可重试故障和永久错误。
 - **引擎隔离（`AIF002`）**：纯逻辑不得引用 `UnityEngine`、`UnityEditor`、`Debug.Log`、`Time.deltaTime`、`PlayerPrefs` 或 Unity 协程。
-- **确定性边界（`AIF003` 与人工审校）**：用 `ITimeProvider`、`IRandomSource` 和显式步长控制时间与随机性。当前 `AIF003` 自动拦截 `DateTime.Now`、`DateTime.UtcNow` 和无参 `new System.Random()`；**`DateTimeOffset.Now/UtcNow`、`DateTime.Today`、`Environment.TickCount`、`Guid.NewGuid()`、`Stopwatch` 与 `Random.Shared` 同样禁止在纯逻辑中直接调用**（`待办(06A)` 纳入 `AIF003` 自动拦截）。
+- **确定性边界（`AIF003` 已全量自动拦截）**：用 `ITimeProvider`、`IRandomSource` 和显式步长控制时间与随机性。`AIF003` 自动拦截 `DateTime.Now`/`UtcNow`/`Today`、`DateTimeOffset.Now`/`UtcNow`、`Environment.TickCount`/`TickCount64`、`Random.Shared`、无参 `new System.Random()`、`Guid.NewGuid()` 与 `Stopwatch.StartNew()`/`GetTimestamp()`。
 - 共享数学值使用 `Vec2`、`Vec3`、`Quat`。引擎边界通过 [UnityMathExtensions](../src/Adapters/AIFramework.Adapters.Unity/Runtime/Math/UnityMathExtensions.cs) 转换。确定性逻辑显式指定同帧优先级和并列项顺序，避免依赖字典枚举、对象地址或场景扫描顺序。
 
 ## 实时内核约束（仅约束 `Kernel.Realtime`）

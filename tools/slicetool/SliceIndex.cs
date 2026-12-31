@@ -159,14 +159,23 @@ public sealed class SliceIndex(string id)
             {
                 var info = JsonSerializer.Deserialize<SliceExtras>(File.ReadAllText(extra), options)
                     ?? throw new InvalidDataException(extra);
-                item.Assembly.UnionWith(info.EntryPoints ?? []);
-                item.Tests.UnionWith(info.AdditionalTests ?? []);
-                item.AssetPrefixes = info.AssetPrefixes ?? [];
+                item.Assembly.UnionWith(ValidateEntryPoints(item.Id, info.EntryPoints ?? []));
+                item.Tests.UnionWith(ValidateAdditionalTests(item.Id, info.AdditionalTests ?? []));
+                item.AssetPrefixes = ValidateAssetPrefixes(item.Id, info.AssetPrefixes ?? []);
                 item.Data.Add(extra);
             }
             foreach (var p in item.Paths)
-                if (Path.IsPathRooted(p) || p.Split('/', '\\').Contains("..") || !File.Exists(p))
+            {
+                try
+                {
+                    NormalizeRelativePath(p);
+                    if (!File.Exists(p)) throw new InvalidDataException($"失效路径 {item.Id} {p}");
+                }
+                catch (InvalidDataException)
+                {
                     throw new InvalidDataException($"失效路径 {item.Id} {p}");
+                }
+            }
             foreach (var other in items.Where(x => x != item))
             {
                 if (item.Sends.Overlaps(other.Handles)) item.Consumers.Add(other.Id);
@@ -174,6 +183,114 @@ public sealed class SliceIndex(string id)
             }
         }
         return items;
+    }
+
+    // slice.json 额外声明只允许仓库内普通相对路径：拒绝绝对路径、盘符、反斜杠、"."/".."、空段、重复 "/"、越出仓根与不存在的目标。
+    public static string NormalizeRelativePath(string value, string? repoRoot = null)
+    {
+        if (value.Length == 0) throw new InvalidDataException("空路径");
+        if (value.Contains('\\')) throw new InvalidDataException($"路径禁止反斜杠 {value}");
+        if (value.StartsWith('/') || (value.Length >= 2 && char.IsAsciiLetter(value[0]) && value[1] == ':'))
+            throw new InvalidDataException($"路径须为相对仓库根目录 {value}");
+        if (value.EndsWith('/')) throw new InvalidDataException($"路径须指向文件或目录 {value}");
+        if (value.Split('/').Any(x => x is "" or "." or "..")) throw new InvalidDataException($"路径含空段或点段 {value}");
+        string root = Path.GetFullPath(Path.GetFullPath(repoRoot ?? "."));
+        string full = Path.GetFullPath(value, root);
+        if (!full.StartsWith(root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"路径越出仓库根目录 {value}");
+        return value;
+    }
+
+    private static bool InRepo(string relative, string repoRoot, bool directory) =>
+        directory ? Directory.Exists(Path.Combine(repoRoot, relative)) : File.Exists(Path.Combine(repoRoot, relative));
+
+    // EntryPoints：仅允许 .cs。位于本切片 Feature 目录时全部类型命名空间须在 AIFramework.Features.<Id>；
+    // 位于 src/Adapters/ 时必须落在明确的 Feature.<Id>/ 或 Battle/<Id>/ 目录段且命名空间在 AIFramework.Adapters.*；
+    // 拒绝 Contracts、其他切片、公共宿主与测试文件。
+    public static string[] ValidateEntryPoints(string id, IEnumerable<string> values, string repoRoot = ".")
+    {
+        var result = new List<string>();
+        foreach (string raw in values)
+        {
+            string p = NormalizeRelativePath(raw, repoRoot);
+            if (!p.EndsWith(".cs", StringComparison.Ordinal)) throw new InvalidDataException($"EntryPoints 仅允许 .cs {p}");
+            if (!InRepo(p, repoRoot, false)) throw new InvalidDataException($"EntryPoints 文件不存在 {p}");
+            var tree = CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(repoRoot, p)), path: p);
+            string featureRoot = Features + $"/Feature.{id}/";
+            if (p.StartsWith(featureRoot, StringComparison.Ordinal))
+                Boundaries.Namespace(tree, $"AIFramework.Features.{id}");
+            else if (p.StartsWith("src/Adapters/", StringComparison.Ordinal))
+            {
+                var parts = p.Split('/');
+                if (parts.Length < 5 || IsHostFile(parts))
+                    throw new InvalidDataException($"EntryPoints 禁止指向公共宿主或非目录段 {p}");
+                if (!IsOwnedAdapterPath(parts, id))
+                    throw new InvalidDataException($"EntryPoints 不在 Feature.{id}/ 或 Battle/{id}/ 目录段 {p}");
+                Boundaries.Namespace(tree, "AIFramework.Adapters");
+            }
+            else throw new InvalidDataException($"EntryPoints 仅允许本切片 Feature 目录或 Adapters 目录 {p}");
+            result.Add(p);
+        }
+        return result.ToArray();
+    }
+
+    // 公共宿主文件：Adapters 根目录（非 Feature.<Id>/ 或 Battle/<Id>/ 分段）与 Boot.AOT、Console、Registrations。
+    private static bool IsHostFile(string[] parts) =>
+        parts[2] is "AIFramework.Boot.AOT" or "AIFramework.Adapters.Console" or "Registrations" ||
+        (parts[2] == "AIFramework.Adapters.Unity" && parts.Length > 3 && parts[3] == "Runtime" && parts.Length <= 4);
+
+    // 文件必须位于明确的 Feature.<Id>/ 目录段之后，或 Battle/<Id>/ 目录段之后。
+    private static bool IsOwnedAdapterPath(string[] parts, string id)
+    {
+        for (int i = 3; i + 1 < parts.Length; i++)
+            if (parts[i] == "Feature." + id || (parts[i] == "Battle" && parts[i + 1] == id && i + 2 < parts.Length)) return true;
+        return false;
+    }
+
+    // AdditionalTests：仅允许 tests/ 下 .cs（禁止 Fakes 与其他 Feature.<Other>），命名空间须在 AIFramework.Features.Tests.<Id>，并接受 CheckTests。
+    public static string[] ValidateAdditionalTests(string id, IEnumerable<string> values, string repoRoot = ".")
+    {
+        var result = new List<string>();
+        foreach (string raw in values)
+        {
+            string p = NormalizeRelativePath(raw, repoRoot);
+            if (!p.EndsWith(".cs", StringComparison.Ordinal)) throw new InvalidDataException($"AdditionalTests 仅允许 .cs {p}");
+            var parts = p.Split('/');
+            if (parts.Length < 2 || parts[0] != "tests") throw new InvalidDataException($"AdditionalTests 必须在 tests/ 下 {p}");
+            if (parts.Any(x => x == "Fakes")) throw new InvalidDataException($"AdditionalTests 禁止指向 Fakes {p}");
+            if (parts.Any(x => x.StartsWith("Feature.", StringComparison.Ordinal) && x is var name && name != "Feature." + id))
+                throw new InvalidDataException($"AdditionalTests 禁止指向其他切片 {p}");
+            if (!InRepo(p, repoRoot, false)) throw new InvalidDataException($"AdditionalTests 文件不存在 {p}");
+            var tree = CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(repoRoot, p)), path: p);
+            Boundaries.Namespace(tree, $"AIFramework.Features.Tests.{id}");
+            Boundaries.CheckTests(tree);
+            result.Add(p);
+        }
+        return result.ToArray();
+    }
+
+    // AssetPrefixes：执行相对路径与越界校验；仅允许明确资产根或本切片目录，拒绝仓库根、文档、契约与其他切片目录。
+    public static string[] ValidateAssetPrefixes(string id, IEnumerable<string> values, string repoRoot = ".")
+    {
+        string ownFeature = $"src/AIFramework.Features/Feature.{id}";
+        var result = new List<string>();
+        foreach (string raw in values)
+        {
+            string p = NormalizeRelativePath(raw, repoRoot);
+            if (!InRepo(p, repoRoot, true) && !InRepo(p, repoRoot, false))
+                throw new InvalidDataException($"AssetPrefixes 目标不存在 {p}");
+            bool allowed = p == ownFeature || p.StartsWith(ownFeature + "/", StringComparison.Ordinal)
+                || p.StartsWith("unity/Assets/Business/", StringComparison.Ordinal)
+                || p.StartsWith("unity/Assets/AIFrameworkDemo/", StringComparison.Ordinal)
+                || p.StartsWith("tables/", StringComparison.Ordinal);
+            if (!allowed)
+                throw new InvalidDataException($"AssetPrefixes 必须位于本切片目录或资产目录下 {p}");
+            foreach (string segment in p.Split('/'))
+                if (segment.StartsWith("Feature.", StringComparison.Ordinal) && segment != "Feature." + id)
+                    throw new InvalidDataException($"AssetPrefixes 覆盖其他切片目录 {p}");
+            result.Add(p);
+        }
+        return result.ToArray();
     }
 
     public static SliceIndex Find(SliceIndex[] items, string query)

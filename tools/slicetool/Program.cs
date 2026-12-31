@@ -17,9 +17,10 @@ try
     var items = SliceIndex.Build(registrations, options);
     if (args is ["check"])
     {
+        MarkdownLinks.Check(".");
         Directory.CreateDirectory("artifacts/slices");
         File.WriteAllText("artifacts/slices/index.json", JsonSerializer.Serialize(items, options));
-        Console.WriteLine($"切片 {items.Length} 个，注册 {registrations.Length} 项，Unity / Console 一致。");
+        Console.WriteLine($"切片 {items.Length} 个，注册 {registrations.Length} 项，文档链接有效，Unity / Console 一致。");
     }
     else if (args is ["inspect", _] or ["expand", _])
     {
@@ -37,10 +38,13 @@ try
         var item = SliceIndex.Find(items, args[1]);
         var related = items.Where(x => x != item && (item.Consumers.Contains(x.Id) ||
             item.Producers.Contains(x.Id) || x.Contracts.Overlaps(item.Contracts))).Select(x => x.Id);
+        // Unknown 只汇总当前切片与直接 CQE 生产/消费者，避免全仓其他切片的占位放大本切片扩圈。
+        var unknown = items.Where(x => x == item || item.Consumers.Contains(x.Id) || item.Producers.Contains(x.Id))
+            .SelectMany(x => x.Unknown).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         Console.WriteLine(JsonSerializer.Serialize(new
         {
             Slice = item, ReverseReferences = args[0] == "expand" ? related : null,
-            Unknown = items.SelectMany(x => x.Unknown).ToArray()
+            Unknown = unknown
         }, options));
     }
     else throw new ArgumentException("generate | check | inspect <ID/路径/类型> | expand <ID/路径/类型>");

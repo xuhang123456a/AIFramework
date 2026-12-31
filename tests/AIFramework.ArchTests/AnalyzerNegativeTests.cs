@@ -209,6 +209,102 @@ namespace KernelProbe
 }
 ";
 
+        /// <summary>AIF003 放行反例：常见确定性 API、带种子随机与 nameof 均不该报。</summary>
+        internal const string AdditionalDeterministicApiProbeSource = @"
+namespace KernelProbe
+{
+    using System;
+    using System.Diagnostics;
+    using static System.DateTime;
+    using static System.Guid;
+
+    public static class Deterministic
+    {
+        public static System.Random SeededQualified() => new System.Random(42);
+
+        public static Random SeededShort() => new Random(7);
+
+        public static System.Guid EmptyGuid() => System.Guid.Empty;
+
+        public static System.Guid ParsedGuid() => System.Guid.Parse(""00000000-0000-0000-0000-000000000000"");
+
+        public static System.DateTimeOffset UnixEpoch() => System.DateTimeOffset.UnixEpoch;
+
+        public static Stopwatch NewStopwatch() => new Stopwatch();
+
+        public static long Frequency() => Stopwatch.Frequency;
+
+        public static string QualifiedTodayName() => nameof(System.DateTime.Today);
+
+        public static string QualifiedNewGuidName() => nameof(System.Guid.NewGuid);
+
+        public static string StaticTodayName() => nameof(Today);
+
+        public static string StaticNewGuidName() => nameof(NewGuid);
+    }
+}
+";
+
+        /// <summary>AIF003 放行反例：仅在名字上与系统 API 相同的自定义类型及成员。</summary>
+        internal const string SameNamedCustomTypeProbeSource = @"
+namespace KernelProbe
+{
+    public sealed class DateTime
+    {
+        public static DateTime Now => new DateTime();
+        public static DateTime UtcNow => new DateTime();
+        public static DateTime Today => new DateTime();
+    }
+
+    public sealed class DateTimeOffset
+    {
+        public static DateTimeOffset Now => new DateTimeOffset();
+        public static DateTimeOffset UtcNow => new DateTimeOffset();
+    }
+
+    public sealed class Environment
+    {
+        public static int TickCount => 0;
+        public static long TickCount64 => 0;
+    }
+
+    public sealed class Random
+    {
+        public static Random Shared => new Random();
+    }
+
+    public sealed class Guid
+    {
+        public static Guid NewGuid() => new Guid();
+    }
+
+    public sealed class Stopwatch
+    {
+        public static Stopwatch StartNew() => new Stopwatch();
+        public static long GetTimestamp() => 0;
+    }
+
+    public static class Probe
+    {
+        public static void UseAll()
+        {
+            _ = DateTime.Now;
+            _ = DateTime.UtcNow;
+            _ = DateTime.Today;
+            _ = DateTimeOffset.Now;
+            _ = DateTimeOffset.UtcNow;
+            _ = Environment.TickCount;
+            _ = Environment.TickCount64;
+            _ = Random.Shared;
+            _ = new Random();
+            _ = Guid.NewGuid();
+            _ = Stopwatch.StartNew();
+            _ = Stopwatch.GetTimestamp();
+        }
+    }
+}
+";
+
         /// <summary>干净源码：Features 切片只依赖 Contracts 契约，自身命名空间自洽。</summary>
         internal const string CleanFeaturesProbeSource = @"
 namespace AIFramework.Features.SliceA
@@ -390,6 +486,55 @@ namespace AIFramework.Features.SliceB
             AssertDiagnosticCount(diagnostics, DiagnosticIds.NonDeterministicApi, 1);
         }
 
+        [Theory]
+        [InlineData("System.DateTime.Now", "")]
+        [InlineData("Now", "using static System.DateTime;")]
+        [InlineData("System.DateTime.UtcNow", "")]
+        [InlineData("UtcNow", "using static System.DateTime;")]
+        [InlineData("System.DateTime.Today", "")]
+        [InlineData("Today", "using static System.DateTime;")]
+        [InlineData("System.DateTimeOffset.Now", "")]
+        [InlineData("Now", "using static System.DateTimeOffset;")]
+        [InlineData("System.DateTimeOffset.UtcNow", "")]
+        [InlineData("UtcNow", "using static System.DateTimeOffset;")]
+        [InlineData("System.Environment.TickCount", "")]
+        [InlineData("TickCount", "using static System.Environment;")]
+        [InlineData("System.Environment.TickCount64", "")]
+        [InlineData("TickCount64", "using static System.Environment;")]
+        [InlineData("System.Random.Shared", "")]
+        [InlineData("Shared", "using static System.Random;")]
+        [InlineData("new System.Random()", "")]
+        [InlineData("new Random()", "using System;")]
+        [InlineData("System.Guid.NewGuid()", "")]
+        [InlineData("NewGuid()", "using static System.Guid;")]
+        [InlineData("System.Diagnostics.Stopwatch.StartNew()", "")]
+        [InlineData("StartNew()", "using static System.Diagnostics.Stopwatch;")]
+        [InlineData("System.Diagnostics.Stopwatch.GetTimestamp()", "")]
+        [InlineData("GetTimestamp()", "using static System.Diagnostics.Stopwatch;")]
+        public async Task NonDeterministicApis_InQualifiedAndUsingStaticForms_ReportExactAIF003(
+            string expression,
+            string usingDirective)
+        {
+            string source = $@"
+namespace KernelProbe
+{{
+    {usingDirective}
+
+    public static class Probe
+    {{
+        public static object Access() => {expression};
+    }}
+}}
+";
+            var compilation = TestCompilation.Create(RealtimeAssemblyName, source);
+            TestCompilation.AssertNoCompilerErrors(compilation);
+
+            ImmutableArray<Diagnostic> diagnostics =
+                await TestCompilation.GetAnalyzerDiagnosticsAsync(compilation, new PureLogicAnalyzer());
+
+            AssertDiagnosticCount(diagnostics, DiagnosticIds.NonDeterministicApi, 1);
+        }
+
         [Fact]
         public async Task SeededRandomAndDeterministicDateTimeApis_AreNotReported()
         {
@@ -398,6 +543,38 @@ namespace AIFramework.Features.SliceB
             Assert.True(
                 diagnostics.Length == 0,
                 "new Random(seed)、DateTime.DaysInMonth、DateTime.MinValue、Math.Max 都属于确定性用法，不应报 AIF003。实际："
+                + Environment.NewLine + Describe(diagnostics));
+        }
+
+        [Fact]
+        public async Task DeterministicAndNameOfUsage_ReportsNoDiagnostics()
+        {
+            var compilation =
+                TestCompilation.Create(RealtimeAssemblyName, AdditionalDeterministicApiProbeSource);
+            TestCompilation.AssertNoCompilerErrors(compilation);
+
+            ImmutableArray<Diagnostic> diagnostics =
+                await TestCompilation.GetAnalyzerDiagnosticsAsync(compilation, new PureLogicAnalyzer());
+
+            Assert.True(
+                diagnostics.Length == 0,
+                "带种子随机、Guid 常量与解析、DateTimeOffset.UnixEpoch、Stopwatch 属性与构造、"
+                + "nameof 都不应产生诊断。实际：" + Environment.NewLine + Describe(diagnostics));
+        }
+
+        [Fact]
+        public async Task SameNamedCustomTypesAndMembers_ReportsNoDiagnostics()
+        {
+            var compilation =
+                TestCompilation.Create(RealtimeAssemblyName, SameNamedCustomTypeProbeSource);
+            TestCompilation.AssertNoCompilerErrors(compilation);
+
+            ImmutableArray<Diagnostic> diagnostics =
+                await TestCompilation.GetAnalyzerDiagnosticsAsync(compilation, new PureLogicAnalyzer());
+
+            Assert.True(
+                diagnostics.Length == 0,
+                "自定义同名类型和同名成员不属于 System 非确定性 API。实际："
                 + Environment.NewLine + Describe(diagnostics));
         }
 
