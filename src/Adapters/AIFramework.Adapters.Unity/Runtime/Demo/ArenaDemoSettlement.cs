@@ -23,6 +23,10 @@ namespace AIFramework.Adapters.Unity.Demo
                 throw new System.ArgumentNullException(nameof(host));
             }
 
+            using var scope = host.Correlation.Current.IsValid
+                ? null
+                : host.Correlation.BeginScope(host.Correlation.NextId("arena"));
+
             LootItem[] rewards = ArenaRules.Rewards(isVictory, script);
             if (rewards.Length == 0 && !operationId.IsDefined)
             {

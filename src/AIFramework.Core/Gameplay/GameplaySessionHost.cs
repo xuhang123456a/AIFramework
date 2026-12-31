@@ -2,6 +2,7 @@
 using System;
 using System.Threading;
 using AIFramework.Contracts.Gameplay;
+using AIFramework.Contracts.Services;
 
 namespace AIFramework.Core.Gameplay
 {
@@ -18,6 +19,7 @@ namespace AIFramework.Core.Gameplay
 
         private readonly object _gate = new object();
         private readonly IGameplayCartridgeRegistry _registry;
+        private readonly IDiagnosticLogger? _diagnostics;
         private readonly uint _hostScopeId;
         private IGameplaySession? _session;
         private GameplayCartridgeId? _currentCartridgeId;
@@ -71,6 +73,9 @@ namespace AIFramework.Core.Gameplay
                 IGameplaySession session = Session;
                 GameplayResult result = session.CollectResult();
                 Dispose();
+                _host.LogSessionSafe(DiagnosticLogLevel.Info, "session.end",
+                    result.CartridgeId.Value + " victory=" + result.IsVictory + " steps=" + result.StepCount,
+                    _sessionId);
                 return result;
             }
 
@@ -98,19 +103,32 @@ namespace AIFramework.Core.Gameplay
 
         public Lease BeginOwned(in GameplaySessionRequest request)
         {
+            Lease lease;
+            GameSessionId sessionId;
+            string cartridgeValue = request.CartridgeId.Value;
+            int levelId = request.Init.LevelId;
             lock (_gate)
             {
                 BeginUnlocked(in request);
-                _owner = new Lease(this, _currentSessionId);
-                return _owner;
+                sessionId = _currentSessionId;
+                _owner = new Lease(this, sessionId);
+                lease = _owner;
             }
+
+            LogSessionSafe(DiagnosticLogLevel.Info, "session.begin",
+                cartridgeValue + " level=" + levelId,
+                sessionId);
+            return lease;
         }
 
         /// <summary>用装配层提供的卡带注册表创建宿主；此时还没有活跃会话。</summary>
         /// <param name="registry">卡带注册表，由适配壳注入。</param>
         /// <param name="hostScopeId">可选的确定性宿主作用域编号；为 0 时按进程内递增序列分配，防止多宿主共享总线时默认会话编号碰撞。</param>
         /// <exception cref="ArgumentNullException"><paramref name="registry"/> 为 <c>null</c>。</exception>
-        public GameplaySessionHost(IGameplayCartridgeRegistry registry, uint hostScopeId = 0)
+        public GameplaySessionHost(
+            IGameplayCartridgeRegistry registry,
+            uint hostScopeId = 0,
+            IDiagnosticLogger? diagnostics = null)
         {
             if (registry == null)
             {
@@ -118,6 +136,7 @@ namespace AIFramework.Core.Gameplay
             }
 
             _registry = registry;
+            _diagnostics = diagnostics;
             _hostScopeId = hostScopeId != 0 ? hostScopeId : AllocateHostScopeId();
             _session = null;
             _currentCartridgeId = null;
@@ -195,10 +214,20 @@ namespace AIFramework.Core.Gameplay
         /// <summary>按开放式开局请求开启一局；未指定有效会话身份时由宿主按作用域序列分配。</summary>
         public IGameplaySession Begin(in GameplaySessionRequest request)
         {
+            IGameplaySession session;
+            GameSessionId sessionId;
+            string cartridgeValue = request.CartridgeId.Value;
+            int levelId = request.Init.LevelId;
             lock (_gate)
             {
-                return BeginUnlocked(in request);
+                session = BeginUnlocked(in request);
+                sessionId = _currentSessionId;
             }
+
+            LogSessionSafe(DiagnosticLogLevel.Info, "session.begin",
+                cartridgeValue + " level=" + levelId,
+                sessionId);
+            return session;
         }
 
         private IGameplaySession BeginUnlocked(in GameplaySessionRequest request)
@@ -243,16 +272,23 @@ namespace AIFramework.Core.Gameplay
         /// <exception cref="InvalidOperationException">当前没有活跃会话。</exception>
         public GameplayResult EndAndCollect()
         {
+            GameplayResult result;
+            GameSessionId endedId;
             lock (_gate)
             {
                 if (_owner != null) throw new InvalidOperationException("Use the owning lease to collect this session.");
                 IGameplaySession session = _session
                     ?? throw new InvalidOperationException("No active gameplay session to end.");
 
-                GameplayResult result = session.CollectResult();
+                result = session.CollectResult();
+                endedId = _currentSessionId;
                 ClearUnlocked();
-                return result;
             }
+
+            LogSessionSafe(DiagnosticLogLevel.Info, "session.end",
+                result.CartridgeId.Value + " victory=" + result.IsVictory + " steps=" + result.StepCount,
+                endedId);
+            return result;
         }
 
         /// <summary>只释放通过普通 Begin 创建的会话，不干预场景持有的 Lease。</summary>
@@ -291,6 +327,24 @@ namespace AIFramework.Core.Gameplay
             while (next == 0);
 
             return unchecked((uint)next);
+        }
+
+        private void LogSessionSafe(DiagnosticLogLevel level, string code, string message, GameSessionId sessionId)
+        {
+            IDiagnosticLogger? diagnostics = _diagnostics;
+            if (diagnostics == null)
+            {
+                return;
+            }
+
+            try
+            {
+                diagnostics.Log(level, "Session", code, message, sessionId: sessionId);
+            }
+            catch (Exception)
+            {
+                // 诊断端口异常绝不得破坏会话状态机或向外冒泡。
+            }
         }
 
         private GameSessionId AllocateSessionIdUnlocked()

@@ -8,6 +8,7 @@ using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Meta;
 using AIFramework.Contracts.Modules;
 using AIFramework.Contracts.Ports;
+using AIFramework.Contracts.Services;
 using AIFramework.Core.Cqe;
 using AIFramework.Core.Gameplay;
 using AIFramework.Core.Meta;
@@ -45,6 +46,8 @@ namespace AIFramework.Adapters.Unity
         private readonly UnityTimeProvider _time;
         private readonly UnityRandomSource _random;
         private readonly UnityLogger _logger;
+        private readonly ICorrelationContext _correlation;
+        private readonly IDiagnosticLogger _diagnostics;
         private readonly UnityStoragePort _storage;
         private readonly IAssetLoader _assets;
         private readonly IAsyncAssetLoader _asyncAssets;
@@ -92,6 +95,8 @@ namespace AIFramework.Adapters.Unity
             _causalLog = new RingCausalLog(CausalLogCapacity);
             _logger = new UnityLogger();
             _time = new UnityTimeProvider();
+            _correlation = options.Correlation ?? new CorrelationContext();
+            _diagnostics = options.Diagnostics ?? new StructuredDiagnosticLogger(_time, _correlation, _logger);
             _random = new UnityRandomSource(options.RandomSeed);
             _storage = new UnityStoragePort(options.StorageSubDirectory);
             _assetRuntimeContext = options.AssetRuntimeContext ?? UnityAssetRuntimeContext.ForEditorPreview();
@@ -111,8 +116,8 @@ namespace AIFramework.Adapters.Unity
                 ?? new UnityStreamingAssetsTableLoader(_assets, TableRelativeDirectory);
 
             _factory = new UnityKernelFactory(_spatial, UnityKernelFactory.CreateDefaultPhases(), _tableLoader);
-            _sessions = new GameplaySessionHost(_factory);
-            _bus = new CqeBus();
+            _sessions = new GameplaySessionHost(_factory, diagnostics: _diagnostics);
+            _bus = new CqeBus(_diagnostics);
             _modules = new FrameworkModuleHost();
             _moduleContext = new FrameworkModuleContext(
                 _bus,
@@ -136,7 +141,7 @@ namespace AIFramework.Adapters.Unity
             _saveMigration = new SaveMigrationService(_storage, _time);
             _leaderboard = options.Leaderboard;
             _cloudSave = options.CloudSave;
-            _inventory = new InventoryHandler();
+            _inventory = new InventoryHandler(_diagnostics);
             _redDots = new RedDotTree();
             _popups = new PopupQueue();
             _signInView = new NullSignInView(_logger);
@@ -234,6 +239,12 @@ namespace AIFramework.Adapters.Unity
 
         /// <summary>日志端口。</summary>
         public ILogger Log { get { return _logger; } }
+
+        /// <summary>全链路关联上下文（UI → 命令 → 事务 → 会话 → 外部请求）。</summary>
+        public ICorrelationContext Correlation { get { return _correlation; } }
+
+        /// <summary>统一结构化诊断日志（本地定长环形缓冲 + 隐私脱敏 + 按关联编号导出）。</summary>
+        public IDiagnosticLogger Diagnostics { get { return _diagnostics; } }
 
         /// <summary>因果日志（导出/断言用，不要进热路径）。</summary>
         public RingCausalLog CausalLog { get { return _causalLog; } }

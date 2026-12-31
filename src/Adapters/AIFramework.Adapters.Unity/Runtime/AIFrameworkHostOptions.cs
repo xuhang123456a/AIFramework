@@ -62,5 +62,11 @@ namespace AIFramework.Adapters.Unity
         /// <summary>可选云存档服务；为 <c>null</c> 时不装配。</summary>
         public UnityCloudSaveService? CloudSave { get; set; }
 
+        /// <summary>可选关联上下文；为 <c>null</c> 时宿主创建默认确定性 <see cref="CorrelationContext"/>。</summary>
+        public ICorrelationContext? Correlation { get; set; }
+
+        /// <summary>可选结构化诊断日志；为 <c>null</c> 时宿主创建默认定长环形缓冲 <see cref="StructuredDiagnosticLogger"/>。</summary>
+        public IDiagnosticLogger? Diagnostics { get; set; }
+
     }
 }

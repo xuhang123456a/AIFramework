@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using AIFramework.Contracts.Cqe;
 using AIFramework.Contracts.Meta;
+using AIFramework.Contracts.Services;
 
 namespace AIFramework.Features.Inventory
 {
@@ -27,6 +28,7 @@ namespace AIFramework.Features.Inventory
         /// <summary>空账本快照的共享实例：高频轮询时避免反复分配零长度数组。</summary>
         private static readonly InventoryEntry[] EmptyEntries = Array.Empty<InventoryEntry>();
 
+        private readonly IDiagnosticLogger? _diagnostics;
         private Dictionary<int, int> _counts;
         private HashSet<string> _receipts = new HashSet<string>(StringComparer.Ordinal);
         private Action<InventoryEntrySnapshot[], string[]>? _persist;
@@ -35,8 +37,9 @@ namespace AIFramework.Features.Inventory
         private ICqeBus? _bus;
 
         /// <summary>创建空账本；构造里不注册总线，注册只发生在 <see cref="Register"/>。</summary>
-        public InventoryHandler()
+        public InventoryHandler(IDiagnosticLogger? diagnostics = null)
         {
+            _diagnostics = diagnostics;
             _counts = new Dictionary<int, int>();
         }
 
@@ -110,7 +113,12 @@ namespace AIFramework.Features.Inventory
             if (commands == null) throw new ArgumentNullException(nameof(commands));
             if (committed == null) throw new ArgumentNullException(nameof(committed));
             if (_pending != null) throw new InvalidOperationException("不支持嵌套背包交易。");
-            if (operationId.IsDefined && _receipts.Contains(operationId.Value!)) return false;
+            if (operationId.IsDefined && _receipts.Contains(operationId.Value!))
+            {
+                TryLogDiagnostic(DiagnosticLogLevel.Info, "tx.replay", "duplicate operation skipped", operationId);
+                return false;
+            }
+
             var batch = new Batch(_counts);
             bool committedBatch = false;
             _pending = batch;
@@ -123,12 +131,26 @@ namespace AIFramework.Features.Inventory
                     committedBatch = true;
                 }
             }
+            catch (Exception error)
+            {
+                TryLogDiagnostic(DiagnosticLogLevel.Error, "tx.error", error.Message, operationId);
+                throw;
+            }
             finally
             {
                 _pending = null;
             }
             if (batch.Rejection.HasValue) Publish(batch.Rejection.Value);
-            if (!committedBatch) return false;
+            if (!committedBatch)
+            {
+                if (batch.Failed)
+                {
+                    TryLogDiagnostic(DiagnosticLogLevel.Warning, "tx.rollback", "batch rejected", operationId);
+                }
+
+                return false;
+            }
+
             try
             {
                 Exception? firstError = null;
@@ -142,8 +164,27 @@ namespace AIFramework.Features.Inventory
             finally
             {
                 committed();
+                TryLogDiagnostic(DiagnosticLogLevel.Info, "tx.commit", "events=" + batch.Events.Count, operationId);
             }
             return true;
+        }
+
+        private void TryLogDiagnostic(DiagnosticLogLevel level, string code, string message, OperationId operationId)
+        {
+            IDiagnosticLogger? diagnostics = _diagnostics;
+            if (diagnostics == null)
+            {
+                return;
+            }
+
+            try
+            {
+                diagnostics.Log(level, "Inventory", code, message, operationId: operationId);
+            }
+            catch (Exception)
+            {
+                // 诊断日志异常绝不得破坏已提交的背包事务或覆盖原始业务异常。
+            }
         }
 
         private void Commit(Batch batch, string? operationId)

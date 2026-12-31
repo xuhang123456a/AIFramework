@@ -27,17 +27,25 @@ namespace AIFramework.Contracts.Services
     {
         /// <summary>构造一条上报记录。</summary>
         /// <param name="code">稳定错误码（与 <c>ErrorCatalog</c> 的码可同源，也可用模块前缀，如 <c>network.timeout</c>）。</param>
-        /// <param name="message">摘要（不含堆栈、不含玩家可见文案）。</param>
+        /// <param name="message">摘要（不含堆栈、不含玩家可见文案，已完成隐私脱敏）。</param>
         /// <param name="level">级别。</param>
         /// <param name="occurredAtUnixSeconds">发生时刻（UTC 秒）。</param>
         /// <param name="repeatCount">同码同摘要的重复次数（聚合器会合并）。</param>
-        public ErrorReportEntry(string code, string message, ErrorReportLevel level, long occurredAtUnixSeconds, int repeatCount)
+        /// <param name="correlationId">关联本次调用链的编号（可为 <see cref="CorrelationId.None"/>）。</param>
+        public ErrorReportEntry(
+            string code,
+            string message,
+            ErrorReportLevel level,
+            long occurredAtUnixSeconds,
+            int repeatCount,
+            CorrelationId correlationId = default)
         {
             Code = code;
             Message = message;
             Level = level;
             OccurredAtUnixSeconds = occurredAtUnixSeconds;
             RepeatCount = repeatCount;
+            CorrelationId = correlationId;
         }
 
         /// <summary>稳定错误码。</summary>
@@ -54,6 +62,9 @@ namespace AIFramework.Contracts.Services
 
         /// <summary>重复次数（聚合合并）。</summary>
         public int RepeatCount { get; }
+
+        /// <summary>本次错误关联编号。</summary>
+        public CorrelationId CorrelationId { get; }
     }
 
     /// <summary>上报批次（一次 flush 的内容；不可变数组）。</summary>

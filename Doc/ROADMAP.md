@@ -1,8 +1,8 @@
 # 框架研发路线图
 
-**下一批为 `07A`。** 路线分为**轨 1（框架底座必做轨）**和**轨 2（产品触发轨）**。底座冻结前不批量实现玩法或内容切片；研发期发现公共契约或宿主边界问题**直接重构，不做双轨兼容**。这里的候选方案不自动授予修改公共契约的权限，修改 `Contracts` 前仍须按 [AGENTS.md](../AGENTS.md) 评审确认。
+**下一批为 `07B`。** 路线分为**轨 1（框架底座必做轨）**和**轨 2（产品触发轨）**。底座冻结前不批量实现玩法或内容切片；研发期发现公共契约或宿主边界问题**直接重构，不做双轨兼容**。这里的候选方案不自动授予修改公共契约的权限，修改 `Contracts` 前仍须按 [AGENTS.md](../AGENTS.md) 评审确认。
 
-## 已落地的基础（01～06B）
+## 已落地的基础（01～07A）
 
 | 批次 | 当前结果 | 证据 |
 | --- | --- | --- |
@@ -15,6 +15,7 @@
 | 05 / 05B | 背包检查点唯一写入、竞技场波次与奖励归属、扫雷纯逻辑结算、抽卡批量事务与跨重启幂等 | [InventoryCheckpoint](../src/AIFramework.Core/Save/InventoryCheckpoint.cs)、[事务测试](../tests/AIFramework.Features.Tests/Feature.Gacha/GachaTransactionTests.cs)、[存储测试](../tests/AIFramework.Adapters.Tests/StorageTests.cs) |
 | 06A | `06A-1`、`06A-2`、`06A-3` 全部落地：AI 友好守卫收口、公共契约去战斗绑定、通用宿主与 Demo 组合根拆分、资源运行时上下文与作用域账本 | [架构守卫](../tests/AIFramework.ArchTests/TopologyTests.cs)、[通用宿主](../src/Adapters/AIFramework.Adapters.Unity/Runtime/AIFrameworkUnityHost.cs)、[Demo 组合根](../src/Adapters/AIFramework.Adapters.Unity/Runtime/Demo/AIFrameworkDemoCompositionRoot.cs)、[资源上下文](../src/Adapters/AIFramework.Adapters.Unity/Runtime/Assets/UnityAssetRuntimeContext.cs) |
 | 06B | `06B-1` 与 `06B-2` 全部落地：极薄并行/故障注入/1-10-100 扩展实证、防变砖两阶段启动协议 v2、Windows64/Android 显式多平台构建、10 组 Windows64 真实 IL2CPP Player 故障矩阵与真实 Android ARM64 IL2CPP APK/补丁校验 | [扩展实证脚本](../tools/verify-06b-scale.ps1)、[防变砖守卫](../src/Adapters/AIFramework.Boot.AOT/Runtime/BootHealthGuard.cs)、[多平台构建](../unity/tools/build-player.ps1)、[补丁矩阵脚本](../tools/verify-06b-patch-matrix.ps1) |
+| 07A | 最小关联诊断与日志落地：`CorrelationId`/`ICorrelationContext`/`IDiagnosticLogger`、`PrivacyRedactor` 脱敏、定长环形缓冲、错误聚合关联及 Unity/Console 全链路接线 | [诊断契约](../src/AIFramework.Contracts/Services/DiagnosticsContracts.cs)、[环形日志](../src/AIFramework.Core/Services/StructuredDiagnosticLogger.cs)、[隐私脱敏](../src/AIFramework.Core/Services/PrivacyRedactor.cs)、[关联测试](../tests/AIFramework.Core.Tests/Services/DiagnosticsCorrelationTests.cs) |
 
 Tag `unity-stable-baseline`（`3fc6c8d`）保留历史 Windows 热更新对照；早期 Windows 验证阶段曾用原母包验证过本地 HTTP `0.2.3` 补丁、六个热更程序集加载与内置包回退，仅代表当时 Windows 验证环境。
 
@@ -44,11 +45,11 @@ Tag `unity-stable-baseline`（`3fc6c8d`）保留历史 Windows 热更新对照�
 - **退出证据**：扩展成本实测报告、故障注入记录、自动化补丁矩阵运行报告全部落盘可复核。
 - **可推翻条件**：若实测证明单程序集在 100 切片下编译/增量超标，则立项调整程序集切分并同步评估 AOT 热更清单影响。
 
-### 07A 最小关联诊断与日志（原 09A 前移）
+### 07A 最小关联诊断与日志（原 09A 前移，已落地）
 
 - **进入条件**：`06A` 会话与事务标识确立（可与 `06B` 后半段衔接）。
-- **核心任务**：建立统一结构化日志、错误聚合和贯穿 UI → 命令 → 事务 → 会话 → 外部请求的关联编号（`CorrelationId`），保留本地环形缓冲与隐私脱敏，为 `07B` 网络治理提供可审计排障地基。**不包含**远程配置与灰度开关。
-- **退出证据**：单次失败链路可凭同一关联编号贯通追踪，脱敏反例和环形缓冲边界测试通过。
+- **核心任务（已落地）**：已建立 `CorrelationId`、`ICorrelationContext`（`AsyncLocal` + 确定性单调序号，零 `AIF003` 违规）、`IDiagnosticLogger` / `StructuredDiagnosticLogger`（定长本地环形缓冲）、`PrivacyRedactor`（凭据/JWT/敏感头/邮箱/长数字脱敏）与 `ErrorReportEntry.CorrelationId` 关联，并贯穿接入 `CqeBus`、`InventoryHandler`（`OperationId`）、`GameplaySessionHost`（`GameSessionId`）、`ErrorReportAggregator` 及 Unity/Console 宿主。**不包含**远程配置与灰度开关。
+- **退出证据**：单次失败链路可凭同一 `CorrelationId` 贯通追踪，脱敏反例、环形缓冲覆盖边界与事务/会话测试全通过（见 [DiagnosticsCorrelationTests](../tests/AIFramework.Core.Tests/Services/DiagnosticsCorrelationTests.cs)、[InventoryDiagnosticsTests](../tests/AIFramework.Features.Tests/Feature.Inventory/InventoryDiagnosticsTests.cs)）。
 
 ### 07B 最小网络传输与请求治理（原 07A）
 

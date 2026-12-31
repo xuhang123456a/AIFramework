@@ -33,6 +33,8 @@ namespace AIFramework.Core.Services
         private readonly ICqeBus? _bus;
         private readonly IErrorUploader? _uploader;
         private readonly ITimeProvider _time;
+        private readonly ICorrelationContext? _correlation;
+        private readonly IDiagnosticLogger? _diagnostics;
         private readonly int _dedupWindowSeconds;
         private readonly List<MutableEntry> _pending;
         private long _attemptCount;
@@ -45,16 +47,22 @@ namespace AIFramework.Core.Services
         /// <param name="uploader">可选上报通道；为 null 时只聚合不发送。</param>
         /// <param name="dedupWindowSeconds">去重窗口（秒，&lt;0 视为 0 = 不去重）。</param>
         /// <param name="capacity">待发队列容量（&lt;1 按 1 处理）。</param>
+        /// <param name="correlation">可选关联上下文；用于为每条上报记录绑定当前 <see cref="CorrelationId"/>。</param>
+        /// <param name="diagnostics">可选结构化诊断日志；上报时同步写入脱敏记录。</param>
         public ErrorReportAggregator(
             ITimeProvider time,
             ICqeBus? bus = null,
             IErrorUploader? uploader = null,
             int dedupWindowSeconds = DefaultDedupWindowSeconds,
-            int capacity = DefaultCapacity)
+            int capacity = DefaultCapacity,
+            ICorrelationContext? correlation = null,
+            IDiagnosticLogger? diagnostics = null)
         {
             _time = time ?? throw new ArgumentNullException(nameof(time));
             _bus = bus;
             _uploader = uploader;
+            _correlation = correlation;
+            _diagnostics = diagnostics;
             _dedupWindowSeconds = dedupWindowSeconds < 0 ? 0 : dedupWindowSeconds;
             Capacity = capacity < 1 ? 1 : capacity;
             _pending = new List<MutableEntry>(Capacity);
@@ -100,17 +108,20 @@ namespace AIFramework.Core.Services
         public void Report(ErrorReportLevel level, string code, string message)
         {
             string normalizedCode = string.IsNullOrEmpty(code) ? "unknown" : code!;
-            string normalizedMessage = message ?? string.Empty;
+            string normalizedMessage = PrivacyRedactor.Redact(message);
             long now = _time.ElapsedSeconds > long.MaxValue ? long.MaxValue : (long)_time.ElapsedSeconds;
+            CorrelationId correlationId = _correlation != null ? _correlation.Current : CorrelationId.None;
 
             LastCode = normalizedCode;
             ReportedCount++;
+            WriteDiagnostic(level, normalizedCode, normalizedMessage, correlationId);
 
             for (int i = 0; i < _pending.Count; i++)
             {
                 MutableEntry existing = _pending[i];
                 if (string.Equals(existing.Code, normalizedCode, StringComparison.Ordinal)
                     && string.Equals(existing.Message, normalizedMessage, StringComparison.Ordinal)
+                    && existing.CorrelationId == correlationId
                     && now - existing.LastSeenUnixSeconds <= _dedupWindowSeconds)
                 {
                     existing.RepeatCount++;
@@ -139,6 +150,7 @@ namespace AIFramework.Core.Services
                 FirstSeenUnixSeconds = now,
                 LastSeenUnixSeconds = now,
                 RepeatCount = 1,
+                CorrelationId = correlationId,
             };
 
             EvictIfNeeded();
@@ -252,6 +264,27 @@ namespace AIFramework.Core.Services
             }
         }
 
+        private void WriteDiagnostic(ErrorReportLevel level, string code, string message, CorrelationId correlationId)
+        {
+            IDiagnosticLogger? diagnostics = _diagnostics;
+            if (diagnostics == null)
+            {
+                return;
+            }
+
+            DiagnosticLogLevel diagLevel = level == ErrorReportLevel.Fatal
+                ? DiagnosticLogLevel.Fatal
+                : (level == ErrorReportLevel.Error ? DiagnosticLogLevel.Error : DiagnosticLogLevel.Warning);
+            try
+            {
+                diagnostics.Log(diagLevel, "ErrorReport", code, message, correlationId);
+            }
+            catch (Exception)
+            {
+                // 诊断日志异常不得影响主错误上报链路。
+            }
+        }
+
         /// <summary>待发队列的可变条目（结构体 + 列表索引修改，避免每帧 new class）。</summary>
         private struct MutableEntry
         {
@@ -261,10 +294,11 @@ namespace AIFramework.Core.Services
             public long FirstSeenUnixSeconds;
             public long LastSeenUnixSeconds;
             public int RepeatCount;
+            public CorrelationId CorrelationId;
 
             public ErrorReportEntry ToEntry()
             {
-                return new ErrorReportEntry(Code, Message, Level, FirstSeenUnixSeconds, RepeatCount);
+                return new ErrorReportEntry(Code, Message, Level, FirstSeenUnixSeconds, RepeatCount, CorrelationId);
             }
         }
     }

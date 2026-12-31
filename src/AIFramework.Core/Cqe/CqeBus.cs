@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using AIFramework.Contracts.Cqe;
+using AIFramework.Contracts.Services;
 
 namespace AIFramework.Core.Cqe
 {
@@ -21,6 +22,8 @@ namespace AIFramework.Core.Cqe
     {
         private const int InitialSlotCapacity = 16;
 
+        private readonly IDiagnosticLogger? _diagnostics;
+        private readonly bool _logCommandDispatch;
         private object?[] _commandSlots;
         private object?[] _querySlots;
         private object?[] _eventSlots;
@@ -29,9 +32,14 @@ namespace AIFramework.Core.Cqe
         private int _queryHandlerCount;
         private int _subscriberCount;
 
-        /// <summary>创建一个空的、与其他总线实例完全隔离的总线。</summary>
-        public CqeBus()
+        /// <summary>
+        /// 创建一个空的、与其他总线实例完全隔离的总线。
+        /// 默认仅在命令失败或未注册时记录诊断日志，保持热路径零分配；传入 <paramref name="logCommandDispatch"/> 为 <c>true</c> 时才记录成功派发。
+        /// </summary>
+        public CqeBus(IDiagnosticLogger? diagnostics = null, bool logCommandDispatch = false)
         {
+            _diagnostics = diagnostics;
+            _logCommandDispatch = logCommandDispatch;
             _commandSlots = new object?[InitialSlotCapacity];
             _querySlots = new object?[InitialSlotCapacity];
             _eventSlots = new object?[InitialSlotCapacity];
@@ -62,6 +70,7 @@ namespace AIFramework.Core.Cqe
         {
             int slot = MessageTypeId<TCommand>.Id;
             object?[] slots = _commandSlots;
+            IDiagnosticLogger? diagnostics = _diagnostics;
 
             // 发送路径只读：槽位越界等价于"未注册"，不算异常扩容时机。
             if (slot < slots.Length)
@@ -69,13 +78,51 @@ namespace AIFramework.Core.Cqe
                 ICommandHandler<TCommand>? handler = (ICommandHandler<TCommand>?)slots[slot];
                 if (handler != null)
                 {
-                    handler.Handle(in command);
-                    return;
+                    if (diagnostics == null)
+                    {
+                        handler.Handle(in command);
+                        return;
+                    }
+
+                    if (_logCommandDispatch)
+                    {
+                        TryLogDiagnostic(diagnostics, DiagnosticLogLevel.Debug, "command.dispatch", DescribeMessage(typeof(TCommand)));
+                    }
+
+                    try
+                    {
+                        handler.Handle(in command);
+                        return;
+                    }
+                    catch (Exception error)
+                    {
+                        TryLogDiagnostic(diagnostics, DiagnosticLogLevel.Error, "command.failed",
+                            DescribeMessage(typeof(TCommand)) + ": " + error.Message);
+                        throw;
+                    }
                 }
             }
 
+            string missing = DescribeMessage(typeof(TCommand));
+            if (diagnostics != null)
+            {
+                TryLogDiagnostic(diagnostics, DiagnosticLogLevel.Error, "command.unregistered", missing);
+            }
+
             throw new InvalidOperationException(
-                "No command handler registered for " + DescribeMessage(typeof(TCommand)) + ".");
+                "No command handler registered for " + missing + ".");
+        }
+
+        private static void TryLogDiagnostic(IDiagnosticLogger diagnostics, DiagnosticLogLevel level, string code, string message)
+        {
+            try
+            {
+                diagnostics.Log(level, "CqeBus", code, message);
+            }
+            catch (Exception)
+            {
+                // 诊断端口异常绝不得干扰业务命令执行或覆盖原始异常。
+            }
         }
 
         /// <inheritdoc />

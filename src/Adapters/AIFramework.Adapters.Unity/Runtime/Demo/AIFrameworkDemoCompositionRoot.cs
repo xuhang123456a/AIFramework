@@ -32,10 +32,14 @@ namespace AIFramework.Adapters.Unity.Demo
             resolved.Account = resolved.Account ?? new AccountSessionManager(
                 new UnityAccountService(storage, time, available: true),
                 time);
+            resolved.Correlation ??= new CorrelationContext();
+            resolved.Diagnostics ??= new StructuredDiagnosticLogger(time, resolved.Correlation, logger);
             resolved.ErrorReporter = resolved.ErrorReporter ?? new ErrorReportAggregator(
                 time,
                 bus: null,
-                uploader: new UnityErrorUploader(logger));
+                uploader: new UnityErrorUploader(logger),
+                correlation: resolved.Correlation,
+                diagnostics: resolved.Diagnostics);
             resolved.Leaderboard = resolved.Leaderboard ?? new UnityLeaderboardService(
                 new UnityStoragePort("leaderboard"),
                 slotKey: "leaderboard_top",

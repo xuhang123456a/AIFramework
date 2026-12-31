@@ -53,6 +53,8 @@ namespace AIFramework.Adapters.Console
         private readonly CausalTagRegistry _registry;
         private readonly RingCausalLog _log;
         private readonly SystemTimeProvider _time;
+        private readonly CorrelationContext _correlation;
+        private readonly StructuredDiagnosticLogger _diagnostics;
         private readonly DirectoryBinaryTableLoader _tables;
 
         private GuideHandler? _guide;
@@ -72,22 +74,32 @@ namespace AIFramework.Adapters.Console
             _registry = new CausalTagRegistry();
             _log = new RingCausalLog(256);
             _time = new SystemTimeProvider();
+            _correlation = new CorrelationContext();
+            _diagnostics = new StructuredDiagnosticLogger(_time, _correlation);
             _tables = new DirectoryBinaryTableLoader(ResolveDemoTablesDirectory());
-            _inventory = new InventoryHandler();
+            _inventory = new InventoryHandler(_diagnostics);
             _redDots = new RedDotTree();
             _storageDirectory = Path.Combine(
                 Path.GetTempPath(), "aiframework-smoke", Guid.NewGuid().ToString("N"));
             _storage = new FileSystemStoragePort(_storageDirectory);
-            _innerBus = new CqeBus();
+            _innerBus = new CqeBus(_diagnostics);
 
             int adapterTagId = _registry.Register("adapter.console");
             _bus = new LoggingCqeBus(_innerBus, _log, _registry, adapterTagId);
 
             _factory = new DemoKernelFactory(new MockSpatialWorld(), DemoKernelFactory.DefaultPhases(), _tables);
-            _host = new GameplaySessionHost(_factory);
+            _host = new GameplaySessionHost(_factory, diagnostics: _diagnostics);
         }
 
         public void Run()
+        {
+            using (_correlation.BeginScope(_correlation.NextId("console")))
+            {
+                RunCorrelated();
+            }
+        }
+
+        private void RunCorrelated()
         {
             _writer.WriteLine("=== AIFramework Phase 1 冒烟 ===");
 
@@ -564,7 +576,7 @@ namespace AIFramework.Adapters.Console
         private void WireErrorReport()
         {
             var uploader = new ConsoleErrorUploader(_writer);
-            var reporter = new ErrorReportAggregator(_time, _bus, uploader);
+            var reporter = new ErrorReportAggregator(_time, _bus, uploader, correlation: _correlation, diagnostics: _diagnostics);
 
             reporter.Report(ErrorReportLevel.Warning, "network.timeout", "请求超时");
             reporter.Report(ErrorReportLevel.Warning, "network.timeout", "请求超时");
