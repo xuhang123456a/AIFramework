@@ -473,19 +473,26 @@ namespace AIFramework.Demo.Editor
             public string Address = "";
         }
 
-        private static void ValidateBusinessManifest(string manifestPath)
+        private static void ValidateBusinessManifest(string manifestPath, Dictionary<string, string> expected)
         {
             var manifest = JsonUtility.FromJson<Manifest>(File.ReadAllText(manifestPath));
             var published = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (Entry entry in manifest.AssetList)
                 published.Add(entry.AssetPath, entry.Address);
 
+            BusinessAddress.VerifyPublished(expected, published, BusinessRoots);
+            Debug.Log("[YooAsset] 业务清单校验通过，共 " + expected.Count + " 项。");
+        }
+
+        private static readonly string[] BusinessRoots = { "Assets/Business", "Assets/AIFrameworkDemo/MineSweeper",
+            PrefabFolder, TableFolder, SceneFolder, HotUpdateBytesFolder };
+
+        private static IEnumerable<KeyValuePair<string, string>> BusinessEntries()
+        {
             var rule = new BusinessAddress();
-            int count = 0;
-            foreach (string root in new[] { "Assets/Business", "Assets/AIFrameworkDemo/MineSweeper",
-                PrefabFolder, TableFolder, SceneFolder })
+            foreach (string root in BusinessRoots)
             {
-                if (root == PrefabFolder && !Directory.Exists(root))
+                if ((root == PrefabFolder || root == HotUpdateBytesFolder) && !Directory.Exists(root))
                     continue;
                 foreach (string file in Directory.GetFiles(root, "*", SearchOption.AllDirectories))
                 {
@@ -496,14 +503,11 @@ namespace AIFramework.Demo.Editor
                     bool scene = root == SceneFolder;
                     if (scene && (name == BootSceneFileName || !name.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)))
                         continue;
-                    string address = scene ? Path.GetFileNameWithoutExtension(path)
+                    string address = scene || root == HotUpdateBytesFolder ? Path.GetFileNameWithoutExtension(path)
                         : rule.GetAssetAddress(new AddressRuleData { CollectPath = root, AssetPath = path });
-                    if (!published.TryGetValue(path, out string actual) || actual != address)
-                        throw new InvalidDataException("业务资源未按预期发布 " + path + " → " + address);
-                    count++;
+                    yield return new KeyValuePair<string, string>(path, address);
                 }
             }
-            Debug.Log("[YooAsset] 业务清单校验通过，共 " + count + " 项。");
         }
 #endif
 
@@ -519,6 +523,9 @@ namespace AIFramework.Demo.Editor
             {
                 throw new ArgumentException("无效的 YooAsset 版本号：" + resolvedVersion, nameof(packageVersion));
             }
+#if UNITY_EDITOR
+            var expected = packageName == MainPackageName ? BusinessAddress.IndexByPath(BusinessEntries()) : null;
+#endif
             var buildParameters = new ScriptableBuildParameters
             {
                 BuildOutputRoot = AssetBundleBuilderHelper.GetDefaultBuildOutputRoot(),
@@ -562,8 +569,8 @@ namespace AIFramework.Demo.Editor
             }
 
 #if UNITY_EDITOR
-            if (packageName == MainPackageName)
-                ValidateBusinessManifest(Path.Combine(result.OutputPackageDirectory, packageName + "_" + resolvedVersion + ".json"));
+            if (expected != null)
+                ValidateBusinessManifest(Path.Combine(result.OutputPackageDirectory, packageName + "_" + resolvedVersion + ".json"), expected);
 #endif
             // 首包文件由 YooAsset 自己按 BuildinFileCopyOption 拷进 StreamingAssets，
             // 这里不再手工拷贝：手抄一遍会与它的目录布局（BuildinCatalog.bytes + 哈希 bundle）冲突。

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using AIFramework.Boot.AOT;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 
@@ -13,6 +14,52 @@ namespace AIFramework.Tests.EditMode
     /// </summary>
     public sealed class SceneWiringTests
     {
+        [Test]
+        public void BusinessPrefabs_HaveNoMissingScriptsOrBrokenObjectReferences()
+        {
+            string[] roots = Array.FindAll(new[]
+            {
+                "Assets/Business", "Assets/AIFrameworkDemo/Prefabs", "Assets/AIFrameworkDemo/MineSweeper"
+            }, AssetDatabase.IsValidFolder);
+            Assert.IsNotEmpty(roots);
+            string[] guids = AssetDatabase.FindAssets("t:Prefab", roots);
+            Assert.IsNotEmpty(guids, "未找到业务预制体，不能视为引用检查通过。");
+            var failures = new List<string>();
+            foreach (string guid in guids)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guid);
+                GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                Assert.IsNotNull(prefab, path);
+                foreach (Transform node in prefab.GetComponentsInChildren<Transform>(true))
+                {
+                    string location = path + " / " + AnimationUtility.CalculateTransformPath(node, prefab.transform);
+                    foreach (Component component in node.GetComponents<Component>())
+                    {
+                        if (component == null)
+                        {
+                            failures.Add(location + " Missing Script");
+                            continue;
+                        }
+
+                        using var serialized = new SerializedObject(component);
+                        using var property = serialized.GetIterator();
+                        // SerializeReference 可形成环，同一宿主的引用 ID 只展开一次。
+                        HashSet<long> visited = null;
+                        bool descend = true;
+                        while (property.Next(descend))
+                        {
+                            descend = property.propertyType != SerializedPropertyType.ManagedReference ||
+                                (visited ??= new HashSet<long>()).Add(property.managedReferenceId);
+                            if (property.propertyType == SerializedPropertyType.ObjectReference &&
+                                property.objectReferenceValue == null && property.objectReferenceInstanceIDValue != 0)
+                                failures.Add(location + " " + component.GetType().Name + "." + property.propertyPath);
+                        }
+                    }
+                }
+            }
+            Assert.IsEmpty(failures, string.Join("\n", failures));
+        }
+
         [Test]
         public void BootScene_ContainsPureAotBootControllerOnly()
         {
@@ -32,7 +79,7 @@ namespace AIFramework.Tests.EditMode
                         MonoBehaviour behaviour = behaviours[k];
                         if (behaviour == null)
                         {
-                            continue;
+                            Assert.Fail("BootScene 存在丢失脚本，根节点：" + roots[i].name);
                         }
 
                         if (behaviour is BootController)
