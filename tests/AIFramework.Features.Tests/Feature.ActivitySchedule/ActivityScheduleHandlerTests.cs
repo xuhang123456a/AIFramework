@@ -18,6 +18,59 @@ namespace AIFramework.Features.Tests.ActivitySchedule
 
         private const int DaySeconds = 86400;
 
+        private sealed class RefreshOnOpen : AIFramework.Contracts.Cqe.IEventHandler<ActivityOpenedEvent>
+        {
+            private readonly Action _refresh;
+            public RefreshOnOpen(Action refresh) => _refresh = refresh;
+            public void Handle(in ActivityOpenedEvent evt) => _refresh();
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(60)]
+        public void Tick_RefreshDuringFirstOpen_DeliversWholeBatchBeforeExpiry(int advance)
+        {
+            var harness = ActivityScheduleHarness.Create(ActivityScheduleTableStub.WithRows(
+                Row(1001, AnchorUnix - 1, AnchorUnix + 60, group: 0),
+                Row(1002, AnchorUnix - 1, AnchorUnix + 60, group: 1)));
+            int callbacks = 0;
+            harness.Bus.Subscribe(new RefreshOnOpen(() =>
+            {
+                if (++callbacks == 1)
+                {
+                    harness.AdvanceSeconds(advance);
+                    harness.Tick();
+                    harness.Tick();
+                }
+                Assert.Equal(2, harness.Query().OpenCount);
+                Assert.Empty(harness.ClosedIds());
+            }));
+
+            harness.Tick();
+            Assert.Equal(new[] { 1001, 1002 }, harness.OpenedIds());
+            Assert.Equal(advance == 0 ? Array.Empty<int>() : new[] { 1001, 1002 }, harness.ClosedIds());
+            Assert.Equal(advance == 0 ? 2 : 0, harness.Query().OpenCount);
+            Assert.Equal(advance == 0, harness.Query().Activities[0].IsDailyResetDue);
+        }
+
+        [Fact]
+        public void Tick_ThrowingSubscriber_DoesNotBlockNextRefresh()
+        {
+            var harness = ActivityScheduleHarness.Create(ActivityScheduleTableStub.WithRows(
+                Row(1001, AnchorUnix - 1, AnchorUnix + 60)));
+            harness.Bus.Subscribe(new RefreshOnOpen(() =>
+            {
+                harness.Tick();
+                throw new InvalidOperationException("subscriber failed");
+            }));
+
+            Assert.Throws<InvalidOperationException>(() => harness.Tick());
+            harness.AdvanceSeconds(60);
+            harness.Tick();
+            Assert.Equal(new[] { 1001 }, harness.ClosedIds());
+            Assert.Equal(0, harness.Query().OpenCount);
+        }
+
         [Fact]
         public void Query_BeforeAnyTick_ReturnsClosedSetWithCurrentTime()
         {

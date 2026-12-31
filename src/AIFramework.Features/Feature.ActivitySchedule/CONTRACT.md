@@ -39,6 +39,7 @@
 5. 事件：与上一拍逐位比对，新开 → `ActivityOpenedEvent`，关闭 → `ActivityClosedEvent`；
    `ActivityTickCommand` 幂等，无变化不发事件。事件顺序 = 配置表行顺序。
 6. 顺序固定：先把开启集合与重置标记整体落定，再广播事件；订阅方回调里查询到的是最终态。
+   同步回调触发的刷新合并到本批通知结束后，按最新时间处理。同秒不重复计算，保留当次重置标记。
 7. 快照的开启态只来自最近一次 tick（查询不重算，保证快照与事件同源）；
    `NowUnixSeconds` 与 `secondsRemaining` 按查询时刻的时间源折算。
 

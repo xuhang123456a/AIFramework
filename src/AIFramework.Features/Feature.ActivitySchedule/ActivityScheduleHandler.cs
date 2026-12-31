@@ -68,6 +68,8 @@ namespace AIFramework.Features.ActivitySchedule
 
         /// <summary>最近一次 tick 的开启条数（轮换后的口径）。</summary>
         private int _openCount;
+        private bool _ticking;
+        private bool _refreshRequested;
 
         /// <summary>加载子表并初始化排期状态；构造里不 tick、不注册总线、不发事件。</summary>
         /// <param name="bus">切片消息总线（只用于广播开启/关闭事实）。</param>
@@ -152,7 +154,36 @@ namespace AIFramework.Features.ActivitySchedule
         /// </summary>
         public void Handle(in ActivityTickCommand command)
         {
-            long now = CurrentUnixSeconds();
+            // 同步订阅者可能再次请求刷新。当前批次仍在比较双缓冲，不能提前复用旧数组。
+            if (_ticking)
+            {
+                _refreshRequested = true;
+                return;
+            }
+
+            _ticking = true;
+            try
+            {
+                long now = CurrentUnixSeconds();
+                while (true)
+                {
+                    _refreshRequested = false;
+                    TickAt(now);
+                    if (!_refreshRequested) break;
+                    long next = CurrentUnixSeconds();
+                    if (next == now) break;
+                    now = next;
+                }
+            }
+            finally
+            {
+                _ticking = false;
+                _refreshRequested = false;
+            }
+        }
+
+        private void TickAt(long now)
+        {
             long dayIndex = FloorDivide(now, SecondsPerDay);
             int hourUtc = (int)((now - (dayIndex * SecondsPerDay)) / SecondsPerHour);
 
