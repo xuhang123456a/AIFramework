@@ -33,11 +33,13 @@ namespace AIFramework.Core.Gameplay
         {
             private readonly GameplaySessionHost _host;
             private readonly GameSessionId _sessionId;
+            private readonly GameplayCartridgeId _cartridgeId;
 
-            internal Lease(GameplaySessionHost host, GameSessionId sessionId)
+            internal Lease(GameplaySessionHost host, GameSessionId sessionId, GameplayCartridgeId cartridgeId)
             {
                 _host = host;
                 _sessionId = sessionId;
+                _cartridgeId = cartridgeId;
             }
 
             public bool IsCurrent
@@ -74,6 +76,7 @@ namespace AIFramework.Core.Gameplay
                 IGameplaySession session = Session;
                 GameplayResult result = session.CollectResult();
                 Dispose();
+                ValidateResult(result, _sessionId, _cartridgeId);
                 _host.LogSessionSafe(DiagnosticLogLevel.Info, "session.end",
                     result.CartridgeId.Value + " victory=" + result.IsVictory + " steps=" + result.StepCount,
                     _sessionId);
@@ -112,7 +115,7 @@ namespace AIFramework.Core.Gameplay
             {
                 BeginUnlocked(in request);
                 sessionId = _currentSessionId;
-                _owner = new Lease(this, sessionId);
+                _owner = new Lease(this, sessionId, request.CartridgeId);
                 lease = _owner;
             }
 
@@ -294,15 +297,28 @@ namespace AIFramework.Core.Gameplay
                 IGameplaySession session = _session
                     ?? throw new InvalidOperationException("No active gameplay session to end.");
 
-                result = session.CollectResult();
                 endedId = _currentSessionId;
+                GameplayCartridgeId cartridgeId = _currentCartridgeId!.Value;
+                result = session.CollectResult();
                 ClearUnlocked();
+                ValidateResult(result, endedId, cartridgeId);
             }
 
             LogSessionSafe(DiagnosticLogLevel.Info, "session.end",
                 result.CartridgeId.Value + " victory=" + result.IsVictory + " steps=" + result.StepCount,
                 endedId);
             return result;
+        }
+
+        // CollectResult 正常返回后所有权已交还，即使报告无效也不能再次收取。
+        private static void ValidateResult(GameplayResult result, GameSessionId sessionId, GameplayCartridgeId cartridgeId)
+        {
+            if (result == null || result.SessionId != sessionId || result.CartridgeId != cartridgeId)
+            {
+                throw new InvalidOperationException(
+                    $"Invalid gameplay result: expected {cartridgeId.Value}/{sessionId.Value}, " +
+                    $"received {result?.CartridgeId.Value}/{result?.SessionId.Value}.");
+            }
         }
 
         /// <summary>只释放通过普通 Begin 创建的会话，不干预场景持有的 Lease。</summary>

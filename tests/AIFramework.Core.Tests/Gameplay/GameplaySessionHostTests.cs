@@ -15,6 +15,85 @@ namespace AIFramework.Core.Tests.Gameplay
     /// </summary>
     public sealed class GameplaySessionHostTests
     {
+        private sealed class ScoreDetail { }
+        private sealed class RouteDetail { }
+
+        private sealed class ResultSession : IGameplaySession
+        {
+            private readonly Func<GameplayResult> _collect;
+            private bool _collected;
+
+            public ResultSession(Func<GameplayResult> collect) => _collect = collect;
+            public bool IsFinished { get; private set; }
+            public void Step(float deltaSeconds) => IsFinished = true;
+
+            public GameplayResult CollectResult()
+            {
+                if (!IsFinished || _collected) throw new InvalidOperationException();
+                _collected = true;
+                return _collect();
+            }
+        }
+
+        [Fact]
+        public void IndependentCartridges_ReopenWithDistinctDetailsAndRejectLateCallbacks()
+        {
+            var registry = new GameplayCartridgeRegistry();
+            var score = new GameplayCartridgeId("fixture.score");
+            var route = new GameplayCartridgeId("fixture.route");
+            registry.Register(score, (in GameplaySessionRequest request) =>
+            {
+                var id = request.SessionId;
+                return new ResultSession(() => new GameplayResult(id, score, true, 1, new ScoreDetail()));
+            });
+            registry.Register(route, (in GameplaySessionRequest request) =>
+            {
+                var id = request.SessionId;
+                return new ResultSession(() => new GameplayResult(id, route, true, 1, new RouteDetail()));
+            });
+            using var host = new GameplaySessionHost(registry);
+            var init = new GameplayInitData(1, 7, 2);
+            using var first = host.BeginOwned(score, init);
+            first.Session.Step(1);
+            var result = first.EndAndCollect();
+            Assert.True(result.TryGetDetail<ScoreDetail>(out _));
+            Assert.False(result.TryGetDetail<RouteDetail>(out _));
+            var second = host.Begin(route, init);
+            Assert.Throws<ObjectDisposedException>(() => first.EndAndCollect());
+            second.Step(1);
+            var next = host.EndAndCollect();
+            Assert.NotEqual(result.SessionId, next.SessionId);
+            Assert.True(next.TryGetDetail<RouteDetail>(out _));
+            Assert.False(host.HasActiveSession);
+        }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void ForeignResult_IsRejectedAfterCollectionAndDoesNotBlockReopen(bool owned, bool wrongSession)
+        {
+            var registry = new GameplayCartridgeRegistry();
+            var key = GameplayCartridgeId.Turn;
+            registry.Register(key, (in GameplaySessionRequest request) =>
+            {
+                var id = request.SessionId;
+                return new ResultSession(() => new GameplayResult(
+                    wrongSession ? GameSessionId.None : id,
+                    wrongSession ? key : GameplayCartridgeId.MineSweeper, true, 1));
+            });
+            using var host = new GameplaySessionHost(registry);
+            var init = new GameplayInitData(1, 7, 2);
+            using var lease = owned ? host.BeginOwned(key, init) : null;
+            var session = lease?.Session ?? host.Begin(key, init);
+            session.Step(1);
+            Assert.Throws<InvalidOperationException>(() => lease != null ? lease.EndAndCollect() : host.EndAndCollect());
+            Assert.False(host.HasActiveSession);
+            using var reopened = host.BeginOwned(key, init);
+            Assert.True(reopened.IsCurrent);
+        }
+
         [Fact]
         public void Factory_ReentrantBeginCannotReplaceAnotherLease_AndFailureAllowsRetry()
         {
