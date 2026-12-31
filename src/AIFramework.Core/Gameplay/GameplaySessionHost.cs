@@ -11,11 +11,48 @@ namespace AIFramework.Core.Gameplay
     /// 由适配壳（Console / Unity Bootstrap）决定装配哪一套卡带。
     /// </para>
     /// </summary>
-    public sealed class GameplaySessionHost
+    public sealed class GameplaySessionHost : IDisposable
     {
         private readonly IGameplayKernelFactory _factory;
         private IGameplaySession? _session;
         private GameplayCartridgeId? _currentCartridgeId;
+        private Lease? _owner;
+        private bool _disposed;
+
+        public sealed class Lease : IDisposable
+        {
+            private readonly GameplaySessionHost _host;
+
+            internal Lease(GameplaySessionHost host) => _host = host;
+
+            public bool IsCurrent => ReferenceEquals(_host._owner, this);
+
+            public IGameplaySession Session => IsCurrent ? _host._session! : throw new ObjectDisposedException(nameof(Lease));
+
+            public GameplayResult EndAndCollect()
+            {
+                GameplayResult result = Session.CollectResult();
+                Dispose();
+                return result;
+            }
+
+            public void Dispose()
+            {
+                if (IsCurrent) _host.Clear();
+            }
+        }
+
+        public Lease BeginOwned(GameplayKernelType type, in GameplayInitData init)
+        {
+            Begin(type, in init);
+            return _owner = new Lease(this);
+        }
+
+        public Lease BeginOwned(in GameplaySessionRequest request)
+        {
+            Begin(in request);
+            return _owner = new Lease(this);
+        }
 
         /// <summary>用装配层提供的工厂创建宿主；此时还没有活跃会话。</summary>
         /// <param name="factory">内核工厂，由适配壳注入。</param>
@@ -45,7 +82,7 @@ namespace AIFramework.Core.Gameplay
         /// <see cref="IRealtimeSandbox"/> 布场）。若只暴露 <see cref="HasActiveSession"/>，调用方只能自己
         /// 镜像一份引用，两侧一旦不同步就会重复 <see cref="Begin"/> 抛异常。
         /// </para>
-        /// <para>只读；所有权仍在宿主，释放只能走 <see cref="EndAndCollect"/> 或 <see cref="Release"/>。</para>
+        /// <para>借用引用不授予释放权。场景仅使用开局时取得的 Lease 结算或释放。</para>
         /// </summary>
         public IGameplaySession? Current
         {
@@ -65,6 +102,7 @@ namespace AIFramework.Core.Gameplay
         /// <exception cref="InvalidOperationException">已有活跃会话未结算。</exception>
         public IGameplaySession Begin(GameplayKernelType type, in GameplayInitData init)
         {
+            if (_disposed) throw new ObjectDisposedException(nameof(GameplaySessionHost));
             if (_session != null)
             {
                 throw new InvalidOperationException(
@@ -87,6 +125,7 @@ namespace AIFramework.Core.Gameplay
         /// <summary>按开放式开局请求开启一局；若底层工厂实现了 <see cref="IGameplayCartridgeRegistry"/> 则直接路由，否则尝试兼容回退。</summary>
         public IGameplaySession Begin(in GameplaySessionRequest request)
         {
+            if (_disposed) throw new ObjectDisposedException(nameof(GameplaySessionHost));
             if (_session != null)
             {
                 throw new InvalidOperationException(
@@ -125,18 +164,30 @@ namespace AIFramework.Core.Gameplay
         /// <exception cref="InvalidOperationException">当前没有活跃会话。</exception>
         public GameplayResult EndAndCollect()
         {
+            if (_owner != null) throw new InvalidOperationException("Use the owning lease to collect this session.");
             IGameplaySession session = _session
                 ?? throw new InvalidOperationException("No active gameplay session to end.");
 
             GameplayResult result = session.CollectResult();
-            _session = null;
-            _currentCartridgeId = null;
+            Clear();
             return result;
         }
 
-        /// <summary>丢弃当前会话引用（未结束时强制释放，仅供测试与异常兜底使用）。</summary>
+        /// <summary>只释放通过普通 Begin 创建的会话，不干预场景持有的 Lease。</summary>
         public void Release()
         {
+            if (_owner == null) Clear();
+        }
+
+        public void Dispose()
+        {
+            _disposed = true;
+            Clear();
+        }
+
+        private void Clear()
+        {
+            _owner = null;
             _session = null;
             _currentCartridgeId = null;
         }

@@ -4,6 +4,8 @@ using System.Collections;
 using System.Text;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Gameplay.Turn;
+using AIFramework.Core.Gameplay;
+using AIFramework.Kernel.Turn.MineSweeper;
 using TMPro;
 using UnityEngine;
 
@@ -43,6 +45,7 @@ namespace AIFramework.Adapters.Unity.Battle
 
         private AIFrameworkUnityHost? _host;
         private IGameplaySession? _session;
+        private GameplaySessionHost.Lease? _lease;
         private ITimedGameplaySession? _timedSession;
         private IMineSweeperReadView? _view;
         private IMineSweeperInput? _input;
@@ -142,22 +145,22 @@ namespace AIFramework.Adapters.Unity.Battle
                 UpdateCountdownWarnings(remaining);
             }
 
-            if (_timedSession.IsTimedOut)
+            if (_session.IsFinished)
             {
-                _ended = true;
-                gamestatus = 2;
-                StartCoroutine(CoTimeoutSequence());
+                FinishRound();
             }
         }
 
         private void OnDestroy()
         {
             _audioPlayer?.UnbindAudioService();
-            if (_host != null && _host.Sessions.HasActiveSession)
-            {
-                _host.Sessions.Release();
-            }
+            ReleaseSession();
+        }
 
+        private void ReleaseSession()
+        {
+            _lease?.Dispose();
+            _lease = null;
             _session = null;
             _timedSession = null;
             _view = null;
@@ -224,10 +227,7 @@ namespace AIFramework.Adapters.Unity.Battle
 
                 _audioPlayer?.BindAudioService(_host.Audio);
 
-                if (_host.Sessions.HasActiveSession)
-                {
-                    _host.Sessions.Release();
-                }
+                ReleaseSession();
             }
             catch (Exception exception)
             {
@@ -250,7 +250,8 @@ namespace AIFramework.Adapters.Unity.Battle
 
             try
             {
-                _session = _host.Sessions.Begin(in request);
+                _lease = _host.Sessions.BeginOwned(in request);
+                _session = _lease.Session;
             }
             catch (Exception exception)
             {
@@ -264,6 +265,7 @@ namespace AIFramework.Adapters.Unity.Battle
             if (_view == null || _input == null || _timedSession == null)
             {
                 Debug.LogError("[MineSweeperBootstrap] 会话未实现 IMineSweeperReadView/IMineSweeperInput/ITimedGameplaySession。");
+                ReleaseSession();
                 return false;
             }
 
@@ -271,6 +273,7 @@ namespace AIFramework.Adapters.Unity.Battle
             if (!_input.TryInitializeBoard())
             {
                 Debug.LogError("[MineSweeperBootstrap] 初始化盘面失败，请检查行列与雷数配置。");
+                ReleaseSession();
                 return false;
             }
 
@@ -489,9 +492,18 @@ namespace AIFramework.Adapters.Unity.Battle
                 return;
             }
 
+            FinishRound();
+        }
+
+        private void FinishRound()
+        {
+            if (_ended || _view == null || _timedSession == null || _lease?.IsCurrent != true || !_timedSession.IsFinished) return;
             _ended = true;
             gamestatus = 2;
-            StartCoroutine(CoWinSequence());
+            var settlement = new MineSweeperSettlement(_view.IsCleared, _view.ExplodedCount, _view.Score,
+                _timedSession.RemainingSeconds, _view.Energy, _view.EnergyThreshold, _view.ItemACount, _view.ItemBCount);
+            if (!isReplay) settlement.NotifyOnce(win => _host!.PublishGameFinished(GameplayKernelType.Turn, 1, win));
+            StartCoroutine(settlement.Victory ? CoWinSequence(settlement) : CoTimeoutSequence(settlement));
         }
 
         private void UpdateCountdownWarnings(float remaining)
@@ -527,7 +539,7 @@ namespace AIFramework.Adapters.Unity.Battle
             }
         }
 
-        private IEnumerator CoWinSequence()
+        private IEnumerator CoWinSequence(MineSweeperSettlement settlement)
         {
             _audioPlayer?.StopBgm();
             _audioPlayer?.PlayAllClear();
@@ -539,10 +551,10 @@ namespace AIFramework.Adapters.Unity.Battle
                 AllClear.SetActive(true);
             }
 
-            yield return CoFinishSettle(isWin: true, initialDelay: 1.5f);
+            yield return CoFinishSettle(settlement, 1.5f);
         }
 
-        private IEnumerator CoTimeoutSequence()
+        private IEnumerator CoTimeoutSequence(MineSweeperSettlement settlement)
         {
             _audioPlayer?.StopBgm();
             _audioPlayer?.PlayTimeOut();
@@ -554,39 +566,21 @@ namespace AIFramework.Adapters.Unity.Battle
                 TimeOut.SetActive(true);
             }
 
-            yield return CoFinishSettle(isWin: false, initialDelay: 2.0f);
+            yield return CoFinishSettle(settlement, 2.0f);
         }
 
-        private IEnumerator CoFinishSettle(bool isWin, float initialDelay)
+        private IEnumerator CoFinishSettle(MineSweeperSettlement settlement, float initialDelay)
         {
             if (_view == null)
             {
                 yield break;
             }
 
-            int explodedCount = _view.ExplodedCount;
-            int itemABonus = explodedCount == 0 ? _view.ItemACount * 500 : 0;
-            int itemBBonus = explodedCount == 0 ? _view.ItemBCount * 500 : 0;
-            int unusedBonus = itemABonus + itemBBonus;
-            int energyBonus = (explodedCount == 0 && _view.EnergyThreshold > 0)
-                ? (int)(_view.Energy * (500f / _view.EnergyThreshold))
-                : 0;
-            int completeScore = (isWin && explodedCount == 0) ? 3000 : 0;
-
-            _host?.PublishGameFinished(GameplayKernelType.Turn, 1, isWin);
-
-            int timeScore = 0;
-            if (isWin)
-            {
-                float remaining = _timedSession != null ? _timedSession.RemainingSeconds : 0f;
-                double rawTimeScore = explodedCount == 0
-                    ? (remaining / 0.1d * 3d)
-                    : (remaining / 0.5d * 3d);
-                timeScore = (int)rawTimeScore;
-            }
-
-            int rollingScore = _view.Score;
-            int totalScore = rollingScore + completeScore + timeScore + energyBonus + unusedBonus;
+            int unusedBonus = settlement.UnusedBonus;
+            int energyBonus = settlement.EnergyBonus;
+            int completeScore = settlement.ClearBonus;
+            int timeScore = settlement.TimeBonus;
+            int rollingScore = settlement.BaseScore;
 
             yield return new WaitForSeconds(initialDelay);
 
@@ -622,8 +616,8 @@ namespace AIFramework.Adapters.Unity.Battle
             }
 
             _hudOverlay?.ShowSettle(
-                isWin,
-                totalScore,
+                settlement.Victory,
+                settlement.Total,
                 _view.RevealScore,
                 completeScore,
                 timeScore,

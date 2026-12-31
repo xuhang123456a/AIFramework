@@ -210,8 +210,7 @@ namespace AIFramework.Core.Tests.Kernel
             GameplayResult result = world.CollectResult();
             Assert.True(result.IsVictory);
             Assert.Contains(GameplayTags.EventShieldReflected, result.TriggeredTags);
-            Assert.Single(result.Loots);
-            Assert.Equal(2001, result.Loots[0].ItemId);
+            Assert.Empty(result.Loots);
         }
 
         [Fact]
@@ -337,9 +336,7 @@ namespace AIFramework.Core.Tests.Kernel
             Assert.Equal(GameplayKernelType.Realtime, result.KernelType);
             Assert.Equal(1, result.StepCount);
             Assert.Equal(1, result.RemainingUnits);
-            Assert.Single(result.Loots);
-            Assert.Equal(2001, result.Loots[0].ItemId);
-            Assert.Equal(1, result.Loots[0].Count);
+            Assert.Empty(result.Loots);
 
             Assert.Throws<InvalidOperationException>(() => world.CollectResult());
         }

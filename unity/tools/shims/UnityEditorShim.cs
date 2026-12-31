@@ -339,6 +339,16 @@ namespace UnityEditor.SceneManagement
 
 namespace UnityEngine.SceneManagement
 {
+    public struct CreateSceneParameters
+    {
+        public CreateSceneParameters(LocalPhysicsMode mode) { }
+    }
+
+    public static class PhysicsSceneExtensions
+    {
+        public static PhysicsScene GetPhysicsScene(this Scene scene) => default;
+    }
+
     public enum LoadSceneMode
     {
         Single = 0,
@@ -377,6 +387,9 @@ namespace UnityEngine.SceneManagement
     /// <summary>场景加载桩。</summary>
     public static class SceneManager
     {
+        public static Scene CreateScene(string name, CreateSceneParameters parameters) => default;
+        public static void MoveGameObjectToScene(GameObject gameObject, Scene scene) { }
+        public static AsyncOperation UnloadSceneAsync(Scene scene) => new AsyncOperation();
         /// <summary>按名加载。</summary>
         public static void LoadScene(string sceneName)
         {

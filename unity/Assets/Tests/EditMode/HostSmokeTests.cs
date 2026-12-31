@@ -1,12 +1,15 @@
 using System.Collections.Generic;
+using System.IO;
 using AIFramework.Adapters.Unity;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Localization;
 using AIFramework.Contracts.Meta;
 using AIFramework.Contracts.Services;
 using AIFramework.Contracts.Numerics;
+using AIFramework.Core.Save;
 using AIFramework.Demo.Editor;
 using AIFramework.Features.DailySignIn;
+using AIFramework.Features.Gacha;
 using AIFramework.Features.Localization;
 using AIFramework.Features.Mail;
 using AIFramework.Features.Quest;
@@ -29,7 +32,7 @@ namespace AIFramework.Tests.EditMode
 
         private static AIFrameworkUnityHost CreateHost()
         {
-            var host = new AIFrameworkUnityHost(storageSubDirectory: TestStorageDir);
+            var host = new AIFrameworkUnityHost(storageSubDirectory: TestStorageDir + System.Guid.NewGuid().ToString("N"));
             host.Initialize();
             return host;
         }
@@ -102,6 +105,63 @@ namespace AIFramework.Tests.EditMode
 
             Assert.AreEqual(goldBefore - first.PriceCount, host.Inventory.GetCount(MetaItemIds.Gold), "扣款金额不对。");
             Assert.AreEqual(1, host.Inventory.GetCount(first.ItemId), "商品未入账。");
+        }
+
+        [Test]
+        public void Inventory_PersistsAcrossHostRestart_AndRefusesToOverwriteCorruptSave()
+        {
+            string storageDir = TestStorageDir + "-persist-" + System.Guid.NewGuid().ToString("N");
+            using (var first = new AIFrameworkUnityHost(storageSubDirectory: storageDir))
+            {
+                first.Initialize();
+                Assert.AreEqual(1000, first.Inventory.GetCount(MetaItemIds.Gold), "新档默认金币应为 1000。");
+                var consume = new ConsumeItemCommand(MetaItemIds.Gold, 100, 0);
+                first.Bus.Send(in consume);
+                Assert.AreEqual(900, first.Inventory.GetCount(MetaItemIds.Gold));
+            }
+
+            using (var second = new AIFrameworkUnityHost(storageSubDirectory: storageDir))
+            {
+                second.Initialize();
+                Assert.AreEqual(900, second.Inventory.GetCount(MetaItemIds.Gold), "重启后应恢复已提交余额。");
+            }
+
+            using (var broken = new AIFrameworkUnityHost(storageSubDirectory: storageDir))
+            {
+                var save = new SaveService(broken.Storage, "lobby");
+                byte[] corrupt = { 1, 2, 3, 4, 5 };
+                broken.Storage.Write(save.Key(0), corrupt);
+                Assert.Throws<InvalidDataException>(() => broken.Initialize());
+                CollectionAssert.AreEqual(corrupt, broken.Storage.Read(save.Key(0)), "坏档不得被覆盖。");
+            }
+        }
+
+        [Test]
+        public void Gacha_Draw_CommitsTransaction_AndPersistsAcrossRestart()
+        {
+            string storageDir = TestStorageDir + "-gacha-" + System.Guid.NewGuid().ToString("N");
+            int itemId;
+            using (var first = new AIFrameworkUnityHost(storageSubDirectory: storageDir))
+            {
+                first.Initialize();
+                Assert.IsTrue(first.GachaAvailable, "抽卡切片未装配。");
+                int goldBefore = first.Inventory.GetCount(MetaItemIds.Gold);
+                Assert.AreEqual(1000, goldBefore);
+
+                first.Bus.Send(new DrawGachaCommand(1));
+
+                Assert.AreEqual(900, first.Inventory.GetCount(MetaItemIds.Gold));
+                Assert.IsNotNull(first.Gacha.LastResult);
+                itemId = first.Gacha.LastResult!.Items[0].ItemId;
+                Assert.AreEqual(1, first.Inventory.GetCount(itemId));
+            }
+
+            using (var second = new AIFrameworkUnityHost(storageSubDirectory: storageDir))
+            {
+                second.Initialize();
+                Assert.AreEqual(900, second.Inventory.GetCount(MetaItemIds.Gold));
+                Assert.AreEqual(1, second.Inventory.GetCount(itemId));
+            }
         }
 
         [Test]

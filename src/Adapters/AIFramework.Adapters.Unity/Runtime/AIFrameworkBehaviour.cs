@@ -3,8 +3,8 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 using AIFramework.Contracts.Gameplay;
-using AIFramework.Contracts.Meta;
 using AIFramework.Contracts.Numerics;
+using AIFramework.Core.Gameplay;
 using AIFramework.Features.DailySignIn;
 using AIFramework.Kernel.Realtime;
 using UnityEngine;
@@ -71,6 +71,8 @@ namespace AIFramework.Adapters.Unity
         /// 走 <c>Sessions</c> 属性只会多一层间接；更重要的是它明确了"本组件只推 Realtime 卡带"。
         /// </summary>
         private IGameplaySession? _activeSession;
+        private GameplaySessionHost.Lease? _lease;
+        private string _settlementId = string.Empty;
 
         /// <summary>当前实时战局布场入口（Contracts 接口，不依赖内核具体类型）；回合制会话时为 <c>null</c>。</summary>
         private IRealtimeSandbox? _activeSandbox;
@@ -181,7 +183,7 @@ namespace AIFramework.Adapters.Unity
         private void Update()
         {
             IGameplaySession? session = _activeSession;
-            if (session == null)
+            if (session == null || _lease?.IsCurrent != true)
             {
                 return;
             }
@@ -238,19 +240,16 @@ namespace AIFramework.Adapters.Unity
         /// <summary>卸载时释放本场景会话与引用（不销毁全局常驻宿主）。</summary>
         private void OnDestroy()
         {
-            bool hadSession = _activeSession != null;
+            if (_lease?.IsCurrent == true) _host?.Spatial.Clear();
+            _lease?.Dispose();
+            _lease = null;
             _activeSession = null;
             _activeSandbox = null;
             _stepAccumulator = 0f;
             _resultPending = false;
             _ready = false;
 
-            AIFrameworkUnityHost? host = _host;
             _host = null;
-            if (hadSession && host != null && host.Sessions.HasActiveSession)
-            {
-                host.Sessions.Release();
-            }
         }
 
         /// <summary>
@@ -262,7 +261,6 @@ namespace AIFramework.Adapters.Unity
         /// <returns>是否成功创建实时战局。</returns>
         public bool BeginRealtime(int levelId, int randomSeed, int unitCount)
         {
-            _activeLevelId = levelId;
             AIFrameworkUnityHost? host = _host;
             if (!_ready || host == null)
             {
@@ -280,13 +278,19 @@ namespace AIFramework.Adapters.Unity
 
             var init = new GameplayInitData(levelId, randomSeed, unitCount);
             _stepAccumulator = 0f;
-            _activeSession = host.Sessions.Begin(GameplayKernelType.Realtime, in init);
+            _lease = host.Sessions.BeginOwned(GameplayKernelType.Realtime, in init);
+            _settlementId = "realtime:" + Guid.NewGuid().ToString("N");
+            _activeLevelId = levelId;
+            _activeSession = _lease.Session;
 
             // 只按 Contracts 接口拿布场能力：适配层不再依赖 BattleWorld 具体类型。
             _activeSandbox = _activeSession as IRealtimeSandbox;
             if (_activeSandbox == null)
             {
                 host.Log.Error("Realtime 内核未实现 IRealtimeSandbox，无法布场。");
+                _lease.Dispose();
+                _lease = null;
+                _activeSession = null;
                 return false;
             }
 
@@ -455,27 +459,20 @@ namespace AIFramework.Adapters.Unity
         private void CollectAndLogResult()
         {
             AIFrameworkUnityHost? host = _host;
-            if (host == null || !host.Sessions.HasActiveSession)
+            if (host == null || _lease?.IsCurrent != true)
             {
                 return;
             }
 
-            GameplayResult result = host.Sessions.EndAndCollect();
+            GameplayResult result = _lease.EndAndCollect();
+            int reflected = _activeSandbox?.ReflectedCount ?? 0;
+            int interrupted = _activeSandbox?.InterruptedCount ?? 0;
+            _lease = null;
+            _activeSandbox = null;
+            host.Spatial.Clear();
 
             // 一局结束是"事实"，广播给任务/活动/成就类切片；它们不需要知道这是哪个内核。
-            host.PublishGameFinished(GameplayKernelType.Realtime, _activeLevelId, result.IsVictory);
-
-            IReadOnlyList<LootItem> loots = result.Loots;
-            for (int i = 0; i < loots.Count; i++)
-            {
-                LootItem loot = loots[i];
-                host.Bus.Send(new GrantItemCommand(loot.ItemId, loot.Count, MetaReasonTags.GameLoot));
-            }
-
-            IRealtimeSandbox? sandbox = _activeSandbox;
-            int reflected = sandbox != null ? sandbox.ReflectedCount : 0;
-            int interrupted = sandbox != null ? sandbox.InterruptedCount : 0;
-            _activeSandbox = null;
+            host.SettleRealtime(_activeLevelId, result.IsVictory, null, _settlementId);
 
             host.Log.Info("[Realtime] 结算：胜负=" + result.IsVictory
                 + "，推演帧数=" + result.StepCount

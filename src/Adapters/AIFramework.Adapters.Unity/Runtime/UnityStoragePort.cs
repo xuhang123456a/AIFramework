@@ -161,8 +161,7 @@ namespace AIFramework.Adapters.Unity
         /// </summary>
         /// <remarks>
         /// 部分平台（历史上某些 Mono / 只读文件系统）没有实现 <c>File.Replace</c>，会抛
-        /// <see cref="NotSupportedException"/>；此时退成"先删后移动"，虽然丢掉"原子"这一步，
-        /// 但至少不会让写档整体失败——这条兜底路径必须在日志里能识别出来（异常本身即信号）。
+        /// <see cref="NotSupportedException"/>。让调用者取消提交，不能先删除原档。
         /// </remarks>
         private static void Replace(string tempPath, string targetPath)
         {
@@ -172,15 +171,7 @@ namespace AIFramework.Adapters.Unity
                 return;
             }
 
-            try
-            {
-                File.Replace(tempPath, targetPath, null);
-            }
-            catch (NotSupportedException)
-            {
-                File.Delete(targetPath);
-                File.Move(tempPath, targetPath);
-            }
+            File.Replace(tempPath, targetPath, null);
         }
 
         /// <summary>校验键名并映射到绝对路径；这是防目录穿越的唯一入口。</summary>

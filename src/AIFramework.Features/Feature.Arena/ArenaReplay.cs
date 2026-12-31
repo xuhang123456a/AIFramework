@@ -22,7 +22,7 @@ namespace AIFramework.Features.Arena
         /// <summary>
         /// 构造脚本。
         /// </summary>
-        /// <param name="randomSeed">本局随机种子；后续波次按 <c>种子 + 波次</c> 派生（与竞技场开波逻辑一致）。</param>
+        /// <param name="randomSeed">每次实战或回放独立创建随机流的初始种子。</param>
         /// <param name="waveCount">参与回放的波次数，必须落在 <c>0..waves.Length</c>。</param>
         /// <param name="waves">每波敌人参数；构造期只复制前 <paramref name="waveCount"/> 项。</param>
         /// <exception cref="ArgumentNullException"><paramref name="waves"/> 为 <c>null</c>。</exception>
@@ -49,7 +49,7 @@ namespace AIFramework.Features.Arena
             Array.Copy(waves, _waves, waveCount);
         }
 
-        /// <summary>本局随机种子（第一波用它，后续波次按 <c>种子 + 波次</c> 派生）。</summary>
+        /// <summary>本局随机种子；每波会话种子由装配层持有、以该种子初始化的随机流依次派生。</summary>
         public int RandomSeed { get; }
 
         /// <summary>参与回放的波次数（不含"主角"这个额外单位）。</summary>
@@ -77,19 +77,13 @@ namespace AIFramework.Features.Arena
             return (int)Math.Min(ArenaRules.FrameBudget(WaveCount), framesUsed + interval);
         }
 
-        /// <summary>
-        /// 每波敌人参数。<b>返回构造期复制出的内部数组</b>：读取零分配，调用方只读、不得改写元素。
-        /// </summary>
-        public WaveSpec[] Waves
-        {
-            get { return _waves; }
-        }
+        public ReadOnlySpan<WaveSpec> Waves => _waves;
     }
 
     /// <summary>
-    /// 一波敌人的布场参数：数量、判定半径和出怪间隔。
+    /// 一波敌人的布场参数：数量、判定半径、出怪间隔、血量、移动速度与胜利奖励。
     /// <para>位置由竞技场的等角圆算法按 <c>(序号, 数量)</c> 唯一决定，因此不需要进脚本；
-    /// 速度/伤害/血量是全局常量，同属"同一份代码"的前提，也不进脚本。</para>
+    /// 其余可调参数随脚本保存，保证实战与回放使用同一份输入。</para>
     /// </summary>
     public readonly struct WaveSpec
     {
@@ -97,8 +91,19 @@ namespace AIFramework.Features.Arena
         /// <param name="enemyCount">本波敌人数量（不包括主角）。</param>
         /// <param name="radius">敌人判定半径（世界单位）。</param>
         /// <param name="spawnIntervalMs">与上一波开场的最短间隔，内置脚本默认清场后立即换波。</param>
-        public WaveSpec(int enemyCount, float radius, int spawnIntervalMs = 0)
+        /// <param name="enemyHp">单个敌人血量（1..10000）。</param>
+        /// <param name="enemySpeedPermille">敌人移动速度千分比（0..3000）。</param>
+        /// <param name="rewardGold">本波计入通关奖励的金币（&gt;=0）。</param>
+        public WaveSpec(int enemyCount, float radius, int spawnIntervalMs = 0,
+            int enemyHp = 10, int enemySpeedPermille = 1000, int rewardGold = 0)
         {
+            if (enemyHp < 1 || enemyHp > 10000) throw new ArgumentOutOfRangeException(nameof(enemyHp));
+            if (enemySpeedPermille < 0 || enemySpeedPermille > 3000) throw new ArgumentOutOfRangeException(nameof(enemySpeedPermille));
+            if (rewardGold < 0) throw new ArgumentOutOfRangeException(nameof(rewardGold));
+            if (!(radius > 0) || float.IsInfinity(radius)) throw new ArgumentOutOfRangeException(nameof(radius));
+            EnemyHp = enemyHp;
+            EnemySpeedPermille = enemySpeedPermille;
+            RewardGold = rewardGold;
             if (spawnIntervalMs < 0)
             {
                 throw new ArgumentOutOfRangeException(nameof(spawnIntervalMs));
@@ -114,7 +119,17 @@ namespace AIFramework.Features.Arena
         /// <summary>敌人判定半径（世界单位）。</summary>
         public float Radius { get; }
 
+        /// <summary>与上一波开场的最短间隔（毫秒）。</summary>
         public int SpawnIntervalMs { get; }
+
+        /// <summary>单个敌人血量。</summary>
+        public int EnemyHp { get; }
+
+        /// <summary>敌人移动速度千分比。</summary>
+        public int EnemySpeedPermille { get; }
+
+        /// <summary>本波计入通关奖励的金币。</summary>
+        public int RewardGold { get; }
     }
 
     /// <summary>

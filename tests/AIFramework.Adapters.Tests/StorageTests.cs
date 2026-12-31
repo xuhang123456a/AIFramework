@@ -2,6 +2,10 @@ using System;
 using System.IO;
 using System.Text;
 using AIFramework.Adapters.Console;
+using AIFramework.Contracts.Meta;
+using AIFramework.Core.Cqe;
+using AIFramework.Core.Save;
+using AIFramework.Features.Inventory;
 using Xunit;
 
 namespace AIFramework.Adapters.Tests
@@ -16,6 +20,108 @@ namespace AIFramework.Adapters.Tests
     {
         /// <summary>冒烟与测试统一使用的键名。</summary>
         private const string StateKey = "signin.state";
+
+        private static InventoryHandler Open(InventoryCheckpoint checkpoint)
+        {
+            var handler = new InventoryHandler();
+            var items = checkpoint.Load(out string[] receipts);
+            handler.RestoreOnce(items, receipts, checkpoint.Save);
+            handler.Register(new CqeBus());
+            return handler;
+        }
+
+        [Fact]
+        public void Inventory_RestartPreservesBalancesAndReceiptsIncludingZeroGold()
+        {
+            var storage = new FileSystemStoragePort(RootPath);
+            var checkpoint = new InventoryCheckpoint(storage, new SaveService(storage, "lobby"));
+            var ledger = Open(checkpoint);
+            Assert.Equal(1000, ledger.GetCount(MetaItemIds.Gold));
+            var purchase = new ExchangeItemsCommand(MetaItemIds.Gold, 100, 2001, 1, 1);
+            ledger.ExecuteBatch("purchase:1", () => ledger.Handle(purchase), () => { });
+            var restarted = Open(checkpoint);
+            restarted.ExecuteBatch("purchase:1", () => throw new Exception("重复交易"), () => throw new Exception("重复发奖"));
+            Assert.Equal(900, restarted.GetCount(MetaItemIds.Gold));
+            Assert.Equal(1, restarted.GetCount(2001));
+            restarted.Handle(new ConsumeItemCommand(MetaItemIds.Gold, 900, 1));
+            Assert.Equal(0, Open(checkpoint).GetCount(MetaItemIds.Gold));
+        }
+
+        [Fact]
+        public void Inventory_MigratesOldSaveAndRefusesToOverwriteDamage()
+        {
+            var storage = new FileSystemStoragePort(RootPath);
+            var save = new SaveService(storage, "lobby");
+            var checkpoint = new InventoryCheckpoint(storage, save);
+            save.Save(0, new SaveEnvelope(1, InventorySaveCodec.Encode(new[] { new InventoryEntrySnapshot(2001, 3) })));
+            Assert.Equal(3, Open(checkpoint).GetCount(2001));
+            Assert.Equal(0, Open(checkpoint).GetCount(MetaItemIds.Gold));
+            save.Save(0, new SaveEnvelope(SaveService.CurrentVersion,
+                InventorySaveCodec.EncodeV2(new[] { new InventorySaveEntry(2001, 4, 123) })));
+            Assert.Equal(4, Open(checkpoint).GetCount(2001));
+            save.Save(0, new SaveEnvelope(SaveService.CurrentVersion, new byte[] { 0xFF, 0xFF, 0xFF, 0xFF, 9, 0, 0, 0, 0, 0, 0, 0 }));
+            Assert.Throws<InvalidDataException>(() => Open(checkpoint));
+            save.Save(0, new SaveEnvelope(SaveService.CurrentVersion, new byte[] { 1, 2, 3 }));
+            Assert.Throws<InvalidDataException>(() => Open(checkpoint));
+            byte[] corrupted = storage.Read(save.Key(0))!;
+            corrupted[^1] ^= 1;
+            storage.Write(save.Key(0), corrupted);
+            Assert.Throws<InvalidDataException>(() => Open(checkpoint));
+            Assert.Equal(corrupted, storage.Read(save.Key(0)));
+        }
+
+        [Theory]
+        [InlineData(4)]
+        [InlineData(7)]
+        [InlineData(8)]
+        [InlineData(11)]
+        public void Inventory_TruncatedEnvelope_ThrowsInvalidDataWithoutOverwrite(int length)
+        {
+            var storage = new FileSystemStoragePort(RootPath);
+            var save = new SaveService(storage, "lobby");
+            var checkpoint = new InventoryCheckpoint(storage, save);
+            byte[] payload = new byte[length];
+            for (int index = 0; index < 4; index++)
+            {
+                payload[index] = 0xFF;
+            }
+            save.Save(0, new SaveEnvelope(SaveService.CurrentVersion, payload));
+            byte[] before = storage.Read(save.Key(0))!;
+
+            Assert.Throws<InvalidDataException>(() => Open(checkpoint));
+            Assert.Equal(before, storage.Read(save.Key(0)));
+        }
+
+        [Fact]
+        public void Inventory_CheckpointRejectsUnreadableInputsWithoutOverwrite()
+        {
+            var storage = new FileSystemStoragePort(RootPath);
+            var save = new SaveService(storage, "lobby");
+            var checkpoint = new InventoryCheckpoint(storage, save);
+            var items = new[] { new InventoryEntrySnapshot(MetaItemIds.Gold, 1000) };
+            checkpoint.Save(items, new[] { "ok" });
+            byte[] before = storage.Read(save.Key(0))!;
+            string[] tooManyReceipts = new string[InventoryCheckpoint.MaxReceipts + 1];
+            for (int index = 0; index < tooManyReceipts.Length; index++)
+            {
+                tooManyReceipts[index] = "op-" + index;
+            }
+
+            Assert.Throws<InvalidDataException>(() => checkpoint.Save(items, tooManyReceipts));
+            Assert.Throws<InvalidDataException>(() => checkpoint.Save(items, new[] { "dup", "dup" }));
+            Assert.Throws<InvalidDataException>(() => checkpoint.Save(items, new[] { "   " }));
+            Assert.Throws<InvalidDataException>(
+                () => checkpoint.Save(items, new[] { new string('x', InventoryCheckpoint.MaxReceiptBytes + 1) }));
+            Assert.Throws<InvalidDataException>(
+                () => checkpoint.Save(new[] { new InventoryEntrySnapshot(0, 1) }, Array.Empty<string>()));
+            Assert.Throws<InvalidDataException>(
+                () => checkpoint.Save(new[] { new InventoryEntrySnapshot(1, 0) }, Array.Empty<string>()));
+            Assert.Throws<InvalidDataException>(
+                () => checkpoint.Save(
+                    new[] { new InventoryEntrySnapshot(1, 1), new InventoryEntrySnapshot(1, 1) },
+                    Array.Empty<string>()));
+            Assert.Equal(before, storage.Read(save.Key(0)));
+        }
 
         [Fact]
         public void Write_ThenRead_RoundTripsExactBytes()

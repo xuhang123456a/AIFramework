@@ -96,7 +96,15 @@ namespace AIFramework.Adapters.Unity
             {
                 ServiceRoot = transform
             });
-            host.Initialize();
+            try
+            {
+                host.Initialize();
+            }
+            catch
+            {
+                host.Dispose();
+                throw;
+            }
             _host = host;
             _isDisposed = false;
             return host;

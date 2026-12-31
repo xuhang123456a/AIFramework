@@ -27,6 +27,7 @@ using AIFramework.Features.LimitedOffer;
 using AIFramework.Features.Localization;
 using AIFramework.Features.VoiceOver;
 using AIFramework.Features.Inventory;
+using AIFramework.Features.Arena;
 using AIFramework.Features.Quest;
 using AIFramework.Features.SeasonPass;
 using AIFramework.Kernel.Realtime;
@@ -211,8 +212,8 @@ namespace AIFramework.Adapters.Console
 
             GameplayResult result = _host.EndAndCollect();
             _writer.WriteLine("[Turn] 胜负=" + result.IsVictory + "，推演步数=" + result.StepCount
-                + "，存活=" + result.RemainingUnits + "，战利品=" + DescribeLoots(result));
-            GrantLoots(result);
+                + "，存活=" + result.RemainingUnits + "，战利品=" + DescribeLoots(result.Loots));
+            GrantLoots(result.Loots);
         }
 
         private int RunRealtimeSandbox()
@@ -236,17 +237,17 @@ namespace AIFramework.Adapters.Console
             }
 
             GameplayResult result = _host.EndAndCollect();
+            var rewards = ArenaRules.Rewards(result.IsVictory);
             _writer.WriteLine("[Realtime] 推进帧=" + frames + "，反射次数=" + sandbox.ReflectedCount
                 + "，打断次数=" + sandbox.InterruptedCount + "，胜负=" + result.IsVictory
                 + "，结算步数=" + result.StepCount + "，触发标签数=" + result.TriggeredTags.Count
-                + "，战利品=" + DescribeLoots(result));
-            GrantLoots(result);
+                + "，战利品=" + DescribeLoots(rewards));
+            GrantLoots(rewards);
             return frames;
         }
 
-        private void GrantLoots(GameplayResult result)
+        private void GrantLoots(IReadOnlyList<LootItem> loots)
         {
-            IReadOnlyList<LootItem> loots = result.Loots;
             for (int i = 0; i < loots.Count; i++)
             {
                 LootItem loot = loots[i];
@@ -1124,9 +1125,10 @@ namespace AIFramework.Adapters.Console
             {
                 Directory.Delete(_storageDirectory, recursive: true);
             }
-        }        private static string DescribeLoots(GameplayResult result)
+        }
+
+        private static string DescribeLoots(IReadOnlyList<LootItem> loots)
         {
-            IReadOnlyList<LootItem> loots = result.Loots;
             if (loots.Count == 0)
             {
                 return "无";

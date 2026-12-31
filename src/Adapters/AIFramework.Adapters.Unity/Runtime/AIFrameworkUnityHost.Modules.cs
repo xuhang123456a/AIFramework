@@ -202,11 +202,12 @@ namespace AIFramework.Adapters.Unity
                 return;
             }
 
+            _lobbySave = new SaveService(_storage, "lobby");
+            var checkpoint = new InventoryCheckpoint(_storage, _lobbySave);
+            var items = checkpoint.Load(out var receipts);
+            _inventory.RestoreOnce(items, receipts, checkpoint.Save);
             _inventory.Register(_bus);
             _redDots.Register(_bus);
-
-            // 演示用初始金币：正式项目应由存档/服务器下发，这里只保证"挂上就能点商店"。
-            _inventory.Seed(MetaItemIds.Gold, 1000);
 
             _busWired = true;
         }
@@ -302,7 +303,7 @@ namespace AIFramework.Adapters.Unity
         {
             _modules.Register(new OptionalFeatureModule<GachaHandler>(
                 "Feature.Gacha",
-                ctx => { var h = new GachaHandler(ctx.Bus, _random, ctx.Tables); h.Register(ctx.Bus); return h; },
+                ctx => { var h = new GachaHandler(ctx.Bus, _random, ctx.Tables, _inventory.ExecuteBatch); h.Register(ctx.Bus); return h; },
                 h => _gacha = h,
                 _ => _gacha = null));
         }
@@ -314,11 +315,6 @@ namespace AIFramework.Adapters.Unity
                 ctx => { var h = new LocalizationHandler(ctx.Bus, ctx.Tables); h.Register(ctx.Bus); return h; },
                 h => _localization = h,
                 _ => _localization = null));
-        }
-
-        private void TryWireMeta()
-        {
-            _lobbySave = new SaveService(_storage, "lobby");
         }
 
         private void TryWireSignIn()

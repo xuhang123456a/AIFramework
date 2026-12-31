@@ -1,8 +1,6 @@
 #nullable enable
 using System;
 using AIFramework.Contracts.Gameplay;
-using AIFramework.Contracts.Meta;
-using AIFramework.Core.Save;
 using AIFramework.Adapters.Unity.Localization;
 using AIFramework.Contracts.Numerics;
 using AIFramework.Features.DailySignIn;
@@ -123,7 +121,6 @@ namespace AIFramework.Adapters.Unity.Lobby
                 localizationHotSwitcher.Bind(host);
             }
 
-            TryLoadInventory();
             SetStatus("装载完成：" + DescribeAvailability(host));
 
             if (popupHud != null)
@@ -150,7 +147,6 @@ namespace AIFramework.Adapters.Unity.Lobby
                 battleButton.onClick.RemoveListener(OnBattleClicked);
             }
 
-            SaveInventory();
 
             popupHud = null;
             localizationHud = null;
@@ -175,7 +171,6 @@ namespace AIFramework.Adapters.Unity.Lobby
         public void RefreshAfterClaim()
         {
             RefreshAll();
-            SaveInventory();
             SetStatus("领取结果已刷新");
         }
 
@@ -193,13 +188,15 @@ namespace AIFramework.Adapters.Unity.Lobby
 
             if (host.Sessions.HasActiveSession)
             {
-                host.Sessions.Release();
+                SetStatus("已有进行中的对局");
+                return;
             }
 
             var init = new GameplayInitData(1, 20261120, 2);
-            IGameplaySession session = host.Sessions.Begin(GameplayKernelType.Realtime, in init);
+            using var lease = host.Sessions.BeginOwned(GameplayKernelType.Realtime, in init);
+            IGameplaySession session = lease.Session;
 
-            IRealtimeSandbox? sandbox = host.Sessions.Current as IRealtimeSandbox;
+            IRealtimeSandbox? sandbox = session as IRealtimeSandbox;
             if (sandbox != null)
             {
                 GameplayTagMask shield = GameplayTagMask.Empty.Add(GameplayTags.UnitShieldActive);
@@ -215,88 +212,13 @@ namespace AIFramework.Adapters.Unity.Lobby
                 frames++;
             }
 
-            GameplayResult result = host.Sessions.EndAndCollect();
-            host.PublishGameFinished(GameplayKernelType.Realtime, 1, result.IsVictory);
-
-            var loots = result.Loots;
-            for (int i = 0; i < loots.Count; i++)
-            {
-                LootItem loot = loots[i];
-                host.Bus.Send(new GrantItemCommand(loot.ItemId, loot.Count, MetaReasonTags.GameLoot));
-            }
+            GameplayResult result = lease.EndAndCollect();
+            host.SettleRealtime(1, result.IsVictory, null, "lobby:" + Guid.NewGuid().ToString("N"));
 
             RefreshAll();
-            SaveInventory();
             SetStatus("战斗结束：帧=" + frames + " 胜负=" + result.IsVictory + " 反射="
                 + (sandbox != null ? sandbox.ReflectedCount : 0));
         }
-
-        /// <summary>
-        /// 读档：把上次落盘的背包灌回账本。<b>为什么不存整个宿主状态</b>：
-        /// 任务/邮件可由子表重建，只有玩家资产需要持久化；存得越少，版本迁移越省心。
-        /// </summary>
-        private void TryLoadInventory()
-        {
-            AIFrameworkUnityHost? host = _host;
-            if (host == null)
-            {
-                return;
-            }
-
-            SaveService? save = host.LobbySave;
-            if (save == null)
-            {
-                return;
-            }
-
-            if (!save.TryLoad(0, out SaveEnvelope envelope))
-            {
-                host.Log.Info("[Lobby] 无可用存档，按新档开始。");
-                return;
-            }
-
-            if (!InventorySaveCodec.TryDecode(envelope.Payload, out InventoryEntrySnapshot[] entries))
-            {
-                host.Log.Error("[Lobby] 背包存档损坏，已按新档处理（旧档保留原样，便于排查）。");
-                return;
-            }
-
-            for (int i = 0; i < entries.Length; i++)
-            {
-                host.Inventory.Seed(entries[i].ItemId, entries[i].Count);
-            }
-
-            host.Log.Info("[Lobby] 已读档：schema v" + envelope.SchemaVersion + "，" + entries.Length + " 种道具。");
-        }
-
-        /// <summary>存档：只把背包快照写盘，走 <see cref="SaveService"/> 的 CRC 包络。</summary>
-        private void SaveInventory()
-        {
-            AIFrameworkUnityHost? host = _host;
-            if (host == null)
-            {
-                return;
-            }
-
-            SaveService? save = host.LobbySave;
-            if (save == null)
-            {
-                return;
-            }
-
-            var query = new InventoryListQueryRequest();
-            InventoryListSnapshot snapshot = host.Bus.Query<InventoryListQueryRequest, InventoryListSnapshot>(in query);
-            // 写当前 schema（v2）：v1 旧档仍能被自动迁移读取，这里没必要继续产出旧格式。
-            var entries = new InventorySaveEntry[snapshot.Items.Length];
-            for (int i = 0; i < entries.Length; i++)
-            {
-                InventoryEntrySnapshot item = snapshot.Items[i];
-                entries[i] = new InventorySaveEntry(item.ItemId, item.Count, 0L);
-            }
-
-            save.Save(0, new SaveEnvelope(SaveService.CurrentVersion, InventorySaveCodec.EncodeV2(entries)));
-        }
-
 
         private void SetStatus(string message)
         {

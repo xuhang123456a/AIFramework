@@ -12,20 +12,65 @@ namespace AIFramework.Core.Tests.Gameplay
     /// </summary>
     public sealed class GameplaySessionHostTests
     {
-        // 01 现状记录。04B 引入所有权后，旧回调应保留新局。
         [Fact]
-        public void Baseline_LateRelease_CanDropNextSession()
+        public void LateCallbacks_CannotReleaseOrCollectReusedSession()
+        {
+            var factory = new FakeKernelFactory();
+            var host = new GameplaySessionHost(factory);
+            var init = new GameplayInitData(1, 7, 2);
+            var old = host.BeginOwned(GameplayKernelType.Turn, in init);
+            var first = old.Session;
+            Action cancelled = old.Dispose;
+            Action loaded = () => { if (old.IsCurrent) old.Session.Step(1); };
+            old.Dispose();
+            using var current = host.BeginOwned(GameplayKernelType.Turn, in init);
+            Assert.Same(first, current.Session);
+            cancelled();
+            loaded();
+            old.Dispose();
+            host.Release();
+            Assert.Throws<InvalidOperationException>(() => host.EndAndCollect());
+            Assert.Throws<ObjectDisposedException>(() => old.EndAndCollect());
+            Assert.Throws<ObjectDisposedException>(() => old.Session);
+            Assert.True(current.IsCurrent);
+            Assert.Same(current.Session, host.Current);
+            Assert.Equal(0, factory.Session.CollectCount);
+            Assert.Equal(0, factory.Session.StepCount);
+        }
+
+        [Fact]
+        public void OwnedRequest_CollectFailureRetainsLease_SuccessInvalidatesIt()
+        {
+            var factory = new FakeKernelFactory();
+            var host = new GameplaySessionHost(factory);
+            var request = new GameplaySessionRequest(GameplayCartridgeId.FromKernelType(GameplayKernelType.Turn), new GameplayInitData(1, 7, 2));
+            using var owner = host.BeginOwned(in request);
+            Assert.Throws<InvalidOperationException>(() => host.BeginOwned(in request));
+            factory.Session.CollectException = new InvalidOperationException();
+            Assert.Throws<InvalidOperationException>(() => owner.EndAndCollect());
+            Assert.True(owner.IsCurrent);
+            factory.Session.CollectException = null;
+            Assert.Same(factory.Session.Result, owner.EndAndCollect());
+            Assert.False(owner.IsCurrent);
+            Assert.Null(host.CurrentCartridgeId);
+            Assert.Null(host.Current);
+            Assert.Throws<ObjectDisposedException>(() => owner.EndAndCollect());
+            var legacy = host.Begin(in request);
+            owner.Dispose();
+            Assert.Same(legacy, host.Current);
+        }
+
+        [Fact]
+        public void HostShutdown_InvalidatesLeaseAndPreventsLateBegin()
         {
             var host = new GameplaySessionHost(new TurnKernelFactory());
             var init = new GameplayInitData(1, 7, 2);
-            var old = host.Begin(GameplayKernelType.Turn, in init);
-            Action lateCallback = host.Release;
-            host.Release();
-            var current = host.Begin(GameplayKernelType.Turn, in init);
-            Assert.NotSame(old, current);
-            Assert.Same(current, host.Current);
-            lateCallback();
-            Assert.Null(host.Current);
+            using var owner = host.BeginOwned(GameplayKernelType.Turn, in init);
+            host.Dispose();
+            host.Dispose();
+            Assert.False(owner.IsCurrent);
+            Assert.False(host.HasActiveSession);
+            Assert.Throws<ObjectDisposedException>(() => host.Begin(GameplayKernelType.Turn, in init));
         }
 
         [Fact]

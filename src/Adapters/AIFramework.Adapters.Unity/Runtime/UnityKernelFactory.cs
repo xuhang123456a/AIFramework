@@ -49,21 +49,15 @@ namespace AIFramework.Adapters.Unity
             RegisterBuiltInCartridges();
         }
 
-        /// <summary>
-        /// 最近一次 <see cref="Create(GameplayKernelType, in GameplayInitData)"/> 产出的实时战局。
-        /// 创建回合制会话时会被置回 <c>null</c>，避免宿主误用上一局的引用。
-        /// </summary>
-        public BattleWorld? LastRealtime { get; private set; }
-
         /// <inheritdoc />
         public IReadOnlyCollection<GameplayCartridgeId> RegisteredIds
         {
             get { return _registry.RegisteredIds; }
         }
 
-        internal void SetRealtimeCompletionRule(Func<IUnitWorldReadView, int, bool?> evaluateCompletion)
+        internal static void SetRealtimeCompletionRule(IGameplaySession session, Func<IUnitWorldReadView, int, bool?> evaluateCompletion)
         {
-            BattleWorld world = LastRealtime ?? throw new InvalidOperationException("当前没有实时会话。");
+            BattleWorld world = session as BattleWorld ?? throw new InvalidOperationException("会话不支持实时结算规则。");
             world.SetCompletionRule(evaluateCompletion);
         }
 

@@ -14,6 +14,7 @@ using AIFramework.Core.Modules;
 using AIFramework.Core.Save;
 using AIFramework.Core.Services;
 using AIFramework.Core.Ui;
+using AIFramework.Features.Arena;
 using AIFramework.Features.Inventory;
 
 namespace AIFramework.Adapters.Unity
@@ -181,7 +182,7 @@ namespace AIFramework.Adapters.Unity
         /// <summary>空间查询端口：场景对象要靠它把 <c>Collider</c> 绑成战场句柄。</summary>
         public UnitySpatialQuery Spatial { get { return _spatial; } }
 
-        /// <summary>内核工厂：<c>LastRealtime</c> 是当前实时战局的唯一入口。</summary>
+        /// <summary>内核工厂；战局通过创建时返回的会话访问。</summary>
         public UnityKernelFactory Factory { get { return _factory; } }
 
         /// <summary>时间源；编辑器里用它 <c>SetUtcOverride</c> 做跨天验证。</summary>
@@ -260,6 +261,22 @@ namespace AIFramework.Adapters.Unity
             _bus.Publish(in finished);
         }
 
+        internal void SettleRealtime(int levelId, bool victory, ArenaReplayScript? script = null, string? operationId = null)
+        {
+            LootItem[] rewards = ArenaRules.Rewards(victory, script);
+            if (rewards.Length == 0 && operationId == null)
+            {
+                PublishGameFinished(GameplayKernelType.Realtime, levelId, victory);
+                return;
+            }
+
+            _inventory.ExecuteBatch(operationId, () =>
+            {
+                foreach (var reward in rewards)
+                    _bus.Send(new GrantItemCommand(reward.ItemId, reward.Count, MetaReasonTags.GameLoot));
+            }, () => PublishGameFinished(GameplayKernelType.Realtime, levelId, victory));
+        }
+
         /// <summary>
         /// 注册背包处理器、大厅存档与全部内置/外挂模块。可重复调用。
         /// </summary>
@@ -271,8 +288,8 @@ namespace AIFramework.Adapters.Unity
                 throw new ObjectDisposedException(nameof(AIFrameworkUnityHost));
             }
 
+            if (_initialized) return;
             WireInventory();
-            TryWireMeta();
             TryWireSignIn();
             _modules.InstallAll(_moduleContext);
 
@@ -299,10 +316,8 @@ namespace AIFramework.Adapters.Unity
             _audio.Dispose();
             _vfx.Dispose();
 
-            if (_sessions.HasActiveSession)
-            {
-                _sessions.Release();
-            }
+            _sessions.Dispose();
+            _spatial.Clear();
         }
     }
 }

@@ -76,7 +76,7 @@ namespace AIFramework.Adapters.Console
             mail.Register(_bus);
             mail.SeedRedDot(_bus);
 
-            _gacha = new GachaHandler(_bus, new XorShiftRandomSource(20261120), _tables);
+            _gacha = new GachaHandler(_bus, new XorShiftRandomSource(20261120), _tables, _inventory.ExecuteBatch);
             _gacha.Register(_bus);
 
             _inventory.Seed(MetaItemIds.Gold, InitialGold);

@@ -6,6 +6,38 @@ using AIFramework.Contracts.Gameplay.Turn;
 
 namespace AIFramework.Kernel.Turn.MineSweeper
 {
+    public sealed class MineSweeperSettlement
+    {
+        private bool _notified;
+
+        public MineSweeperSettlement(bool victory, int exploded, int score, float remaining, int energy,
+            int threshold, int itemA, int itemB)
+        {
+            Victory = victory;
+            BaseScore = score;
+            bool clean = exploded == 0;
+            ClearBonus = victory && clean ? 3000 : 0;
+            TimeBonus = victory ? (int)(remaining / (clean ? 0.1d : 0.5d) * 3d) : 0;
+            EnergyBonus = clean && threshold > 0 ? (int)(energy * (500f / threshold)) : 0;
+            UnusedBonus = clean ? (itemA + itemB) * 500 : 0;
+        }
+
+        public bool Victory { get; }
+        public int BaseScore { get; }
+        public int ClearBonus { get; }
+        public int TimeBonus { get; }
+        public int EnergyBonus { get; }
+        public int UnusedBonus { get; }
+        public int Total => BaseScore + ClearBonus + TimeBonus + EnergyBonus + UnusedBonus;
+
+        public void NotifyOnce(Action<bool> notify)
+        {
+            if (_notified) return;
+            _notified = true;
+            notify(Victory);
+        }
+    }
+
     /// <summary>
     /// 扫雷沙盒（卡带 <c>MineSweeper</c>）：Kernel.Turn 的又一套内容，
     /// 验证"网格 + 一次性生成 + 洪水填充 + 能量掉落"这类玩法同样能挂进回合进出门。

@@ -72,6 +72,8 @@ namespace AIFramework.Adapters.Unity
         /// <summary>可选 Unity 原生资源提供器（如 YooAsset），支持按路径异步预加载热更音效。</summary>
         private readonly IUnityAssetProvider _assetProvider;
         private readonly HashSet<int> _ownedClips = new HashSet<int>();
+        public int RetainedClipCount => _ownedClips.Count;
+        public int PendingClipLoads { get; private set; }
 
         /// <summary>日志端口（已别名，避免与 <c>UnityEngine.ILogger</c> 撞名）。</summary>
         private readonly ILogger _logger;
@@ -396,12 +398,14 @@ namespace AIFramework.Adapters.Unity
 
             string key = ClipKey(clipId);
 
+            PendingClipLoads++;
             try
             {
                 AudioClip loaded = await _assetProvider.LoadAsync<AudioClip>(key, cancellationToken);
-                if (_disposed || _clipCache.ContainsKey(clipId) || key != ClipKey(clipId))
+                if (cancellationToken.IsCancellationRequested || _disposed || _clipCache.ContainsKey(clipId) || key != ClipKey(clipId))
                 {
                     _assetProvider.Release(loaded);
+                    cancellationToken.ThrowIfCancellationRequested();
                     return !_disposed && _clipCache.ContainsKey(clipId);
                 }
                 _ownedClips.Add(clipId);
@@ -416,6 +420,10 @@ namespace AIFramework.Adapters.Unity
             catch (Exception ex)
             {
                 _logger.Warn("预加载音频失败：" + key + " -> " + ex.Message);
+            }
+            finally
+            {
+                PendingClipLoads--;
             }
 
             return false;

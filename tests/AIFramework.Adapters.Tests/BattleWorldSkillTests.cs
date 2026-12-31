@@ -2,6 +2,8 @@ using System;
 using AIFramework.Adapters.Console;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Numerics;
+using AIFramework.Contracts.Ports;
+using AIFramework.Core.Gameplay;
 using AIFramework.Core.Replay;
 using AIFramework.Kernel.Realtime;
 using Xunit;
@@ -12,6 +14,73 @@ namespace AIFramework.Adapters.Tests
     {
         private const float Dt = 1f / 60f;
         private static readonly GameplayTagMask Shield = GameplayTagMask.Empty.Add(GameplayTags.UnitShieldActive);
+
+        private sealed class ManualClock : ITimeProvider
+        {
+            public double ElapsedSeconds { get; set; }
+            public DateTime UtcNow => DateTime.UnixEpoch.AddSeconds(ElapsedSeconds);
+        }
+
+        private sealed class Construction
+        {
+            private readonly ITimeProvider _clock;
+            private double _lastTick;
+
+            public Construction(ITimeProvider clock)
+            {
+                _clock = clock;
+                _lastTick = clock.ElapsedSeconds;
+            }
+
+            public double WorkSeconds { get; private set; }
+            public bool Paused { get; set; }
+
+            public void Tick()
+            {
+                double now = _clock.ElapsedSeconds;
+                if (!Paused) WorkSeconds += now - _lastTick;
+                _lastTick = now;
+            }
+        }
+
+        [Theory]
+        [InlineData(false, 5)]
+        [InlineData(true, 2)]
+        public void ClosingTemporaryBattle_PreservesIndependentConstructionPolicy(bool paused, int expectedWork)
+        {
+            var clock = new ManualClock { ElapsedSeconds = 10 };
+            var building = new Construction(clock);
+            clock.ElapsedSeconds += 2;
+            building.Tick();
+            building.Paused = paused;
+            using var host = new GameplaySessionHost(new DemoKernelFactory(new MockSpatialWorld(), DemoKernelFactory.DefaultPhases()));
+            var init = new GameplayInitData(1, 42, 2);
+            using (var battle = host.BeginOwned(GameplayKernelType.Realtime, in init))
+            {
+                var world = Assert.IsType<BattleWorld>(battle.Session);
+                Spawn(world, 0);
+                Spawn(world, 10, false);
+                for (int second = 0; second < 3; second++)
+                {
+                    clock.ElapsedSeconds++;
+                    building.Tick();
+                    for (int frame = 0; frame < 60; frame++) world.Step(Dt);
+                }
+                Assert.Equal(180, world.FrameId);
+                Assert.False(world.IsFinished);
+            }
+            Assert.False(host.HasActiveSession);
+            Assert.Equal(paused, building.Paused);
+            Assert.Equal(expectedWork, building.WorkSeconds);
+            clock.ElapsedSeconds++;
+            building.Tick();
+            Assert.Equal(expectedWork + (paused ? 0 : 1), building.WorkSeconds);
+            building.Paused = false;
+            clock.ElapsedSeconds += 4;
+            building.Tick();
+            building.Tick();
+            Assert.Equal(paused ? 6 : 10, building.WorkSeconds);
+        }
 
         private static BattleWorld Create(DemoKernelFactory factory)
         {

@@ -32,8 +32,6 @@ namespace AIFramework.Adapters.Console
             RegisterBuiltInCartridges();
         }
 
-        public BattleWorld? LastRealtime { get; private set; }
-
         /// <inheritdoc />
         public IReadOnlyCollection<GameplayCartridgeId> RegisteredIds
         {

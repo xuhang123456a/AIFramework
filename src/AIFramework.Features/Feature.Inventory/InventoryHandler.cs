@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.IO;
 using AIFramework.Contracts.Cqe;
 using AIFramework.Contracts.Meta;
 
@@ -9,14 +10,10 @@ namespace AIFramework.Features.Inventory
     /// <summary>
     /// 背包账本：唯一允许改写 <c>itemId → count</c> 的地方。
     /// <para>
-    /// 写操作只来自 <see cref="GrantItemCommand"/> / <see cref="ConsumeItemCommand"/>，读操作只来自
-    /// <see cref="InventoryQueryRequest"/> 与 <see cref="Snapshot()"/>。业务拒绝（参数非法、余额不足）
-    /// 一律"账本不变 + 广播 <see cref="ItemChangeRejectedEvent"/>"，绝不抛异常；本切片唯一允许抛的异常
-    /// 是总线重复注册（由 <c>CqeBus</c> 抛出，本类原样放行）。
-    /// </para>
-    /// <para>
-    /// 构造里不注册总线：装配入口必须先调用 <see cref="Register"/>。未接入总线时收发链路不可用，
-    /// 但 <c>Handle</c> 仍不抛异常——事件静默丢弃、账本照常按规则变更，用于无总线的纯账本演示。
+    /// 写操作只来自 <see cref="GrantItemCommand"/> / <see cref="ConsumeItemCommand"/> / <see cref="ExchangeItemsCommand"/>，
+    /// 读操作只来自 <see cref="InventoryQueryRequest"/>、<see cref="InventoryListQueryRequest"/> 与 <see cref="Snapshot"/>。
+    /// 业务拒绝保持账本不变并广播 <see cref="ItemChangeRejectedEvent"/>；跨多条指令的业务经 <see cref="ExecuteBatch"/>
+    /// 原子提交，并在切换账本前完成持久化。
     /// </para>
     /// </summary>
     public sealed class InventoryHandler
@@ -29,7 +26,11 @@ namespace AIFramework.Features.Inventory
         /// <summary>空账本快照的共享实例：高频轮询时避免反复分配零长度数组。</summary>
         private static readonly InventoryEntry[] EmptyEntries = Array.Empty<InventoryEntry>();
 
-        private readonly Dictionary<int, int> _counts;
+        private Dictionary<int, int> _counts;
+        private HashSet<string> _receipts = new HashSet<string>(StringComparer.Ordinal);
+        private Action<InventoryEntrySnapshot[], string[]>? _persist;
+        private Batch? _pending;
+        private bool _started;
         private ICqeBus? _bus;
 
         /// <summary>创建空账本；构造里不注册总线，注册只发生在 <see cref="Register"/>。</summary>
@@ -59,89 +60,186 @@ namespace AIFramework.Features.Inventory
             _bus = bus;
         }
 
-        /// <summary>发放道具：参数非法即拒绝（账本不变），合法则累加并广播事实。</summary>
-        /// <param name="command">发放请求。</param>
-        public void Handle(in GrantItemCommand command)
+        private sealed class Batch
         {
-            if (command.ItemId <= 0 || command.Count <= 0)
-            {
-                Reject(command.ItemId, command.Count, MetaReasonTags.InvalidRequest);
-                return;
-            }
+            internal readonly Dictionary<int, int> Counts;
+            internal readonly List<Action> Events = new List<Action>();
+            internal ItemChangeRejectedEvent? Rejection;
+            internal bool Failed;
 
-            int current = GetCount(command.ItemId);
-            _counts[command.ItemId] = SaturatingAdd(current, command.Count);
-            Publish(new ItemGrantedEvent(command.ItemId, command.Count));
+            internal Batch(Dictionary<int, int> counts) => Counts = new Dictionary<int, int>(counts);
+            internal int Balance(int id) => Counts.TryGetValue(id, out int count) ? count : 0;
+
+            internal void Set(int id, int count)
+            {
+                if (count == 0) Counts.Remove(id);
+                else Counts[id] = count;
+            }
         }
 
-        /// <summary>消耗道具：参数非法或余额不足即拒绝（账本不变），足够则扣减（扣到 0 删除条目）并广播事实。</summary>
-        /// <param name="command">消耗请求。</param>
-        public void Handle(in ConsumeItemCommand command)
+        /// <summary>首次装配时从检查点恢复账本与交易回执；之后再次调用抛 <see cref="InvalidOperationException"/>。</summary>
+        public void RestoreOnce(InventoryEntrySnapshot[] items, string[] receipts, Action<InventoryEntrySnapshot[], string[]> persist)
         {
-            if (command.ItemId <= 0 || command.Count <= 0)
+            if (items == null) throw new ArgumentNullException(nameof(items));
+            if (receipts == null) throw new ArgumentNullException(nameof(receipts));
+            if (_started || _pending != null) throw new InvalidOperationException("背包已经初始化或发生写入。");
+            var restored = new Dictionary<int, int>();
+            foreach (var item in items)
             {
-                Reject(command.ItemId, command.Count, MetaReasonTags.InvalidRequest);
-                return;
+                if (item.ItemId <= 0 || item.Count <= 0 || !restored.TryAdd(item.ItemId, item.Count))
+                    throw new InvalidDataException("非法或重复背包条目：" + item.ItemId);
             }
-
-            int current = GetCount(command.ItemId);
-            if (current < command.Count)
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string id in receipts)
             {
-                Reject(command.ItemId, command.Count, MetaReasonTags.NotEnoughItem);
-                return;
+                if (string.IsNullOrWhiteSpace(id) || !seen.Add(id)) throw new InvalidDataException("非法或重复交易编号。");
             }
-
-            SetCount(command.ItemId, current - command.Count);
-
-            Publish(new ItemConsumedEvent(command.ItemId, command.Count));
+            _persist = persist ?? throw new ArgumentNullException(nameof(persist));
+            _counts = restored;
+            _receipts = seen;
+            _started = true;
         }
 
-        /// <summary>验证完整交换，提交两侧余额，再通知订阅者。</summary>
-        public void Handle(in ExchangeItemsCommand command)
+        /// <summary>
+        /// 在单个背包事务中执行一批指令：拒绝或落盘失败时整体不提交；成功时先持久化，再切换账本并广播事件。
+        /// 非空 <paramref name="operationId"/> 提交后成为持久化回执，重复调用直接返回 <c>false</c>。
+        /// </summary>
+        public bool ExecuteBatch(string? operationId, Action commands, Action committed)
         {
-            if (command.CostItemId <= 0 || command.CostCount <= 0
-                || command.GrantItemId <= 0 || command.GrantCount <= 0)
-            {
-                return;
-            }
-
-            int funds = GetCount(command.CostItemId);
-            if (funds < command.CostCount)
-            {
-                return;
-            }
-
-            int remaining = funds - command.CostCount;
-            bool sameItem = command.CostItemId == command.GrantItemId;
-            int beforeGrant = sameItem ? remaining : GetCount(command.GrantItemId);
-            if (command.GrantCount > int.MaxValue - beforeGrant)
-            {
-                return;
-            }
-
-            if (!sameItem)
-            {
-                SetCount(command.CostItemId, remaining);
-            }
-
-            _counts[command.GrantItemId] = beforeGrant + command.GrantCount;
-
-            // 所有通知观察到的都是已提交账本。单个通知抛出时仍尝试发送其它已提交通知。
+            if (commands == null) throw new ArgumentNullException(nameof(commands));
+            if (committed == null) throw new ArgumentNullException(nameof(committed));
+            if (_pending != null) throw new InvalidOperationException("不支持嵌套背包交易。");
+            if (operationId != null && string.IsNullOrWhiteSpace(operationId))
+                throw new ArgumentException("交易编号不能为空白。", nameof(operationId));
+            if (operationId != null && _receipts.Contains(operationId)) return false;
+            var batch = new Batch(_counts);
+            bool committedBatch = false;
+            _pending = batch;
             try
             {
-                Publish(new ItemConsumedEvent(command.CostItemId, command.CostCount));
+                commands();
+                if (!batch.Failed && (batch.Events.Count != 0 || operationId != null))
+                {
+                    Commit(batch, operationId);
+                    committedBatch = true;
+                }
             }
             finally
             {
-                try
-                {
-                    Publish(new ItemGrantedEvent(command.GrantItemId, command.GrantCount));
-                }
-                finally
-                {
-                    Publish(new ItemsExchangedEvent(in command));
-                }
+                _pending = null;
             }
+            if (batch.Rejection.HasValue) Publish(batch.Rejection.Value);
+            if (!committedBatch) return false;
+            try
+            {
+                Exception? firstError = null;
+                foreach (Action notify in batch.Events)
+                {
+                    try { notify(); }
+                    catch (Exception error) { firstError ??= error; }
+                }
+                if (firstError != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(firstError).Throw();
+            }
+            finally
+            {
+                committed();
+            }
+            return true;
+        }
+
+        private void Commit(Batch batch, string? operationId)
+        {
+            var receipts = _receipts;
+            if (operationId != null) receipts = new HashSet<string>(_receipts, StringComparer.Ordinal) { operationId };
+            if (_persist != null)
+            {
+                var ids = new string[receipts.Count];
+                receipts.CopyTo(ids);
+                Array.Sort(ids, StringComparer.Ordinal);
+                _persist(ToSnapshot(batch.Counts), ids);
+            }
+            _counts = batch.Counts;
+            _receipts = receipts;
+            _started = true;
+        }
+
+        private void Stage(Action<Batch> change)
+        {
+            if (_pending != null) change(_pending);
+            else ExecuteBatch(null, () => change(_pending!), () => { });
+        }
+
+        public void Handle(in GrantItemCommand command)
+        {
+            var grant = command;
+            Stage(batch =>
+            {
+                int current = batch.Balance(grant.ItemId);
+                if (grant.ItemId <= 0 || grant.Count <= 0 || grant.Count > int.MaxValue - current)
+                {
+                    batch.Failed = true;
+                    batch.Rejection = new ItemChangeRejectedEvent(grant.ItemId, grant.Count, MetaReasonTags.InvalidRequest);
+                    return;
+                }
+                batch.Set(grant.ItemId, current + grant.Count);
+                batch.Events.Add(() => Publish(new ItemGrantedEvent(grant.ItemId, grant.Count)));
+            });
+        }
+
+        public void Handle(in ConsumeItemCommand command)
+        {
+            var cost = command;
+            Stage(batch =>
+            {
+                int current = batch.Balance(cost.ItemId);
+                bool invalid = cost.ItemId <= 0 || cost.Count <= 0;
+                if (invalid || current < cost.Count)
+                {
+                    batch.Failed = true;
+                    batch.Rejection = new ItemChangeRejectedEvent(cost.ItemId, cost.Count,
+                        invalid ? MetaReasonTags.InvalidRequest : MetaReasonTags.NotEnoughItem);
+                    return;
+                }
+                batch.Set(cost.ItemId, current - cost.Count);
+                batch.Events.Add(() => Publish(new ItemConsumedEvent(cost.ItemId, cost.Count)));
+            });
+        }
+
+        public void Handle(in ExchangeItemsCommand command)
+        {
+            var exchange = command;
+            Stage(batch =>
+            {
+                int funds = batch.Balance(exchange.CostItemId);
+                if (exchange.CostItemId <= 0 || exchange.CostCount <= 0 || exchange.GrantItemId <= 0
+                    || exchange.GrantCount <= 0 || funds < exchange.CostCount)
+                {
+                    batch.Failed = true;
+                    return;
+                }
+                batch.Set(exchange.CostItemId, funds - exchange.CostCount);
+                int beforeGrant = batch.Balance(exchange.GrantItemId);
+                if (exchange.GrantCount > int.MaxValue - beforeGrant)
+                {
+                    batch.Failed = true;
+                    return;
+                }
+                batch.Set(exchange.GrantItemId, beforeGrant + exchange.GrantCount);
+                batch.Events.Add(() => Publish(new ItemConsumedEvent(exchange.CostItemId, exchange.CostCount)));
+                batch.Events.Add(() => Publish(new ItemGrantedEvent(exchange.GrantItemId, exchange.GrantCount)));
+                batch.Events.Add(() => Publish(new ItemsExchangedEvent(exchange)));
+            });
+        }
+
+        private static InventoryEntrySnapshot[] ToSnapshot(Dictionary<int, int> counts)
+        {
+            var ids = new int[counts.Count];
+            counts.Keys.CopyTo(ids, 0);
+            Array.Sort(ids);
+            var items = new InventoryEntrySnapshot[ids.Length];
+            for (int index = 0; index < ids.Length; index++)
+                items[index] = new InventoryEntrySnapshot(ids[index], counts[ids[index]]);
+            return items;
         }
 
         /// <summary>只读查询：未持有的道具返回数量 0 的快照，任何输入都不抛异常。</summary>
@@ -157,14 +255,7 @@ namespace AIFramework.Features.Inventory
         /// <returns>整包快照（无道具时返回空数组）。</returns>
         public InventoryListSnapshot Handle(in InventoryListQueryRequest query)
         {
-            IReadOnlyList<InventoryEntry> entries = Snapshot();
-            var items = new InventoryEntrySnapshot[entries.Count];
-            for (int i = 0; i < entries.Count; i++)
-            {
-                items[i] = new InventoryEntrySnapshot(entries[i].ItemId, entries[i].Count);
-            }
-
-            return new InventoryListSnapshot(items);
+            return new InventoryListSnapshot(ToSnapshot(_counts));
         }
 
         /// <summary>取某道具的持有数量；未持有或 ID 非法一律返回 0。</summary>
@@ -219,6 +310,8 @@ namespace AIFramework.Features.Inventory
                 return;
             }
 
+            if (_persist != null || _pending != null) throw new InvalidOperationException("已装配的背包禁止 Seed。");
+            _started = true;
             SetCount(itemId, count);
         }
 
@@ -231,15 +324,6 @@ namespace AIFramework.Features.Inventory
             }
 
             _counts[itemId] = count;
-        }
-
-        /// <summary>广播拒绝事实：账本不变，只发事件。</summary>
-        /// <param name="itemId">请求里的道具 ID。</param>
-        /// <param name="count">请求里的数量。</param>
-        /// <param name="reasonTagId">拒绝原因标签（<see cref="MetaReasonTags"/>）。</param>
-        private void Reject(int itemId, int count, int reasonTagId)
-        {
-            Publish(new ItemChangeRejectedEvent(itemId, count, reasonTagId));
         }
 
         /// <summary>统一出口：未接入总线时静默丢弃，已接入则原样广播。</summary>
@@ -255,16 +339,6 @@ namespace AIFramework.Features.Inventory
             }
 
             bus.Publish(in evt);
-        }
-
-        /// <summary>饱和加法：账本上限为 <see cref="int.MaxValue"/>，绝不回绕成负数。</summary>
-        /// <param name="current">当前数量（非负）。</param>
-        /// <param name="delta">本次增量（正数）。</param>
-        /// <returns>累加结果，超出上限时封顶。</returns>
-        private static int SaturatingAdd(int current, int delta)
-        {
-            int headroom = int.MaxValue - current;
-            return delta > headroom ? int.MaxValue : current + delta;
         }
     }
 }

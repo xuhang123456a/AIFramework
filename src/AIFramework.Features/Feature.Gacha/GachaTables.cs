@@ -74,6 +74,11 @@ namespace AIFramework.Features.Gacha
                 int weight = raw.Weight;
                 int isRareRaw = raw.IsRare;
 
+                if (itemId <= 0)
+                {
+                    throw new InvalidDataException("抽卡池子表 itemId 必须为正：第 " + i + " 行为 " + itemId + "。");
+                }
+
                 if (!seenItemIds.Add(itemId))
                 {
                     throw new InvalidDataException("抽卡池子表 itemId 重复：" + itemId + "。");

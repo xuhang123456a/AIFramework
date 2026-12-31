@@ -22,6 +22,33 @@ namespace AIFramework.Core.Tests.Kernel
     /// </summary>
     public sealed class MineSweeperTests
     {
+        [Theory]
+        [InlineData(true, 0, 3000, 300, 250, 1500, 5150)]
+        [InlineData(true, 1, 0, 60, 0, 0, 160)]
+        [InlineData(false, 0, 0, 0, 250, 1500, 1850)]
+        [InlineData(false, 2, 0, 0, 0, 0, 100)]
+        public void Settlement_PreservesScoresWithoutPresentation(bool win, int mines, int clear, int time, int energy, int unused, int total)
+        {
+            var result = new MineSweeperSettlement(win, mines, 100, 10f, 5, 10, 1, 2);
+            Assert.Equal(clear, result.ClearBonus);
+            Assert.Equal(time, result.TimeBonus);
+            Assert.Equal(energy, result.EnergyBonus);
+            Assert.Equal(unused, result.UnusedBonus);
+            Assert.Equal(total, result.Total);
+            int notifications = 0;
+            result.NotifyOnce(victory => { Assert.Equal(win, victory); notifications++; });
+            result.NotifyOnce(_ => notifications++);
+            Assert.Equal(1, notifications);
+        }
+
+        [Fact]
+        public void Settlement_ZeroThresholdAndRepeatedCallback_DoNotAwardExtraPoints()
+        {
+            var result = new MineSweeperSettlement(true, 0, 10, 0.19f, 5, 0, 0, 0);
+            Assert.Equal(3015, result.Total);
+            result.NotifyOnce(_ => result.NotifyOnce(_ => throw new Exception("重复回调")));
+            Assert.Equal(0, result.EnergyBonus);
+        }
         private static GameplayInitData MakeInit(int seed = 20261213, int levelId = 1)
         {
             return new GameplayInitData(levelId: levelId, randomSeed: seed, unitCount: 1);

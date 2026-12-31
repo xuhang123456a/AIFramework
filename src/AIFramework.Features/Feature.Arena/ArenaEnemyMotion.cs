@@ -24,7 +24,7 @@ namespace AIFramework.Features.Arena
             UnitHandle protagonistHandle,
             int aliveEnemies,
             int wave,
-            float stepSeconds)
+            float stepSeconds, int maxHp = ArenaRules.EnemyHp, int speedPermille = 1000)
         {
             if (!protagonistHandle.IsValid || aliveEnemies <= 0
                 || !units.TryGetUnit(protagonistHandle, out UnitReadView protagonist))
@@ -42,7 +42,7 @@ namespace AIFramework.Features.Arena
                     continue;
                 }
 
-                int hpPercent = enemy.Hp >= ArenaRules.EnemyHp ? 100 : enemy.Hp * 100 / ArenaRules.EnemyHp;
+                int hpPercent = enemy.Hp >= maxHp ? 100 : enemy.Hp * 100 / maxHp;
                 float distance = Vec2.Distance(enemy.Position, protagonist.Position);
                 var blackboard = new Blackboard(
                     hpPercent, (int)(distance + 0.5f), aliveEnemies,
@@ -50,7 +50,7 @@ namespace AIFramework.Features.Arena
                 BehaviorAction action = decide(in blackboard);
                 if (intents != null)
                 {
-                    movedCount += SubmitMove(intents, in enemy, in protagonist, action, stepSeconds);
+                    movedCount += SubmitMove(intents, in enemy, in protagonist, action, stepSeconds * (speedPermille / 1000f));
                 }
             }
 

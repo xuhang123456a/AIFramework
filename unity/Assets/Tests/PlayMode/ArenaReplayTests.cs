@@ -1,7 +1,12 @@
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using AIFramework.Adapters.Unity;
 using AIFramework.Adapters.Unity.Battle;
+using AIFramework.Contracts.Cqe;
+using AIFramework.Contracts.Gameplay;
+using AIFramework.Contracts.Meta;
+using AIFramework.Core.Replay;
 using AIFramework.Features.Arena;
 using NUnit.Framework;
 using UnityEngine;
@@ -23,7 +28,7 @@ namespace AIFramework.Tests.PlayMode
     /// 旧场景（没有该引用）只会让按钮不可点，不影响本用例直接调 <c>ReplayLastRun()</c>。
     /// </para>
     /// </summary>
-    public sealed class ArenaReplayTests
+    public sealed class ArenaReplayTests : AdditiveSceneTest
     {
         private const string SceneName = "ArenaScene";
 
@@ -33,8 +38,80 @@ namespace AIFramework.Tests.PlayMode
         /// <summary>录制足够推进到后续波次的渲染帧。</summary>
         private const int WarmupFrames = 240;
 
-        /// <summary>回放后的观察帧数：局中回放会自动重开一局，多等几帧确认没有运行期错误。</summary>
         private const int SettleFrames = 5;
+
+        private sealed class RewardProbe : IEventHandler<GameFinishedEvent>, IEventHandler<ItemGrantedEvent>
+        {
+            public int Events { get; private set; }
+            public void Handle(in GameFinishedEvent evt) => Events++;
+            public void Handle(in ItemGrantedEvent evt) => Events++;
+        }
+
+        private static void CheckReplay(ArenaController controller)
+        {
+            var host = AIFrameworkApp.EnsureHost();
+            var session = host.Sessions.Current;
+            var wave = controller.CurrentWave;
+            var audio = controller.AudioCueCount;
+            int recorded = controller.RecordedFrames;
+            var probe = new RewardProbe();
+            using var games = CqeSubscription.Subscribe<GameFinishedEvent>(host.Bus, probe);
+            using var items = CqeSubscription.Subscribe<ItemGrantedEvent>(host.Bus, probe);
+            long Fingerprint() => session == null ? 0 : StateFingerprint.Of((IUnitWorldReadView)session, (IProjectileWorldReadView)session);
+            long before = Fingerprint();
+            Assert.IsTrue(controller.ReplayLastRun());
+            Assert.AreEqual(recorded, controller.RecordedFrames);
+            Assert.AreEqual(recorded, controller.LastReplayFrames);
+            Assert.AreSame(session, host.Sessions.Current);
+            Assert.AreEqual(before, Fingerprint());
+            Assert.AreEqual(wave, controller.CurrentWave);
+            Assert.AreEqual(audio, controller.AudioCueCount);
+            Assert.Zero(probe.Events);
+        }
+
+        [UnityTest]
+        public IEnumerator ArenaScene_TwentyCycles_ReturnToSharedBaseline()
+        {
+            var host = AIFrameworkApp.EnsureHost();
+            var subscribers = host.Bus.SubscriberCount;
+            var scenes = SceneManager.sceneCount;
+            for (int clip = 1001; clip <= 1004; clip++)
+            {
+                var task = host.Audio.PreloadClipAsync(clip);
+                while (!task.IsCompleted) yield return null;
+                Assert.IsTrue(task.GetAwaiter().GetResult());
+            }
+            int retained = host.Audio.RetainedClipCount;
+            for (int cycle = 1; cycle <= 20; cycle++)
+            {
+                yield return LoadTestScene(SceneName);
+                var controller = FindController(SceneManager.GetSceneByName(SceneName));
+                Assert.IsNotNull(controller);
+                Assert.Greater(host.Spatial.RegisteredUnitCount, 0);
+                float deadline = Time.realtimeSinceStartup + 5f;
+                while (controller.RecordedFrames < 4 && Time.realtimeSinceStartup < deadline) yield return null;
+                Assert.GreaterOrEqual(controller.RecordedFrames, 4);
+                CheckReplay(controller);
+                yield return UnloadTestScene();
+                deadline = Time.realtimeSinceStartup + 5f;
+                while ((SceneManager.sceneCount != scenes || host.Audio.ActiveVoiceCount > 0) && Time.realtimeSinceStartup < deadline)
+                    yield return null;
+                Assert.AreSame(host, AIFrameworkApp.CurrentHost);
+                Assert.IsFalse(host.Sessions.HasActiveSession);
+                Assert.AreEqual(scenes, SceneManager.sceneCount);
+                Assert.Zero(host.Spatial.RegisteredUnitCount);
+                Assert.Zero(host.Spatial.RegisteredProjectileCount);
+                Assert.AreEqual(subscribers, host.Bus.SubscriberCount);
+                Assert.AreEqual(retained, host.Audio.RetainedClipCount);
+                Assert.Zero(host.Audio.PendingClipLoads);
+                Assert.Zero(host.Audio.ActiveVoiceCount);
+                Assert.Zero(host.Vfx.ActiveCount);
+                Assert.Zero(host.Ui.OpenCount);
+                Debug.Log($"[04B] cycle={cycle} clips={host.Audio.RetainedClipCount} pending={host.Audio.PendingClipLoads} " +
+                    $"subscriptions={host.Bus.SubscriberCount} voices={host.Audio.ActiveVoiceCount} vfx={host.Vfx.ActiveCount} " +
+                    $"managed={System.GC.GetTotalMemory(true)} unity={UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong()}");
+            }
+        }
 
         [UnityTest]
         public IEnumerator ArenaScene_ReplaysLastRun_WithMatchingFingerprints()
@@ -56,7 +133,6 @@ namespace AIFramework.Tests.PlayMode
             Application.logMessageReceived += OnLogReceived;
 
             Scene scene = default;
-            bool replayed = false;
             bool matched = false;
             bool crossedWave = false;
             bool won = false;
@@ -64,9 +140,7 @@ namespace AIFramework.Tests.PlayMode
 
             try
             {
-                AsyncOperation load = SceneManager.LoadSceneAsync(SceneName, LoadSceneMode.Additive);
-                Assert.IsNotNull(load, "无法加载场景：" + SceneName + "（检查 Build Settings）");
-                yield return load;
+                yield return LoadTestScene(SceneName);
 
                 scene = SceneManager.GetSceneByName(SceneName);
                 Assert.IsTrue(scene.IsValid() && scene.isLoaded, SceneName + " 加载后场景句柄无效。");
@@ -85,7 +159,7 @@ namespace AIFramework.Tests.PlayMode
                 }
 
                 won = controller.IsVictory;
-                replayed = controller.ReplayLastRun();
+                CheckReplay(controller);
                 matched = controller.LastReplayMatched;
                 comparedFrames = controller.LastReplayFrames;
 
@@ -101,12 +175,12 @@ namespace AIFramework.Tests.PlayMode
                 Time.captureFramerate = previousCaptureFramerate;
             }
 
-            if (scene.IsValid() && scene.isLoaded)
-            {
-                yield return SceneManager.UnloadSceneAsync(scene);
-            }
+            var sessions = AIFrameworkApp.EnsureHost().Sessions;
+            var init = new GameplayInitData(1, 7, 2);
+            using var next = sessions.BeginOwned(GameplayKernelType.Turn, in init);
+            yield return UnloadTestScene();
+            Assert.IsTrue(next.IsCurrent);
 
-            Assert.IsTrue(replayed, "ReplayLastRun() 返回 false：没有录到帧或回放端口缺失。");
             Assert.IsTrue(matched, "回放指纹与录制不一致（LastReplayMatched=false）。");
             Assert.IsTrue(won, "默认脚本应清完最后一波并胜利。");
             Assert.IsTrue(crossedWave, "回放录制期间没有经过换波。");
@@ -121,20 +195,19 @@ namespace AIFramework.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator ArenaScene_ReplaysPrefixAndRestarts()
+        public IEnumerator ArenaScene_ReplaysPrefixAndContinuesSameSession()
         {
             return VerifyReplayAtBoundary(timeout: false);
         }
 
-        private static IEnumerator VerifyReplayAtBoundary(bool timeout)
+        private IEnumerator VerifyReplayAtBoundary(bool timeout)
         {
             int previousCaptureFramerate = Time.captureFramerate;
             Time.captureFramerate = CaptureFramerate;
             Scene scene = default;
-            AsyncOperation unload = null;
             try
             {
-                yield return SceneManager.LoadSceneAsync(SceneName, LoadSceneMode.Additive);
+                yield return LoadTestScene(SceneName);
                 scene = SceneManager.GetSceneByName(SceneName);
                 ArenaController controller = FindController(scene);
                 Assert.IsNotNull(controller);
@@ -163,7 +236,7 @@ namespace AIFramework.Tests.PlayMode
                     Assert.Greater(controller.CurrentWave, 0);
                 }
 
-                Assert.IsTrue(controller.ReplayLastRun());
+                CheckReplay(controller);
                 Assert.IsTrue(controller.LastReplayMatched);
                 if (timeout)
                 {
@@ -174,20 +247,13 @@ namespace AIFramework.Tests.PlayMode
                 {
                     Assert.Greater(controller.LastReplayFrames, 0);
                     Assert.AreEqual(1, controller.CurrentWave);
+                    yield return null;
+                    Assert.Greater(controller.RecordedFrames, controller.LastReplayFrames);
                 }
             }
             finally
             {
                 Time.captureFramerate = previousCaptureFramerate;
-                if (scene.IsValid() && scene.isLoaded)
-                {
-                    unload = SceneManager.UnloadSceneAsync(scene);
-                }
-            }
-
-            if (unload != null)
-            {
-                yield return unload;
             }
         }
 

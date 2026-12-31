@@ -10,7 +10,7 @@ namespace AIFramework.Adapters.Unity
     /// <summary>
     /// 空间查询端口的 Unity 实现：查 Unity 物理，再用"碰撞体 → 句柄"映射把结果翻回纯逻辑句柄。
     /// <para>
-    /// <b>为什么两类查询都用 <c>OverlapSphereNonAlloc</c></b>：<c>Physics</c>（3D 物理）里不存在
+    /// <b>为什么两类查询都用 <c>PhysicsScene.OverlapSphere</c></b>：<c>Physics</c>（3D 物理）里不存在
     /// 接收 <c>Vector2</c> + <c>Collider[]</c> 的圆形查询；带 <c>Vector2</c> 的是 <c>Physics2D</c>，
     /// 它只认 <c>Collider2D</c>，无法与本工程 3D 场景（Capsule 自带 <c>CapsuleCollider</c>）共用一套映射字典。
     /// 因此统一走球体查询，把 <see cref="Vec2"/> 铺在固定的战斗平面上。
@@ -49,6 +49,7 @@ namespace AIFramework.Adapters.Unity
 
         /// <summary>查询层遮罩；默认全部层。为什么要能改：演示场景与正式场景常把装饰物放在独立层上，全层查询会白跑。</summary>
         private readonly int _layerMask;
+        private readonly PhysicsScene _scene;
 
         /// <summary>使用 <see cref="DefaultBufferCapacity"/> 与 <see cref="AllLayers"/> 构造。</summary>
         public UnitySpatialQuery()
@@ -61,7 +62,15 @@ namespace AIFramework.Adapters.Unity
         /// <param name="layerMask">参与查询的层遮罩，默认全部层。</param>
         /// <exception cref="ArgumentOutOfRangeException"><paramref name="bufferCapacity"/> 小于等于 0。</exception>
         public UnitySpatialQuery(int bufferCapacity, int layerMask)
+            : this(bufferCapacity, layerMask, Physics.defaultPhysicsScene)
         {
+        }
+
+        internal UnitySpatialQuery ForScene(PhysicsScene scene) => new UnitySpatialQuery(_buffer.Length, _layerMask, scene);
+
+        private UnitySpatialQuery(int bufferCapacity, int layerMask, PhysicsScene scene)
+        {
+            _scene = scene;
             if (bufferCapacity <= 0)
             {
                 throw new ArgumentOutOfRangeException(
@@ -128,13 +137,14 @@ namespace AIFramework.Adapters.Unity
         /// <remarks>键不存在时静默成功；传 <c>null</c> 直接返回（销毁路径上经常拿到伪空引用）。</remarks>
         public void Unregister(Collider collider)
         {
-            if (collider == null)
+            if (ReferenceEquals(collider, null))
             {
                 return;
             }
 
             _units.Remove(collider);
             _projectiles.Remove(collider);
+            if (_units.Count == 0 && _projectiles.Count == 0) Array.Clear(_buffer, 0, _buffer.Length);
         }
 
         /// <summary>清空全部映射。开新一局前必须调用：上一局的句柄从 0 号槽位重新发放，旧映射会串到新单位身上。</summary>
@@ -142,6 +152,7 @@ namespace AIFramework.Adapters.Unity
         {
             _units.Clear();
             _projectiles.Clear();
+            Array.Clear(_buffer, 0, _buffer.Length);
         }
 
         /// <inheritdoc />
@@ -231,7 +242,7 @@ namespace AIFramework.Adapters.Unity
         /// </summary>
         private int Overlap(in Vec2 center, float radius)
         {
-            int hitCount = Physics.OverlapSphereNonAlloc(
+            int hitCount = _scene.OverlapSphere(
                 ToWorld(in center),
                 radius,
                 _buffer,

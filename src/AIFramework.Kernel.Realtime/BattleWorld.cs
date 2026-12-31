@@ -357,7 +357,7 @@ namespace AIFramework.Kernel.Realtime
         /// 堆数组只在这里按结果分配一次。
         /// <para>
         /// 胜负判定：Phase 1 契约里没有阵营概念，因此约定 **0 号单位（装配层第一个 <c>SpawnUnit</c> 的单位）为主角，主角存活即胜利**；
-        /// 胜利发放 <c>LootItem(2001, 1)</c>。这样"护盾反射打死来袭敌人"能被正确读成一次胜利，而不是因为有人阵亡就判负。
+        /// 具体玩法在内核外决定奖励。
         /// 空战场（从未生成过单位）没有主角，一律判负、不发战利品。
         /// </para>
         /// </summary>
@@ -388,10 +388,6 @@ namespace AIFramework.Kernel.Realtime
             // Phase 1 约定：0 号单位（首个 SpawnUnit 的单位）为主角，主角存活即胜利；无单位则无主角、判负。
             bool isVictory = victory ?? (TryGetUnit(_protagonist, out UnitReadView hero) && hero.Hp > 0);
 
-            IReadOnlyList<LootItem> loots = isVictory
-                ? new LootItem[] { new LootItem(2001, 1) }
-                : Array.Empty<LootItem>();
-
             IReadOnlyList<GameplayTag> triggeredTags = BuildTriggeredTagArray();
 
             return new GameplayResult(
@@ -400,7 +396,7 @@ namespace AIFramework.Kernel.Realtime
                 _frameId,
                 aliveUnits,
                 triggeredTags,
-                loots);
+                Array.Empty<LootItem>());
         }
 
         /// <summary>把触发标签表按实际条数落成出门口 DTO 需要的数组（仅在 CollectResult 内调用）。</summary>

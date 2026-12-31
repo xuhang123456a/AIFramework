@@ -461,6 +461,24 @@ namespace AIFramework.Features.Tests.Gacha
             Assert.Contains("重复", exception.Message);
         }
 
+        [Theory]
+        [InlineData(0)]
+        [InlineData(-7)]
+        public void NonPositiveItemId_ThrowsInvalidDataException(int itemId)
+        {
+            byte[] payload = GachaLoaderStub.BuildPayload(
+                new GachaRowFixture(itemId, 50, false),
+                new GachaRowFixture(GachaFixture.RareItemId, 50, true));
+            GachaLoaderStub loader = GachaLoaderStub.Missing().AddTable(payload);
+
+            InvalidDataException exception = Assert.Throws<InvalidDataException>(
+                () =>
+                {
+                    new GachaTables(loader);
+                });
+            Assert.Contains("itemId", exception.Message);
+        }
+
         [Fact]
         public void NonPositiveWeight_ThrowsInvalidDataException()
         {

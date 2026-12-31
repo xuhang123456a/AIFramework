@@ -114,6 +114,42 @@ namespace AIFramework.Features.Tests.Arena
             }
         }
 
+        [Theory]
+        [InlineData(10, 14)]
+        [InlineData(14, 14)]
+        [InlineData(60, 60)]
+        public void DeployWave_ProjectileDamageCoversConfiguredHp(int hp, int expectedDamage)
+        {
+            BattleWorld world = CreateWorld();
+            var spec = new WaveSpec(1, 0.35f, enemyHp: hp);
+
+            Assert.True(ArenaRules.DeployWave(world, in spec).IsValid);
+
+            IUnitWorldReadView units = world;
+            IProjectileWorldReadView projectiles = world;
+            Assert.Equal(hp, units[1].Hp);
+            Assert.Equal(expectedDamage, projectiles[0].Damage);
+        }
+
+        [Fact]
+        public void HighHpWave_IsClearedBySingleShieldReflection()
+        {
+            BattleWorld world = CreateWorld(new ISkillInteractionPhase[] { new ShieldReflectPhase() });
+            var spec = new WaveSpec(1, 0.35f, enemyHp: 200);
+            UnitHandle protagonist = ArenaRules.DeployWave(world, in spec);
+            world.SetCompletionRule((units, frames) =>
+                ArenaRules.EvaluateCompletion(units, protagonist, 1, 1, frames));
+
+            for (int frame = 0; frame < 120 && !world.IsFinished; frame++)
+            {
+                world.Step(StepSeconds);
+            }
+
+            Assert.True(world.IsFinished);
+            Assert.True(world.CollectResult().IsVictory);
+            Assert.Equal(1, world.ReflectedCount);
+        }
+
         [Fact]
         public void ResolveWave_ChangesWaveOrWinsWhenTheEnemyIsDefeated()
         {
@@ -164,7 +200,8 @@ namespace AIFramework.Features.Tests.Arena
             Assert.True(world.IsFinished);
             GameplayResult result = world.CollectResult();
             Assert.True(result.IsVictory);
-            Assert.Single(result.Loots);
+            Assert.Empty(result.Loots);
+            Assert.Equal(2001, Assert.Single(ArenaRules.Rewards(result.IsVictory)).ItemId);
             Assert.Equal(2, result.StepCount);
         }
 
@@ -224,6 +261,49 @@ namespace AIFramework.Features.Tests.Arena
             var board = new Blackboard(hpPercent, distance, 3, ready, 1, 30);
             Assert.Equal(expected, tree.Evaluate(in board));
             Assert.Equal(9001, tree.TreeId);
+        }
+
+        [Fact]
+        public void WaveParameters_ChangeRealStatsAndMovementIndependently()
+        {
+            float Travel(int hp, int speed, float radius)
+            {
+                var world = CreateWorld();
+                var spec = new WaveSpec(1, radius, 0, hp, speed);
+                var hero = ArenaRules.DeployWave(world, spec);
+                IUnitWorldReadView units = world;
+                Assert.Equal(hp, units[1].Hp);
+                Assert.Equal(radius, units[1].Radius);
+                float before = units[1].Position.Length;
+                BehaviorAction Decide(in Blackboard _) => BehaviorAction.MoveToward;
+                ArenaEnemyMotion.SubmitMoves(Decide, world, world, world, hero, 1, 1, StepSeconds, hp, speed);
+                world.Step(StepSeconds);
+                return before - units[1].Position.Length;
+            }
+            Assert.Equal(0f, Travel(10, 0, 0.35f));
+            float normal = Travel(10, 1000, 0.35f);
+            Assert.True(normal > 0);
+            Assert.Equal(normal, Travel(60, 1000, 0.35f));
+            Assert.Equal(normal, Travel(10, 1000, 0.6f));
+            Assert.Equal(normal * 2, Travel(10, 2000, 0.35f), 5);
+        }
+
+        [Theory]
+        [InlineData(0, 0)]
+        [InlineData(10, 25)]
+        [InlineData(10, 26)]
+        public void VictoryGrantsDemoItemAndConfiguredGoldOnlyOnce(int first, int second)
+        {
+            var script = new ArenaReplayScript(1, 2, new[]
+            {
+                new WaveSpec(1, 0.35f, rewardGold: first), new WaveSpec(1, 0.35f, rewardGold: second)
+            });
+            var rewards = ArenaRules.Rewards(true, script);
+            Assert.Equal(2001, rewards[0].ItemId);
+            Assert.Equal(1, rewards[0].Count);
+            Assert.Equal(first + second == 0 ? 1 : 2, rewards.Length);
+            if (rewards.Length == 2) Assert.Equal(first + second, rewards[1].Count);
+            Assert.Empty(ArenaRules.Rewards(false, script));
         }
 
         [Fact]
@@ -287,10 +367,37 @@ namespace AIFramework.Features.Tests.Arena
             Assert.Equal(0L, allocated);
         }
 
+        private sealed class ShieldReflectPhase : ISkillInteractionPhase
+        {
+            public void Execute(in PhaseContext context, IIntentWriter writer)
+            {
+                if (!context.Owner.Tags.Has(GameplayTags.UnitShieldActive))
+                {
+                    return;
+                }
+
+                int count = context.Projectiles.Count;
+                for (int index = 0; index < count; index++)
+                {
+                    ProjectileReadView projectile = context.Projectiles[index];
+                    if (projectile.Owner != context.Owner.Handle
+                        && !projectile.Tags.Has(GameplayTags.ProjReflected))
+                    {
+                        writer.Submit(new ReflectProjectileIntent(context.Owner.Handle, projectile.Handle));
+                    }
+                }
+            }
+        }
+
         private static BattleWorld CreateWorld()
         {
+            return CreateWorld(Array.Empty<ISkillInteractionPhase>());
+        }
+
+        private static BattleWorld CreateWorld(ISkillInteractionPhase[] phases)
+        {
             var init = new GameplayInitData(1, 42, 8);
-            return new BattleWorld(in init, null!, Array.Empty<ISkillInteractionPhase>());
+            return new BattleWorld(in init, null!, phases);
         }
     }
 }

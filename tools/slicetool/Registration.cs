@@ -110,10 +110,9 @@ public sealed record Registration(string Id, string Kind, string Type, int Order
             Line("            {");
             Line("                var init = request.Init;");
             if (r.Kind == "Realtime")
-                Line($"                return LastRealtime = new global::{r.Type}(in init, _spatial, _phases);");
+                Line($"                return new global::{r.Type}(in init, _spatial, _phases);");
             else
             {
-                Line("                LastRealtime = null;");
                 if (r.Payload != null)
                     Line($"                if (request.Payload is global::{r.Payload} setup) return new global::{r.Type}(in init, setup);");
                 Line($"                return new global::{r.Type}(in init);");

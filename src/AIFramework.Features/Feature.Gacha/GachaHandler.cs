@@ -39,6 +39,7 @@ namespace AIFramework.Features.Gacha
         private readonly ICqeBus _bus;
         private readonly IRandomSource _random;
         private readonly GachaTables _tables;
+        private readonly Func<string?, Action, Action, bool>? _transaction;
 
         /// <summary>稀有行的行下标池（按行序），保底改判只允许从这里取。</summary>
         private readonly int[] _rareIndices;
@@ -47,6 +48,19 @@ namespace AIFramework.Features.Gacha
         private GachaResult? _lastResult;
 
         public GachaHandler(ICqeBus bus, IRandomSource random, IBinaryTableLoader loader)
+            : this(bus, random, loader, null)
+        {
+        }
+
+        /// <summary>
+        /// 装配抽卡处理器，并注入背包原子交易入口。装配层传入后，扣费与全部发货在同一事务中提交，
+        /// 任一指令被拒绝或落盘失败时整体回滚；未注入时保持逐条发送的兼容路径。
+        /// </summary>
+        public GachaHandler(
+            ICqeBus bus,
+            IRandomSource random,
+            IBinaryTableLoader loader,
+            Func<string?, Action, Action, bool>? transaction)
         {
             if (bus == null)
             {
@@ -66,6 +80,7 @@ namespace AIFramework.Features.Gacha
             _bus = bus;
             _random = random;
             _tables = new GachaTables(loader);
+            _transaction = transaction;
             _rareIndices = BuildRareIndices(_tables);
             _pityCounter = 0;
             _lastResult = null;
@@ -96,15 +111,38 @@ namespace AIFramework.Features.Gacha
 
         /// <summary>
         /// 抽卡：次数非法或余额不足 → 静默拒绝（连随机都不取）；
-        /// 否则严格按"先扣费、再逐抽发货并广播、最后落本次结果"执行。
+        /// 否则在已注入的背包事务中完成"扣费 + 全部发货 + 提交结果"。
         /// </summary>
         public void Handle(in DrawGachaCommand command)
         {
-            int count = command.Count;
+            ExecuteDraw(command.Count, null);
+        }
+
+        /// <summary>
+        /// 带交易编号的幂等抽卡。同一编号已提交时直接返回 <c>false</c>，
+        /// 不取随机、不改保底与结果、不再扣费或发货；需要装配时注入背包事务。
+        /// </summary>
+        public bool TryDraw(int count, string operationId)
+        {
+            if (string.IsNullOrWhiteSpace(operationId))
+            {
+                throw new ArgumentException("交易编号不能为空白。", nameof(operationId));
+            }
+
+            if (_transaction == null)
+            {
+                throw new InvalidOperationException("未注入背包事务入口，不能使用带交易编号的抽卡。");
+            }
+
+            return ExecuteDraw(count, operationId);
+        }
+
+        private bool ExecuteDraw(int count, string? operationId)
+        {
             if (count != SingleDrawCount && count != TenDrawCount)
             {
                 // Phase 1 没有"抽 N 次"的通用换算：非 1/10 一律拒绝，不查余额、不取随机。
-                return;
+                return false;
             }
 
             int cost = count == SingleDrawCount ? SingleDrawCost : TenDrawCost;
@@ -113,19 +151,68 @@ namespace AIFramework.Features.Gacha
             if (inventory.Count < cost)
             {
                 // 金币不足：静默拒绝，状态不变（保底计数与 LastResult 都保持原值）。
-                return;
+                return false;
             }
 
-            // 顺序契约：先扣钱。扣费指令在抽卡之前发出，因果日志才能按"花费 → 产出"回放。
+            int pityBefore = _pityCounter;
+            Func<string?, Action, Action, bool>? transaction = _transaction;
+            if (transaction == null)
+            {
+                return DrawWithoutTransaction(count, cost, pityBefore);
+            }
+
+            GachaResultItem[] items = new GachaResultItem[count];
+            bool[] pityFlags = new bool[count];
+            int pityAfter = pityBefore;
+            GachaResult? result = null;
+            bool committed = transaction(operationId, () =>
+            {
+                // 顺序契约：先扣钱。扣费指令在抽卡之前发出，因果日志才能按"花费 → 产出"回放。
+                _bus.Send(new ConsumeItemCommand(MetaItemIds.Gold, cost, ConsumeReasonTagId));
+
+                int pity = _pityCounter;
+                bool anyPityTriggered = false;
+                for (int i = 0; i < count; i++)
+                {
+                    bool pityTriggered;
+                    GachaResultItem item = DrawOne(ref pity, out pityTriggered);
+                    items[i] = item;
+                    pityFlags[i] = pityTriggered;
+                    if (pityTriggered)
+                    {
+                        anyPityTriggered = true;
+                    }
+
+                    _bus.Send(new GrantItemCommand(item.ItemId, 1, GrantReasonTagId));
+                }
+
+                pityAfter = pity;
+                result = new GachaResult(items, pityBefore, anyPityTriggered);
+            }, () =>
+            {
+                // 事务已落盘且背包事件已广播后才推进切片状态并通知抽中事实。
+                _pityCounter = pityAfter;
+                _lastResult = result;
+                for (int i = 0; i < items.Length; i++)
+                {
+                    GachaResultItem item = items[i];
+                    _bus.Publish(new GachaDrawnEvent(item.ItemId, item.IsRare, pityFlags[i]));
+                }
+            });
+            return committed;
+        }
+
+        private bool DrawWithoutTransaction(int count, int cost, int pityBefore)
+        {
             _bus.Send(new ConsumeItemCommand(MetaItemIds.Gold, cost, ConsumeReasonTagId));
 
-            int pityBefore = _pityCounter;
             GachaResultItem[] items = new GachaResultItem[count];
+            int pity = _pityCounter;
             bool anyPityTriggered = false;
             for (int i = 0; i < count; i++)
             {
                 bool pityTriggered;
-                GachaResultItem item = DrawOne(out pityTriggered);
+                GachaResultItem item = DrawOne(ref pity, out pityTriggered);
                 items[i] = item;
                 if (pityTriggered)
                 {
@@ -136,32 +223,33 @@ namespace AIFramework.Features.Gacha
                 _bus.Publish(new GachaDrawnEvent(item.ItemId, item.IsRare, pityTriggered));
             }
 
-            // 整次命令处理完才落结果：中途任何一步抛异常都不会留下"半次抽卡"的结果对象。
+            _pityCounter = pity;
             _lastResult = new GachaResult(items, pityBefore, anyPityTriggered);
+            return true;
         }
 
         /// <summary>
         /// 抽一项：先按全池权重自然命中；命中稀有则计数归零，
         /// 命中非稀有则计数 +1，累计到阈值时本次改判为稀有池中随机一项（计数归零）。
         /// </summary>
-        private GachaResultItem DrawOne(out bool pityTriggered)
+        private GachaResultItem DrawOne(ref int pityCounter, out bool pityTriggered)
         {
             pityTriggered = false;
             GachaEntryDef natural = DrawByWeight();
             if (natural.IsRare)
             {
-                _pityCounter = 0;
+                pityCounter = 0;
                 return new GachaResultItem(natural.ItemId, true);
             }
 
-            _pityCounter++;
-            if (_pityCounter < PityThreshold)
+            pityCounter++;
+            if (pityCounter < PityThreshold)
             {
                 return new GachaResultItem(natural.ItemId, false);
             }
 
             // 第 10 次仍非稀有：丢弃本次自然结果，改判为稀有池中随机一项。
-            _pityCounter = 0;
+            pityCounter = 0;
             pityTriggered = true;
             GachaEntryDef forced = _tables.Get(_rareIndices[_random.NextInt(0, _rareIndices.Length)]);
             return new GachaResultItem(forced.ItemId, true);

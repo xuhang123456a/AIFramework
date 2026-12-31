@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using AIFramework.Contracts.Gameplay;
+using AIFramework.Contracts.Meta;
 using AIFramework.Contracts.Numerics;
 
 namespace AIFramework.Features.Arena
@@ -49,9 +50,16 @@ namespace AIFramework.Features.Arena
         public const int ProtagonistHp = 60;
         public const float DefaultEnemyRadius = 0.35f;
         internal const int EnemyHp = 10;
+        /// <summary>敌人弹伤害下限；配置血量更高时抬到同值，保证一次护盾反射可清掉对应敌人。</summary>
+        private const int MinEnemyProjectileDamage = 14;
 
         public static UnitHandle DeployWave(IRealtimeSandbox sandbox, int enemyCount, float enemyRadius)
+            => DeployWave(sandbox, new WaveSpec(enemyCount, enemyRadius));
+
+        public static UnitHandle DeployWave(IRealtimeSandbox sandbox, in WaveSpec spec)
         {
+            int enemyCount = spec.EnemyCount;
+            float enemyRadius = spec.Radius;
             var shield = GameplayTagMask.Empty.Add(GameplayTags.UnitShieldActive);
             UnitHandle protagonist = sandbox.SpawnUnit(Vec2.Zero, 1f, 5, ProtagonistHp, shield);
             if (!protagonist.IsValid)
@@ -67,7 +75,7 @@ namespace AIFramework.Features.Arena
                 var position = new Vec2(
                     (float)(Math.Cos(angle) * ringDistance),
                     (float)(Math.Sin(angle) * ringDistance));
-                UnitHandle enemy = sandbox.SpawnUnit(position, enemyRadius, 0, EnemyHp, GameplayTagMask.Empty);
+                UnitHandle enemy = sandbox.SpawnUnit(position, enemyRadius, 0, spec.EnemyHp, GameplayTagMask.Empty);
                 if (!enemy.IsValid)
                 {
                     continue;
@@ -75,17 +83,24 @@ namespace AIFramework.Features.Arena
 
                 Vec2 direction = (-position).Normalized;
                 Vec2 muzzle = position + (direction * (enemyRadius + 0.2f));
-                sandbox.SpawnProjectile(enemy, muzzle, direction * 8f, 14, GameplayTagMask.Empty);
+                // 反射弹沿用原伤害；伤害不低于配置血量，护盾反射才能沿原射线一击清掉该敌人。
+                int projectileDamage = Math.Max(MinEnemyProjectileDamage, spec.EnemyHp);
+                sandbox.SpawnProjectile(enemy, muzzle, direction * 8f, projectileDamage, GameplayTagMask.Empty);
             }
 
             return protagonist;
         }
 
-        public static float EnemyRadiusFromTable(int enemyHp, int speedPermille)
+        public static LootItem[] Rewards(bool victory, ArenaReplayScript? script = null)
         {
-            float hpScale = Math.Clamp(enemyHp / (float)EnemyHp, 0.75f, 1.6f);
-            float speedScale = Math.Clamp(1000f / (1000f + speedPermille), 0.7f, 1.25f);
-            return Math.Clamp(DefaultEnemyRadius * hpScale * speedScale, 0.2f, 0.6f);
+            if (!victory) return Array.Empty<LootItem>();
+            int gold = 0;
+            if (script != null)
+            {
+                foreach (var wave in script.Waves) gold = checked(gold + wave.RewardGold);
+            }
+            var trophy = new LootItem(2001, 1);
+            return gold == 0 ? new[] { trophy } : new[] { trophy, new LootItem(MetaItemIds.Gold, gold) };
         }
 
         public static ArenaField ReadField(IUnitWorldReadView units, UnitHandle protagonist)

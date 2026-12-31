@@ -25,17 +25,90 @@ namespace AIFramework.Features.Tests.Inventory
         /// <summary>发放/消耗原因标签（本切片不解析，仅验证透传不影响行为）。</summary>
         private const int ReasonTagId = 5001;
 
-        // 01 复现大厅重复回填的调用序列，05 应修复调用时机，保留 Seed 的赋值语义。
         [Fact]
-        public void Baseline_ReapplyingOldSnapshot_OverwritesNewBalance()
+        public void RestoreOnce_RejectsStaleSnapshotAfterSpending()
         {
             var h = new Harness();
-            h.Handler.Seed(Gold, 1000);
-            int saved = h.Handler.GetCount(Gold);
+            var saved = new[] { new InventoryEntrySnapshot(Gold, 1000) };
+            h.Handler.RestoreOnce(saved, Array.Empty<string>(), (_, _) => { });
             h.Bus.Send(new ConsumeItemCommand(Gold, 100, ReasonTagId));
+            Assert.Throws<InvalidOperationException>(() => h.Handler.RestoreOnce(saved, Array.Empty<string>(), (_, _) => { }));
+            Assert.Throws<InvalidOperationException>(() => h.Handler.Seed(Gold, 1000));
             Assert.Equal(900, h.Handler.GetCount(Gold));
-            h.Handler.Seed(Gold, saved);
-            Assert.Equal(1000, h.Handler.GetCount(Gold));
+        }
+
+        [Fact]
+        public void WriteFailure_DoesNotChangeLedgerOrSendSuccess()
+        {
+            var harness = new Harness();
+            harness.Handler.RestoreOnce(new[] { new InventoryEntrySnapshot(Gold, 100) }, Array.Empty<string>(),
+                (_, _) => throw new System.IO.IOException());
+            Assert.Throws<System.IO.IOException>(() => harness.Bus.Send(new ExchangeItemsCommand(Gold, 100, Card, 1, ReasonTagId)));
+            Assert.Equal(100, harness.Handler.GetCount(Gold));
+            Assert.Equal(0, harness.Handler.GetCount(Card));
+            Assert.Empty(harness.Granted.Events);
+            Assert.Empty(harness.Consumed.Events);
+        }
+
+        [Fact]
+        public void ExecuteBatch_EmptyCommitWithOperationId_IsPersistedAndReplayIsNoOp()
+        {
+            int persistCalls = 0;
+            int committed = 0;
+            string[]? savedReceipts = null;
+            var handler = new InventoryHandler();
+            handler.RestoreOnce(new[] { new InventoryEntrySnapshot(Gold, 100) }, Array.Empty<string>(),
+                (_, receipts) =>
+                {
+                    persistCalls++;
+                    savedReceipts = receipts;
+                });
+
+            Assert.True(handler.ExecuteBatch("settle:1", () => { }, () => committed++));
+            Assert.False(handler.ExecuteBatch("settle:1", () => throw new Exception("重复执行"), () => committed++));
+
+            Assert.Equal(1, persistCalls);
+            Assert.Equal(1, committed);
+            Assert.Equal(new[] { "settle:1" }, savedReceipts);
+        }
+
+        [Fact]
+        public void ExecuteBatch_PersistenceFailure_CanRetrySameOperationId()
+        {
+            bool failPersist = true;
+            int persistCalls = 0;
+            int committed = 0;
+            var harness = new Harness();
+            harness.Handler.RestoreOnce(new[] { new InventoryEntrySnapshot(Gold, 100) }, Array.Empty<string>(),
+                (_, _) =>
+                {
+                    persistCalls++;
+                    if (failPersist) throw new System.IO.IOException("disk full");
+                });
+
+            Assert.Throws<System.IO.IOException>(() => harness.Handler.ExecuteBatch(
+                "buy:1", () => harness.Handler.Handle(new ConsumeItemCommand(Gold, 40, ReasonTagId)), () => committed++));
+            Assert.Equal(100, harness.Handler.GetCount(Gold));
+            Assert.Empty(harness.Consumed.Events);
+            Assert.Equal(0, committed);
+
+            failPersist = false;
+            Assert.True(harness.Handler.ExecuteBatch(
+                "buy:1", () => harness.Handler.Handle(new ConsumeItemCommand(Gold, 40, ReasonTagId)), () => committed++));
+
+            Assert.Equal(60, harness.Handler.GetCount(Gold));
+            Assert.Single(harness.Consumed.Events);
+            Assert.Equal(1, committed);
+            Assert.Equal(2, persistCalls);
+        }
+
+        [Fact]
+        public void InvalidSnapshot_DoesNotRestorePartialEntries()
+        {
+            var handler = new InventoryHandler();
+            var entry = new InventoryEntrySnapshot(Gold, 50);
+            Assert.Throws<System.IO.InvalidDataException>(() => handler.RestoreOnce(new[] { entry, entry }, Array.Empty<string>(), (_, _) => { }));
+            Assert.Empty(handler.Snapshot());
         }
 
         [Fact]

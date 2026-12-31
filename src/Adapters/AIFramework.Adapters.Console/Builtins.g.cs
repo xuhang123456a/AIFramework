@@ -17,18 +17,16 @@ namespace AIFramework.Adapters.Console
             _registry.Register(new GameplayCartridgeId("Turn"), (in GameplaySessionRequest request) =>
             {
                 var init = request.Init;
-                LastRealtime = null;
                 return new global::AIFramework.Kernel.Turn.TurnWorld(in init);
             });
             _registry.Register(new GameplayCartridgeId("Realtime"), (in GameplaySessionRequest request) =>
             {
                 var init = request.Init;
-                return LastRealtime = new global::AIFramework.Kernel.Realtime.BattleWorld(in init, _spatial, _phases);
+                return new global::AIFramework.Kernel.Realtime.BattleWorld(in init, _spatial, _phases);
             });
             _registry.Register(new GameplayCartridgeId("MineSweeper"), (in GameplaySessionRequest request) =>
             {
                 var init = request.Init;
-                LastRealtime = null;
                 if (request.Payload is global::AIFramework.Contracts.Gameplay.Turn.MineSweeperSetupPayload setup) return new global::AIFramework.Kernel.Turn.MineSweeper.MineSweeperWorld(in init, setup);
                 return new global::AIFramework.Kernel.Turn.MineSweeper.MineSweeperWorld(in init);
             });

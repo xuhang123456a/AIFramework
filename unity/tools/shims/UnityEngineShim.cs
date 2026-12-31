@@ -635,6 +635,7 @@ namespace UnityEngine
     /// <summary>渲染器（形状桩）。</summary>
     public class Renderer : Component
     {
+        public Material sharedMaterial => material;
         /// <summary>材质实例。</summary>
         public Material material = new Material();
 
@@ -828,8 +829,14 @@ namespace UnityEngine
         Collide = 2
     }
 
+    public struct PhysicsScene
+    {
+        public int OverlapSphere(Vector3 position, float radius, Collider[] results, int layerMask, QueryTriggerInteraction queryTriggerInteraction) => 0;
+    }
+
     public static class Physics
     {
+        public static PhysicsScene defaultPhysicsScene => default;
         /// <summary>把 Transform 变更同步进物理世界（形状桩）。</summary>
         public static void SyncTransforms()
         {

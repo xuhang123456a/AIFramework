@@ -25,7 +25,7 @@ namespace AIFramework.Adapters.Unity
     {
         private const float MinScale = 0.05f;
 
-        private readonly AIFrameworkUnityHost _host;
+        private readonly UnitySpatialQuery _spatial;
         private readonly IUnitWorldReadView _units;
         private readonly IProjectileWorldReadView _projectiles;
         private readonly Transform _root;
@@ -43,8 +43,14 @@ namespace AIFramework.Adapters.Unity
             IUnitWorldReadView units,
             IProjectileWorldReadView projectiles,
             Transform? root = null)
+            : this(host?.Spatial ?? throw new ArgumentNullException(nameof(host)), units, projectiles, root)
         {
-            _host = host ?? throw new ArgumentNullException(nameof(host));
+        }
+
+        internal RealtimeSceneBinder(UnitySpatialQuery spatial, IUnitWorldReadView units,
+            IProjectileWorldReadView projectiles, Transform? root)
+        {
+            _spatial = spatial;
             _units = units ?? throw new ArgumentNullException(nameof(units));
             _projectiles = projectiles ?? throw new ArgumentNullException(nameof(projectiles));
             _root = root!;
@@ -67,7 +73,7 @@ namespace AIFramework.Adapters.Unity
             go.transform.position = ToWorld(position);
 
             Collider collider = go.GetComponent<Collider>();
-            _host.Spatial.RegisterCollider(collider, handle);
+            _spatial.RegisterCollider(collider, handle);
 
             _bindings.Add(new Binding(go, collider, isProjectile: false, handle, projectileHandle: default));
             return go;
@@ -84,7 +90,7 @@ namespace AIFramework.Adapters.Unity
             go.transform.position = ToWorld(position);
 
             Collider collider = go.GetComponent<Collider>();
-            _host.Spatial.RegisterProjectileCollider(collider, handle);
+            _spatial.RegisterProjectileCollider(collider, handle);
 
             _bindings.Add(new Binding(go, collider, isProjectile: true, unitHandle: default, projectileHandle: handle));
             return go;
@@ -159,13 +165,12 @@ namespace AIFramework.Adapters.Unity
             Binding binding = _bindings[index];
             _bindings.RemoveAt(index);
 
-            if (binding.Collider != null)
-            {
-                _host.Spatial.Unregister(binding.Collider);
-            }
+            _spatial.Unregister(binding.Collider);
+            if (binding.Material != null) UnityEngine.Object.Destroy(binding.Material);
 
             if (binding.GameObject != null)
             {
+                binding.GameObject.SetActive(false);
                 UnityEngine.Object.Destroy(binding.GameObject);
             }
         }
@@ -209,6 +214,7 @@ namespace AIFramework.Adapters.Unity
             internal Binding(GameObject go, Collider collider, bool isProjectile, UnitHandle unitHandle, ProjectileHandle projectileHandle)
             {
                 GameObject = go;
+                Material = go.GetComponent<Renderer>()?.sharedMaterial;
                 Collider = collider;
                 IsProjectile = isProjectile;
                 UnitHandle = unitHandle;
@@ -216,6 +222,7 @@ namespace AIFramework.Adapters.Unity
             }
 
             internal GameObject GameObject { get; }
+            internal Material? Material { get; }
 
             internal Collider Collider { get; }
 
