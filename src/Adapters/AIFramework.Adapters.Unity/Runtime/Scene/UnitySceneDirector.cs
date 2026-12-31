@@ -38,6 +38,7 @@ namespace AIFramework.Adapters.Unity.Scene
     {
         /// <summary>日志端口；未注入时为 <c>null</c>，此时静默执行（单元测试与纯形状校验里不希望刷日志）。</summary>
         private readonly ILogger? _logger;
+        private readonly IUnitySceneLoader _sceneLoader;
 
         /// <summary>
         /// 最近一次<b>成功</b>加载的场景名；从未加载过时为空串（不是 <c>null</c>，调用方无需判空）。
@@ -51,9 +52,15 @@ namespace AIFramework.Adapters.Unity.Scene
         /// 日志端口，可省略。<b>为什么允许 <c>null</c></b>：本类要能在没有宿主的启动场景里被 new 出来，
         /// 而宿主是日志端口的装配者；此时"没有日志"是合法状态，不是错误。
         /// </param>
-        public UnitySceneDirector(ILogger? logger = null)
+        public UnitySceneDirector(IUnitySceneLoader sceneLoader, ILogger? logger = null)
         {
+            _sceneLoader = sceneLoader ?? throw new ArgumentNullException(nameof(sceneLoader));
             _logger = logger;
+        }
+
+        public UnitySceneDirector(ILogger? logger = null)
+            : this(UnityAssetRuntimeContext.ForEditorPreview().CreateSceneLoader(), logger)
+        {
         }
 
         /// <summary>最近一次成功加载的场景名；从未加载过时为 <see cref="string.Empty"/>。</summary>
@@ -88,9 +95,9 @@ namespace AIFramework.Adapters.Unity.Scene
                 return false;
             }
 
-            if (UnityAssetRuntime.UseYooAsset)
+            if (_sceneLoader.Backend == UnityAssetBackend.YooAsset)
             {
-                if (!UnityAssetRuntime.LoadSceneSync(sceneName))
+                if (!_sceneLoader.LoadSync(sceneName))
                 {
                     LogError("YooAsset 场景加载失败 " + sceneName);
                     return false;
@@ -99,16 +106,13 @@ namespace AIFramework.Adapters.Unity.Scene
                 return true;
             }
 
-            // Player 在场景缺失时可能只记录错误并正常返回，不能据此宣告切换成功。
-            if (!Application.CanStreamedLevelBeLoaded(sceneName))
-            {
-                LogError("场景未内置且未加载对应资源包：" + sceneName);
-                return false;
-            }
-
             try
             {
-                SceneManager.LoadScene(sceneName);
+                if (!_sceneLoader.LoadSync(sceneName))
+                {
+                    LogError("场景加载失败：" + sceneName);
+                    return false;
+                }
             }
             catch (UnityException exception)
             {
@@ -155,79 +159,22 @@ namespace AIFramework.Adapters.Unity.Scene
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            onProgress?.Invoke(0f);
-
-            if (await UnityAssetRuntime.TryLoadSceneViaYooAssetAsync(sceneName, LoadSceneMode.Single))
+            if (await _sceneLoader.LoadAsync(sceneName, onProgress, cancellationToken))
             {
-                onProgress?.Invoke(1f);
                 _currentSceneName = sceneName;
-                LogInfo("已通过 YooAsset 切换到场景：" + sceneName + "（原场景："
+                LogInfo("已异步切换到场景：" + sceneName + "（原场景："
                     + (activeSceneName.Length == 0 ? "<未命名>" : activeSceneName) + "）");
                 return true;
             }
 
-            if (UnityAssetRuntime.UseYooAsset)
+            if (_sceneLoader.Backend == UnityAssetBackend.YooAsset)
             {
                 LogError("YooAsset 场景加载失败 " + sceneName);
                 return false;
             }
 
-            AsyncOperation? operation;
-            try
-            {
-                operation = SceneManager.LoadSceneAsync(sceneName, LoadSceneMode.Single);
-            }
-            catch (UnityException exception)
-            {
-                LogError("异步场景加载失败（" + sceneName + " 可能不在 Build Settings 里）：" + exception.Message);
-                return false;
-            }
-            catch (ArgumentException exception)
-            {
-                LogError("异步场景名不合法或未进 Build Settings（" + sceneName + "）：" + exception.Message);
-                return false;
-            }
-
-            if (operation == null)
-            {
-                LogError("异步场景加载返回 null（" + sceneName + " 可能不在 Build Settings 里）。");
-                return false;
-            }
-
-            if (!operation.isDone)
-            {
-                var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                Action<AsyncOperation>? handler = null;
-                handler = _ =>
-                {
-                    operation.completed -= handler;
-                    tcs.TrySetResult(true);
-                };
-                operation.completed += handler;
-                if (operation.isDone)
-                {
-                    operation.completed -= handler;
-                    tcs.TrySetResult(true);
-                }
-
-                try
-                {
-                    using (cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken)))
-                    {
-                        await tcs.Task;
-                    }
-                }
-                finally
-                {
-                    operation.completed -= handler;
-                }
-            }
-
-            onProgress?.Invoke(1f);
-            _currentSceneName = sceneName;
-            LogInfo("已异步切换到场景：" + sceneName + "（原场景："
-                + (activeSceneName.Length == 0 ? "<未命名>" : activeSceneName) + "）");
-            return true;
+            LogError("异步场景加载失败 " + sceneName);
+            return false;
         }
 
         /// <summary>
@@ -244,16 +191,17 @@ namespace AIFramework.Adapters.Unity.Scene
                 return;
             }
 
-            if (UnityAssetRuntime.UseYooAsset)
+            if (_sceneLoader.Backend == UnityAssetBackend.YooAsset)
             {
-                if (!UnityAssetRuntime.LoadSceneSync(sceneName))
+                if (!_sceneLoader.LoadSync(sceneName))
                     LogError("YooAsset 场景重载失败 " + sceneName);
                 return;
             }
 
             try
             {
-                SceneManager.LoadScene(sceneName);
+                if (!_sceneLoader.LoadSync(sceneName))
+                    LogError("场景重载失败 " + sceneName);
             }
             catch (UnityException exception)
             {

@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using AIFramework.Adapters.Unity.Demo;
 using UnityEngine;
 
 namespace AIFramework.Adapters.Unity
@@ -24,6 +25,10 @@ namespace AIFramework.Adapters.Unity
         private const string RuntimeObjectName = "AIFramework.App";
 
         private static AIFrameworkApp? s_instance;
+        private static Func<AIFrameworkHostOptions?, AIFrameworkUnityHost>? s_hostFactory;
+        private static AIFrameworkUnityHost? s_ownedHost;
+        private static AIFrameworkHostOptions? s_pendingOptions;
+        private static bool s_minimalMode;
 
         private AIFrameworkUnityHost? _host;
         private bool _isDisposed;
@@ -47,23 +52,23 @@ namespace AIFramework.Adapters.Unity
         /// <summary>
         /// 获取已初始化的全局共享宿主；若尚未创建则自动挂一个 <c>DontDestroyOnLoad</c> 物体并初始化。
         /// </summary>
-        public static AIFrameworkUnityHost EnsureHost()
+        public static AIFrameworkUnityHost EnsureMinimalHost(AIFrameworkHostOptions? options = null)
         {
-            AIFrameworkApp? instance = s_instance;
-            if (instance != null && !instance._isDisposed && instance._host != null)
-            {
-                return instance._host;
-            }
+            return EnsureHostCore(options, minimal: true);
+        }
 
-            if (instance == null)
-            {
-                var root = new GameObject(RuntimeObjectName);
-                DontDestroyOnLoad(root);
-                instance = root.AddComponent<AIFrameworkApp>();
-                s_instance = instance;
-            }
+        /// <summary>
+        /// 获取已初始化的全局 Demo 宿主；若尚未创建则自动挂一个 <c>DontDestroyOnLoad</c> 物体并初始化。
+        /// </summary>
+        public static AIFrameworkUnityHost EnsureHost(AIFrameworkHostOptions? options = null)
+        {
+            return EnsureHostCore(options, minimal: false);
+        }
 
-            return instance.EnsureInitialized();
+        /// <summary>替换默认 Demo 组合根工厂；传 <c>null</c> 恢复默认。</summary>
+        public static void ConfigureHostFactory(Func<AIFrameworkHostOptions?, AIFrameworkUnityHost>? factory)
+        {
+            s_hostFactory = factory;
         }
 
         /// <summary>
@@ -73,16 +78,73 @@ namespace AIFramework.Adapters.Unity
         {
             AIFrameworkApp? instance = s_instance;
             s_instance = null;
+            s_pendingOptions = null;
+            s_minimalMode = false;
+            AIFrameworkUnityHost? owned = s_ownedHost;
+            s_ownedHost = null;
             if (instance == null)
             {
+                owned?.Dispose();
                 return;
             }
 
             instance.DisposeHost();
+            owned?.Dispose();
             if (instance.gameObject != null)
             {
-                Destroy(instance.gameObject);
+                if (Application.isPlaying)
+                {
+                    Destroy(instance.gameObject);
+                }
+                else
+                {
+                    DestroyImmediate(instance.gameObject);
+                }
             }
+        }
+
+        private static AIFrameworkUnityHost EnsureHostCore(AIFrameworkHostOptions? options, bool minimal)
+        {
+            AIFrameworkApp? instance = s_instance;
+            if (instance != null && !instance._isDisposed && instance._host != null)
+            {
+                if (s_minimalMode != minimal)
+                {
+                    throw new InvalidOperationException(
+                        "全局宿主已按不同模式启动，无法静默切换（当前 minimal=" + s_minimalMode + "，请求 minimal=" + minimal + "）。");
+                }
+
+                if (options?.AssetRuntimeContext != null)
+                {
+                    Assets.IUnityAssetRuntimeContext existing = instance._host.AssetRuntimeContext;
+                    Assets.IUnityAssetRuntimeContext requested = options.AssetRuntimeContext;
+                    if (existing.Backend != requested.Backend
+                        || !string.Equals(existing.PackageName, requested.PackageName, StringComparison.Ordinal))
+                    {
+                        throw new InvalidOperationException(
+                            "全局宿主已按不同资源上下文启动，拒绝静默丢弃请求（当前=" + existing.Backend + "/" + existing.PackageName
+                            + "，请求=" + requested.Backend + "/" + requested.PackageName + "）。");
+                    }
+                }
+
+                return instance._host;
+            }
+
+            if (instance == null)
+            {
+                var root = new GameObject(RuntimeObjectName);
+                if (Application.isPlaying)
+                {
+                    DontDestroyOnLoad(root);
+                }
+
+                instance = root.AddComponent<AIFrameworkApp>();
+                s_instance = instance;
+            }
+
+            s_pendingOptions = options;
+            s_minimalMode = minimal;
+            return instance.EnsureInitialized();
         }
 
         private AIFrameworkUnityHost EnsureInitialized()
@@ -92,10 +154,21 @@ namespace AIFramework.Adapters.Unity
                 return _host;
             }
 
-            var host = new AIFrameworkUnityHost(new AIFrameworkHostOptions
+            AIFrameworkHostOptions options = s_pendingOptions ?? new AIFrameworkHostOptions();
+            options.ServiceRoot ??= transform;
+            AIFrameworkUnityHost host;
+            if (s_minimalMode)
             {
-                ServiceRoot = transform
-            });
+                host = new AIFrameworkUnityHost(options);
+            }
+            else if (s_hostFactory != null)
+            {
+                host = s_hostFactory(options);
+            }
+            else
+            {
+                host = AIFrameworkDemoCompositionRoot.CreateHost(options);
+            }
             try
             {
                 host.Initialize();
@@ -106,6 +179,7 @@ namespace AIFramework.Adapters.Unity
                 throw;
             }
             _host = host;
+            s_ownedHost = host;
             _isDisposed = false;
             return host;
         }
@@ -114,12 +188,23 @@ namespace AIFramework.Adapters.Unity
         {
             if (s_instance != null && s_instance != this)
             {
-                Destroy(gameObject);
+                if (Application.isPlaying)
+                {
+                    Destroy(gameObject);
+                }
+                else
+                {
+                    DestroyImmediate(gameObject);
+                }
+
                 return;
             }
 
             s_instance = this;
-            DontDestroyOnLoad(gameObject);
+            if (Application.isPlaying)
+            {
+                DontDestroyOnLoad(gameObject);
+            }
         }
 
         private void OnApplicationQuit()
@@ -149,6 +234,10 @@ namespace AIFramework.Adapters.Unity
             if (host != null)
             {
                 host.Dispose();
+            }
+            if (ReferenceEquals(s_ownedHost, host))
+            {
+                s_ownedHost = null;
             }
         }
     }

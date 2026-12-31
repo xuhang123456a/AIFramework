@@ -122,13 +122,13 @@ namespace AIFramework.Adapters.Unity
         public UnityAudioService(
             IAssetLoader assets,
             ILogger logger,
-            Transform? transform = null,
-            IUnityAssetProvider? assetProvider = null)
+            IUnityAssetProvider assetProvider,
+            Transform? transform = null)
         {
             _assets = assets ?? throw new ArgumentNullException(nameof(assets));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
             _root = transform;
-            _assetProvider = assetProvider ?? UnityAssetRuntime.CreateUnityAssetProvider();
+            _assetProvider = assetProvider ?? throw new ArgumentNullException(nameof(assetProvider));
 
             _volumes = new float[ChannelCount];
             _muted = new bool[ChannelCount];

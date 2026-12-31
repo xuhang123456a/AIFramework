@@ -371,6 +371,9 @@ namespace UnityEngine.SceneManagement
         /// <summary>场景路径。</summary>
         public string path { get; set; }
 
+        /// <summary>是否已加载。</summary>
+        public bool isLoaded { get; set; }
+
         /// <summary>是否有效。</summary>
         public bool IsValid()
         {
@@ -408,6 +411,12 @@ namespace UnityEngine.SceneManagement
 
         /// <summary>当前激活场景（桩：空场景，名字为空串）。</summary>
         public static Scene GetActiveScene()
+        {
+            return default;
+        }
+
+        /// <summary>按名称查找场景。</summary>
+        public static Scene GetSceneByName(string sceneName)
         {
             return default;
         }

@@ -1,8 +1,8 @@
 # 框架研发路线图
 
-**下一批为 `06A`。** 路线分为**轨 1（框架底座必做轨）**和**轨 2（产品触发轨）**。底座冻结前不批量实现玩法或内容切片；研发期发现公共契约或宿主边界问题**直接重构，不做双轨兼容**。这里的候选方案不自动授予修改公共契约的权限，修改 `Contracts` 前仍须按 [AGENTS.md](../AGENTS.md) 评审确认。
+**下一批为 `06B`。** 路线分为**轨 1（框架底座必做轨）**和**轨 2（产品触发轨）**。底座冻结前不批量实现玩法或内容切片；研发期发现公共契约或宿主边界问题**直接重构，不做双轨兼容**。这里的候选方案不自动授予修改公共契约的权限，修改 `Contracts` 前仍须按 [AGENTS.md](../AGENTS.md) 评审确认。
 
-## 已落地的基础（01～05B）
+## 已落地的基础（01～06A）
 
 | 批次 | 当前结果 | 证据 |
 | --- | --- | --- |
@@ -13,6 +13,7 @@
 | 04A | 多持有者技能与局内状态按世界/单位世代隔离，逐帧指纹与 1000 帧零分配 | [管线](../src/AIFramework.Kernel.Realtime/BattleWorld.Pipeline.cs)、[多持有者测试](../tests/AIFramework.Adapters.Tests/BattleWorldSkillTests.cs) |
 | 04B | 会话 `Lease` 所有权、独立回放物理场景与 20 次 PlayMode 资源基线回归 | [会话测试](../tests/AIFramework.Core.Tests/Gameplay/GameplaySessionHostTests.cs)、[PlayMode 验收](../unity/Assets/Tests/PlayMode/ArenaReplayTests.cs) |
 | 05 / 05B | 背包检查点唯一写入、竞技场波次与奖励归属、扫雷纯逻辑结算、抽卡批量事务与跨重启幂等 | [InventoryCheckpoint](../src/AIFramework.Core/Save/InventoryCheckpoint.cs)、[事务测试](../tests/AIFramework.Features.Tests/Feature.Gacha/GachaTransactionTests.cs)、[存储测试](../tests/AIFramework.Adapters.Tests/StorageTests.cs) |
+| 06A | `06A-1`、`06A-2`、`06A-3` 全部落地：AI 友好守卫收口、公共契约去战斗绑定、通用宿主与 Demo 组合根拆分、资源运行时上下文与作用域账本 | [架构守卫](../tests/AIFramework.ArchTests/TopologyTests.cs)、[通用宿主](../src/Adapters/AIFramework.Adapters.Unity/Runtime/AIFrameworkUnityHost.cs)、[Demo 组合根](../src/Adapters/AIFramework.Adapters.Unity/Runtime/Demo/AIFrameworkDemoCompositionRoot.cs)、[资源上下文](../src/Adapters/AIFramework.Adapters.Unity/Runtime/Assets/UnityAssetRuntimeContext.cs) |
 
 Tag `unity-stable-baseline`（`3fc6c8d`）保留历史 Windows 热更新对照；早期 Windows 验证阶段曾用原母包验证过本地 HTTP `0.2.3` 补丁、六个热更程序集加载与内置包回退，仅代表当时 Windows 验证环境。
 
@@ -22,11 +23,11 @@ Tag `unity-stable-baseline`（`3fc6c8d`）保留历史 Windows 热更新对照�
 
 依赖关系：`06A → 06B → {07A → 07B, 07C}`（其中 `07C` 依赖 `06B`，且其 HTTP 真机联通验收项依赖 `07B` 传输实现就绪）。全部完成并通过底座冻结门禁后，即可接入首个 Android 商业项目。
 
-### 06A 底座边界重构与 AI 守卫修补
+### 06A 底座边界重构与 AI 守卫修补（已落地）
 
 - **进入条件**：阶段 0 文档真源收口完成；改动 `Contracts` 前先单开契约评审确认。
 - **核心任务（直接重构，不做兼容）**：
-  1. **拆清通用适配原语与 Demo 应用组合根（`06A-3` 进行中）**：将 `AIFrameworkUnityHost` 中的通用底座能力与 `AIFrameworkDemo` 业务装配、竞技场结算编排、本地假服务默认值和手写 `*Hud` 分离，确保新项目可以零 Demo 依赖启动最小场景；消除 `UnityAssetRuntime` 可变静态全局开关，改为宿主注入上下文；补资源作用域账本。（注：`FrameworkModuleHost` 安装失败作用域回滚已在 `06A-2` 落地。）
+  1. **拆清通用适配原语与 Demo 应用组合根（`06A-3` 已落地）**：通用 `AIFrameworkUnityHost` 不再引用 `ArenaRules`、`SettleRealtime` 或 `AIFrameworkDemoCompositionRoot`；Demo 专用的本地 Mock 平台服务默认值、内置卡带与 11 个示例模块由 `AIFrameworkDemoCompositionRoot` 显式装配，竞技场奖励发放与背包事务编排迁至 `ArenaDemoSettlement`；新项目可通过 `AIFrameworkApp.EnsureMinimalHost` 零 Demo 启动。资源来源已改为宿主注入的 `UnityAssetRuntimeContext`，旧 `UnityAssetRuntime` 可变静态开关已移除，`IUnityAssetProvider` 加载与实例化由 `AssetScope`/`AssetLease` 记账。（`FrameworkModuleHost` 安装失败作用域回滚已在 `06A-2` 落地。）
   2. **重构公共契约去战斗绑定（`06A-2` 已落地）**：移除 `GameplayKernelType`/`IGameplayKernelFactory`，解耦通用 `GameplayResult` 与可选 `CombatOutcome`；新增 `IGameplayStepContract` 并由 `BattleWorld` 在边界锁定固定步长；引入确定性 `GameSessionId` 作用域标识透传至 `Lease`/`GameplayResult`/`GameFinishedEvent`；将 `OperationId` 与 `IInventoryTransaction` 正式纳入 `Contracts`。
   3. **封口 AI 友好守卫与局部快反馈（`06A-1` 已落地）**：修正 `verify-slice.ps1` 扩圈与 `Unknown` 范围；扩充 `AIF003` 全量覆盖非确定性 API；封口 `slice.json` 归属检查；补齐 `CONTRACT.md` 结构、最低用例底线、禁 `Skip`/恒真断言、组合根手写重复安装拦截与 `MarkdownLinks` 断链守卫。
 - **退出证据**：最小无 Demo 场景启动测试通过；重构后全部纯逻辑、架构、EditMode/PlayMode 测试零错误零警告；上述守卫均有正反例测试锁定。

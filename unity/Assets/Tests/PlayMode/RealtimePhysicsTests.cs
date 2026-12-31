@@ -1,5 +1,6 @@
 using System.Collections;
 using AIFramework.Adapters.Unity;
+using AIFramework.Adapters.Unity.Demo;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Numerics;
 using AIFramework.Kernel.Realtime;
@@ -22,7 +23,10 @@ namespace AIFramework.Tests.PlayMode
         [UnityTest]
         public IEnumerator Binder_RegistersColliders_SoProjectileReflectsOffShield()
         {
-            var host = new AIFrameworkUnityHost(storageSubDirectory: "aifw-playmode-tests");
+            var host = AIFrameworkDemoCompositionRoot.CreateHost(new AIFrameworkHostOptions
+            {
+                StorageSubDirectory = "aifw-playmode-tests"
+            });
             host.Initialize();
 
             try
@@ -82,7 +86,10 @@ namespace AIFramework.Tests.PlayMode
         [UnityTest]
         public IEnumerator Binder_SyncsProjectileTransforms()
         {
-            var host = new AIFrameworkUnityHost(storageSubDirectory: "aifw-playmode-tests");
+            var host = AIFrameworkDemoCompositionRoot.CreateHost(new AIFrameworkHostOptions
+            {
+                StorageSubDirectory = "aifw-playmode-tests"
+            });
             host.Initialize();
 
             try

@@ -3,6 +3,7 @@ using System;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Meta;
 using AIFramework.Adapters.Unity.Localization;
+using AIFramework.Adapters.Unity.Demo;
 using AIFramework.Contracts.Numerics;
 using AIFramework.Features.DailySignIn;
 using AIFramework.Features.Mail;
@@ -218,11 +219,12 @@ namespace AIFramework.Adapters.Unity.Lobby
             }
 
             GameplayResult result = lease.EndAndCollect();
-            host.SettleRealtime(
-                result.SessionId,
+            ArenaDemoSettlement.Settle(
+                host,
                 1,
                 result.IsVictory,
                 null,
+                result.SessionId,
                 new OperationId("lobby:" + Guid.NewGuid().ToString("N")));
 
             RefreshAll();

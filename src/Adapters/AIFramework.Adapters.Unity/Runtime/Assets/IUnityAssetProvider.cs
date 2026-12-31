@@ -11,6 +11,9 @@ namespace AIFramework.Adapters.Unity.Assets
     /// </summary>
     public interface IUnityAssetProvider
     {
+        /// <summary>当前尚未释放的资源句柄数量。</summary>
+        int ActiveHandleCount { get; }
+
         /// <summary>同步解析已下载的资源。缺失时返回空，成功后由调用方 Release。</summary>
         T? TryLoad<T>(string key) where T : UnityEngine.Object;
 

@@ -3,12 +3,10 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using AIFramework.Adapters.Unity.Assets;
-using AIFramework.Adapters.Unity.Scene;
 using AIFramework.Contracts.Cqe;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Core.Cqe;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 
 namespace AIFramework.Adapters.Unity
 {
@@ -56,33 +54,23 @@ namespace AIFramework.Adapters.Unity
                 throw new InvalidOperationException("热更入口自检失败，类型系统与 Contracts/Core 不一致。");
             }
 
-            if (useYooAsset)
-            {
-                UnityAssetRuntime.ConfigureYooAsset(packageName);
-            }
-            else
-            {
-                UnityAssetRuntime.ResetToLocalFallback();
-            }
+            IUnityAssetRuntimeContext context = useYooAsset
+                ? UnityAssetRuntimeContext.ForYooAsset(packageName)
+                : UnityAssetRuntimeContext.ForEditorPreview();
 
             EnsureQualityTierAdapter();
-            AIFrameworkApp.EnsureHost();
+            AIFrameworkUnityHost host = AIFrameworkApp.EnsureHost(new AIFrameworkHostOptions
+            {
+                AssetRuntimeContext = context
+            });
 
             string target = string.IsNullOrWhiteSpace(nextScene) ? "LobbyScene" : nextScene;
-            bool loadedByYoo = await UnityAssetRuntime.TryLoadSceneViaYooAssetAsync(target, LoadSceneMode.Single);
-            if (!loadedByYoo)
-            {
-                if (useYooAsset)
-                    throw new InvalidOperationException("资源包未能加载首个业务场景 " + target);
-                var director = new UnitySceneDirector(new UnityLogger("[AIFramework/HotUpdate] "));
-                if (!director.Load(target))
-                {
-                    throw new InvalidOperationException("无法进入首个业务场景：" + target);
-                }
-            }
+            bool loaded = await host.SceneLoader.LoadAsync(target, cancellationToken: cancellationToken);
+            if (!loaded)
+                throw new InvalidOperationException("无法进入首个业务场景：" + target);
 
             Debug.Log("[HotUpdate] 启动完成 " + Describe() + " → " + target
-                + "（YooAsset=" + useYooAsset + ", SceneViaYoo=" + loadedByYoo + "）");
+                + "（YooAsset=" + useYooAsset + ", SceneLoaded=" + loaded + "）");
         }
 
         private static void EnsureQualityTierAdapter()

@@ -50,6 +50,10 @@ namespace UnityEngine
         {
         }
 
+        public static void DestroyImmediate(Object target)
+        {
+        }
+
         /// <summary>跨场景保留对象（形状桩）。</summary>
         public static void DontDestroyOnLoad(Object target)
         {
@@ -797,6 +801,7 @@ namespace UnityEngine
 
     public static class Application
     {
+        public static bool isPlaying => true;
         public static bool CanStreamedLevelBeLoaded(string sceneName) => true;
         public static RuntimePlatform platform = RuntimePlatform.WindowsPlayer;
 

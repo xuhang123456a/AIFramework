@@ -9,6 +9,9 @@ using AIFramework.Core.Cqe;
 using AIFramework.Features.DailySignIn;
 using AIFramework.Kernel.Realtime;
 using AIFramework.Kernel.Turn;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Xunit;
 
 namespace AIFramework.ArchTests
@@ -158,6 +161,82 @@ namespace AIFramework.ArchTests
         }
 
         [Fact]
+        public void UnityHost_MustNotReferenceArenaRulesSettleRealtimeOrDemoCompositionRoot()
+        {
+            string root = FindRepoRoot();
+            string path = Path.Combine(
+                root,
+                "src",
+                "Adapters",
+                "AIFramework.Adapters.Unity",
+                "Runtime",
+                "AIFrameworkUnityHost.cs");
+            SyntaxNode source = ParseCSharp(path);
+            var forbidden = new HashSet<string>(StringComparer.Ordinal)
+            {
+                "ArenaRules",
+                "SettleRealtime",
+                "AIFrameworkDemoCompositionRoot"
+            };
+            var violations = new List<string>();
+
+            foreach (SyntaxToken token in source.DescendantTokens())
+            {
+                if (token.IsKind(SyntaxKind.IdentifierToken)
+                    && forbidden.Contains(token.ValueText)
+                    && !violations.Contains(token.ValueText))
+                {
+                    violations.Add(token.ValueText);
+                }
+            }
+
+            Assert.True(
+                violations.Count == 0,
+                "AIFrameworkUnityHost.cs 不得引用演示组合根或竞技场结算，发现：" + string.Join("、", violations));
+        }
+
+        [Fact]
+        public void UnityRuntime_MustNotCallLegacyUnityAssetRuntimeStaticMethods()
+        {
+            string root = FindRepoRoot();
+            string runtimeDirectory = Path.Combine(
+                root,
+                "src",
+                "Adapters",
+                "AIFramework.Adapters.Unity",
+                "Runtime");
+            string[] files = Directory.GetFiles(runtimeDirectory, "*.cs", SearchOption.AllDirectories);
+            Array.Sort(files, StringComparer.Ordinal);
+            var forbiddenMethods = new HashSet<string>(StringComparer.Ordinal)
+            {
+                "UseYooAsset",
+                "ConfigureYooAsset",
+                "ResetToLocalFallback",
+                "CreateUnityAssetProvider"
+            };
+            var violations = new List<string>();
+
+            foreach (string file in files)
+            {
+                SyntaxNode source = ParseCSharp(file);
+                foreach (SyntaxNode node in source.DescendantNodes())
+                {
+                    if (node is InvocationExpressionSyntax invocation
+                        && IsLegacyUnityAssetRuntimeCall(invocation, forbiddenMethods))
+                    {
+                        violations.Add(file + ": " + invocation);
+                    }
+                }
+            }
+
+            Assert.True(
+                violations.Count == 0,
+                "Unity Runtime 不得调用旧 UnityAssetRuntime 静态资源入口，发现："
+                + Environment.NewLine
+                + string.Join(Environment.NewLine, violations));
+        }
+
+        [Fact]
         public void HybridClrSettings_MustDeclareAllSixHotUpdateAssembliesInOrder()
         {
             string repoRoot = FindRepoRoot();
@@ -184,6 +263,38 @@ namespace AIFramework.ArchTests
             };
 
             Assert.Equal(expected, actual);
+        }
+
+        private static SyntaxNode ParseCSharp(string path)
+        {
+            string source = Regex.Replace(File.ReadAllText(path), @"(?m)^\s*#[^\r\n]*", string.Empty);
+            return CSharpSyntaxTree.ParseText(
+                source,
+                new CSharpParseOptions(LanguageVersion.CSharp9),
+                path).GetRoot();
+        }
+
+        private static bool IsLegacyUnityAssetRuntimeCall(
+            InvocationExpressionSyntax invocation,
+            ICollection<string> forbiddenMethods)
+        {
+            MemberAccessExpressionSyntax? memberAccess = invocation.Expression as MemberAccessExpressionSyntax;
+            if (memberAccess == null || !forbiddenMethods.Contains(memberAccess.Name.Identifier.ValueText))
+            {
+                return false;
+            }
+
+            SyntaxToken target = default;
+            foreach (SyntaxToken token in memberAccess.Expression.DescendantTokens())
+            {
+                if (token.IsKind(SyntaxKind.IdentifierToken))
+                {
+                    target = token;
+                }
+            }
+
+            return target.IsKind(SyntaxKind.IdentifierToken)
+                && string.Equals(target.ValueText, "UnityAssetRuntime", StringComparison.Ordinal);
         }
 
         private static string[] ReadAsmdefReferences(string path)

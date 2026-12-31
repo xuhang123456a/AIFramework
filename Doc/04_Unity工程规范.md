@@ -10,10 +10,10 @@
 | 场景控制器 | 通过 `AIFrameworkApp.EnsureHost()` 借用宿主 | 本场景的会话 `Lease`、UI 绑定、事件订阅、异步任务与场景资源作用域 | 退出/销毁时全部归还，**禁止调用 `host.Dispose()`** |
 | 会话 `Lease` | 由 `Sessions.BeginOwned(...)` 签发 | 本次开局的纯逻辑会话、独立物理/碰撞体映射与回放状态 | 结算用 `Lease.EndAndCollect()`（失败仍有效）；放弃或销毁调用 `Lease.Dispose()`（幂等） |
 | UI 或池化对象 | 借用视图引用与对象池实例 | 本次展示的数据绑定、回调与控件状态 | 归还前取消旧回调、解绑事件并复位可见性与交互状态 |
-| 资源使用方 | 经宿主注入的 `IUnityAssetProvider` / `IAsyncAssetLoader` 获取 | 对应的资产对象或 YooAsset 句柄 | 无论成功、失败、取消或切场景都须成对 `Release`（`待办(06A)` 补集中作用域泄漏审计） |
+| 资源使用方 | 经宿主注入的 `IUnityAssetProvider` / `IAsyncAssetLoader` 获取 | 对应的资产对象、YooAsset 句柄与释放责任 | 无论成功、失败、取消或切场景都须成对 `Release`；[ScopedUnityAssetProvider](../src/Adapters/AIFramework.Adapters.Unity/Runtime/Assets/ScopedUnityAssetProvider.cs) 将每次加载/实例化登记到宿主根级 `AssetScope` 的 `AssetLease`，`ActiveHandleCount` 用于泄漏审计，宿主 `Dispose` 逆序兜底释放尚未归还的句柄 |
 
 - 跨帧、异步加载、插件回调与场景切换时，必须检查取消令牌、对象存活和结果归属；场景异步回调须捕获开局时的 `Lease` 并核对 `Lease.IsCurrent`，不得重读可能已指向新局的实例字段。短生命周期订阅方必须在销毁时注销自己注册的委托，不得在输入派发中销毁仍参与派发的容器。
-- **全局资源开关迁移（`待办(06A)`）：** **现状**：当前启动入口（如 `HotUpdateEntry`）仍读写 [UnityAssetRuntime](../src/Adapters/AIFramework.Adapters.Unity/Runtime/Assets/UnityAssetRuntime.cs) 的静态包选择状态；业务场景与切片代码禁止改写该静态状态。**目标**：`待办(06A)` 将资源来源（YooAsset 正式包 vs 编辑器预览）重构为宿主装配注入的运行时上下文，之后彻底移除可变静态开关。
+- **资源运行时上下文：** YooAsset 正式包与编辑器预览之间的差异由启动入口创建 [UnityAssetRuntimeContext](../src/Adapters/AIFramework.Adapters.Unity/Runtime/Assets/UnityAssetRuntimeContext.cs) 并通过 [AIFrameworkHostOptions](../src/Adapters/AIFramework.Adapters.Unity/Runtime/AIFrameworkHostOptions.cs) 注入；宿主按不可变 `IUnityAssetRuntimeContext` 创建资源加载器、场景加载器和 `IUnityAssetProvider`。旧 `UnityAssetRuntime` 静态入口已移除，业务场景与切片代码不得恢复静态包选择开关，也不得直接调用旧静态资源方法。
 
 ## 规则、表现与演示隔离
 
@@ -22,7 +22,7 @@
 - 实时场景将逻辑 `Vec2(X, Y)` 映射到 Unity XZ 平面。先建战局再绑定碰撞体与句柄，销毁或入池前注销映射。物理查询提供候选，仲裁规则留在内核。高频表现可复用 `ComponentPool<T>` 或 `GameObjectPool`。
 - **场景一致性 QA 守则：** 无论经同步加载、YooAsset 加载还是预览入口进入，每个独立业务场景（`ArenaScene`/`LobbyScene`/`GachaScene`/`MineSweeperScene`/`DemoScene`）须各自提供 1 个有效 `AudioListener`（`BootScene` 不持有监听器；叠加测试加载业务场景时须禁用测试根监听器，保证运行时全局有效 `AudioListener` 数量为 1），叠加场景或测试不得残留上一场景的 `EventSystem`；必需组件缺失须明确指出场景、对象和字段名。
 - 背包账本只由 `InventoryHandler` 写入，存档检查点由宿主在装配时恢复并注入。场景不得重放旧快照覆盖余额，也不得直接写存档文件。跨多条背包指令的业务须走事务批量提交并携带稳定交易编号；写盘失败不得广播成功事件。
-- **底座与演示样例边界：** 当前 `Adapters.Unity/Runtime` 内的 `Battle`、`Lobby`、`MineSweeperSupport` 及手写 `*Hud`（如含状态判定与文案分支的 `SignInHud`）属于待剥离的演示样例代码，**不得作为通用框架适配层模式继续复制**（`待办(06A)` 拆分通用适配原语与 `AIFrameworkDemo` 演示组合根）。
+- **底座与演示样例边界：** 通用 [AIFrameworkUnityHost](../src/Adapters/AIFramework.Adapters.Unity/Runtime/AIFrameworkUnityHost.cs) 不得引用 `ArenaRules`、`SettleRealtime` 或 [AIFrameworkDemoCompositionRoot](../src/Adapters/AIFramework.Adapters.Unity/Runtime/Demo/AIFrameworkDemoCompositionRoot.cs)。Demo 专用的本地 Mock 平台服务默认值、内置卡带与 11 个示例模块由该组合根显式装配；`AIFrameworkApp.EnsureMinimalHost` 提供零 Demo 启动路径，竞技场奖励发放与背包事务编排由 [ArenaDemoSettlement](../src/Adapters/AIFramework.Adapters.Unity/Runtime/Demo/ArenaDemoSettlement.cs) 承担。`Adapters.Unity/Runtime` 内的 `Battle`、`Lobby`、`MineSweeperSupport` 及手写 `*Hud`（如含状态判定与文案分支的 `SignInHud`）仍属于演示样例代码，**不得作为通用框架适配层模式继续复制**。
 
 ## UI 绑定
 

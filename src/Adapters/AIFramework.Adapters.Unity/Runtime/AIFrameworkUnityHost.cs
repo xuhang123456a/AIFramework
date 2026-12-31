@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using AIFramework.Adapters.Unity.Assets;
 using AIFramework.Adapters.Unity.Ui;
 using AIFramework.Contracts.Cqe;
@@ -14,7 +15,6 @@ using AIFramework.Core.Modules;
 using AIFramework.Core.Save;
 using AIFramework.Core.Services;
 using AIFramework.Core.Ui;
-using AIFramework.Features.Arena;
 using AIFramework.Features.Inventory;
 
 namespace AIFramework.Adapters.Unity
@@ -50,17 +50,17 @@ namespace AIFramework.Adapters.Unity
         private readonly IAsyncAssetLoader _asyncAssets;
         private readonly UnitySpatialQuery _spatial;
         private readonly UnityVfxService _vfx;
-        private readonly UnityIapService _iap;
+        private readonly UnityIapService? _iap;
         private readonly UnityAudioService _audio;
-        private readonly UnityAdService _ads;
+        private readonly UnityAdService? _ads;
         private readonly UnityToastPresenter _toastPresenter;
         private readonly ErrorToastRouter _toastRouter;
-        private readonly AccountSessionManager _accountSession;
-        private readonly UnitySocialService _social;
-        private readonly FriendService _friends;
-        private readonly UnityPushService _push;
-        private readonly PushScheduler _pushScheduler;
-        private readonly ErrorReportAggregator _errorReporter;
+        private readonly AccountSessionManager? _accountSession;
+        private readonly UnitySocialService? _social;
+        private readonly FriendService? _friends;
+        private readonly UnityPushService? _push;
+        private readonly PushScheduler? _pushScheduler;
+        private readonly ErrorReportAggregator? _errorReporter;
         private readonly SaveMigrationService _saveMigration;
         private readonly IBinaryTableLoader _tableLoader;
         private readonly UnityKernelFactory _factory;
@@ -69,7 +69,12 @@ namespace AIFramework.Adapters.Unity
         private readonly FrameworkModuleContext _moduleContext;
         private readonly UIManager _ui;
 
+        private readonly IUnityAssetRuntimeContext _assetRuntimeContext;
+        private readonly IUnitySceneLoader _sceneLoader;
+        private readonly AssetScope _assetsScope;
         private readonly IUnityAssetProvider _unityAssets;
+        private readonly UnityLeaderboardService? _leaderboard;
+        private readonly UnityCloudSaveService? _cloudSave;
         private bool _initialized;
         private bool _disposed;
 
@@ -89,14 +94,19 @@ namespace AIFramework.Adapters.Unity
             _time = new UnityTimeProvider();
             _random = new UnityRandomSource(options.RandomSeed);
             _storage = new UnityStoragePort(options.StorageSubDirectory);
-            _assets = UnityAssetRuntime.CreateAssetLoader();
-            _asyncAssets = (IAsyncAssetLoader)_assets;
-            _unityAssets = UnityAssetRuntime.CreateUnityAssetProvider();
+            _assetRuntimeContext = options.AssetRuntimeContext ?? UnityAssetRuntimeContext.ForEditorPreview();
+            _assetsScope = new AssetScope();
+            _sceneLoader = _assetRuntimeContext.CreateSceneLoader();
+            _assets = _assetRuntimeContext.CreateAssetLoader();
+            _asyncAssets = _assetRuntimeContext.CreateAsyncAssetLoader();
+            _unityAssets = new ScopedUnityAssetProvider(
+                _assetRuntimeContext.CreateUnityAssetProvider(),
+                _assetsScope);
             _spatial = new UnitySpatialQuery(options.SpatialBufferCapacity, options.SpatialLayerMask);
-            _vfx = new UnityVfxService(_logger, transform: options.ServiceRoot, assetProvider: _unityAssets);
-            _iap = new UnityIapService(storage: _storage, storeId: "purchases");
-            _audio = new UnityAudioService(_assets, _logger, transform: options.ServiceRoot, assetProvider: _unityAssets);
-            _ads = new UnityAdService(_time, available: false);
+            _vfx = new UnityVfxService(_logger, _unityAssets, options.ServiceRoot);
+            _iap = options.Iap;
+            _audio = new UnityAudioService(_assets, _logger, _unityAssets, options.ServiceRoot);
+            _ads = options.Ads;
             _tableLoader = options.TableLoader ?? _assets as IBinaryTableLoader
                 ?? new UnityStreamingAssetsTableLoader(_assets, TableRelativeDirectory);
 
@@ -115,16 +125,17 @@ namespace AIFramework.Adapters.Unity
                 _asyncAssets,
                 _factory);
             _ui = new UIManager(_unityAssets);
-            RegisterBuiltInFeatureModules();
             _toastPresenter = new UnityToastPresenter(_logger);
             _toastRouter = new ErrorToastRouter(_bus, _toastPresenter);
-            _accountSession = new AccountSessionManager(new UnityAccountService(_storage, _time, available: true), _time);
-            _social = new UnitySocialService(new UnityStoragePort("social"), _time, available: true);
-            _friends = new FriendService(_social, _time);
-            _push = new UnityPushService(new UnityStoragePort("push"), _time, available: true);
-            _pushScheduler = new PushScheduler(_push, _time, maxScheduled: 8);
-            _errorReporter = new ErrorReportAggregator(_time, bus: null, uploader: new UnityErrorUploader(_logger));
+            _accountSession = options.Account;
+            _social = options.Social;
+            _friends = options.Friends ?? (_social != null ? new FriendService(_social, _time) : null);
+            _push = options.Push;
+            _pushScheduler = options.PushScheduler ?? (_push != null ? new PushScheduler(_push, _time, maxScheduled: 8) : null);
+            _errorReporter = options.ErrorReporter;
             _saveMigration = new SaveMigrationService(_storage, _time);
+            _leaderboard = options.Leaderboard;
+            _cloudSave = options.CloudSave;
             _inventory = new InventoryHandler();
             _redDots = new RedDotTree();
             _popups = new PopupQueue();
@@ -162,6 +173,15 @@ namespace AIFramework.Adapters.Unity
         /// <summary>Unity 原生对象与预制体异步资源提供器。</summary>
         public IUnityAssetProvider UnityAssets { get { return _unityAssets; } }
 
+        /// <summary>不可变资源运行上下文。</summary>
+        public IUnityAssetRuntimeContext AssetRuntimeContext { get { return _assetRuntimeContext; } }
+
+        /// <summary>与宿主资源上下文绑定的场景加载器。</summary>
+        public IUnitySceneLoader SceneLoader { get { return _sceneLoader; } }
+
+        /// <summary>宿主根级资源作用域；Dispose 时统一归还全部活跃句柄。</summary>
+        public AssetScope AssetsScope { get { return _assetsScope; } }
+
         /// <summary>轻量 UI 窗口栈管理器。</summary>
         public UIManager Ui { get { return _ui; } }
 
@@ -171,13 +191,13 @@ namespace AIFramework.Adapters.Unity
         public UnityVfxService Vfx { get { return _vfx; } }
 
         /// <summary>IAP 端口。</summary>
-        public UnityIapService Iap { get { return _iap; } }
+        public UnityIapService? Iap { get { return _iap; } }
 
         /// <summary>音频服务（全局共享一个实例）。</summary>
         public UnityAudioService Audio { get { return _audio; } }
 
         /// <summary>广告端口；接真实 SDK 前 IsAvailable 恒为 false，调用方必须先判 IsAvailable。</summary>
-        public UnityAdService Ads { get { return _ads; } }
+        public UnityAdService? Ads { get { return _ads; } }
 
         /// <summary>空间查询端口：场景对象要靠它把 <c>Collider</c> 绑成战场句柄。</summary>
         public UnitySpatialQuery Spatial { get { return _spatial; } }
@@ -225,22 +245,28 @@ namespace AIFramework.Adapters.Unity
         public SaveMigrationService SaveMigration { get { return _saveMigration; } }
 
         /// <summary>错误上报器。</summary>
-        public ErrorReportAggregator ErrorReporter { get { return _errorReporter; } }
+        public ErrorReportAggregator? ErrorReporter { get { return _errorReporter; } }
 
         /// <summary>推送后端。</summary>
-        public UnityPushService Push { get { return _push; } }
+        public UnityPushService? Push { get { return _push; } }
 
         /// <summary>推送排期器。</summary>
-        public PushScheduler PushScheduler { get { return _pushScheduler; } }
+        public PushScheduler? PushScheduler { get { return _pushScheduler; } }
 
         /// <summary>好友服务。</summary>
-        public FriendService Friends { get { return _friends; } }
+        public FriendService? Friends { get { return _friends; } }
 
         /// <summary>社交后端。</summary>
-        public UnitySocialService Social { get { return _social; } }
+        public UnitySocialService? Social { get { return _social; } }
 
         /// <summary>账号会话。</summary>
-        public AccountSessionManager Account { get { return _accountSession; } }
+        public AccountSessionManager? Account { get { return _accountSession; } }
+
+        /// <summary>可选排行榜服务。</summary>
+        public UnityLeaderboardService? Leaderboard { get { return _leaderboard; } }
+
+        /// <summary>可选云存档服务。</summary>
+        public UnityCloudSaveService? CloudSave { get { return _cloudSave; } }
 
         /// <summary>Toast 表现层。</summary>
         public UnityToastPresenter ToastPresenter { get { return _toastPresenter; } }
@@ -265,27 +291,6 @@ namespace AIFramework.Adapters.Unity
             _bus.Publish(in finished);
         }
 
-        internal void SettleRealtime(
-            GameSessionId sessionId,
-            int levelId,
-            bool victory,
-            ArenaReplayScript? script = null,
-            OperationId operationId = default)
-        {
-            LootItem[] rewards = ArenaRules.Rewards(victory, script);
-            if (rewards.Length == 0 && !operationId.IsDefined)
-            {
-                PublishGameFinished(sessionId, GameplayCartridgeId.Realtime, levelId, victory);
-                return;
-            }
-
-            _inventory.Execute(operationId, () =>
-            {
-                foreach (var reward in rewards)
-                    _bus.Send(new GrantItemCommand(reward.ItemId, reward.Count, MetaReasonTags.GameLoot));
-            }, () => PublishGameFinished(sessionId, GameplayCartridgeId.Realtime, levelId, victory));
-        }
-
         /// <summary>
         /// 注册背包处理器、大厅存档与全部内置/外挂模块。可重复调用。
         /// </summary>
@@ -299,7 +304,11 @@ namespace AIFramework.Adapters.Unity
 
             if (_initialized) return;
             WireInventory();
-            TryWireSignIn();
+            if (_demoModulesInstalled)
+            {
+                TryWireSignIn();
+            }
+
             _modules.InstallAll(_moduleContext);
 
             _causalLog.Record(_tagRegistry.Register(InitTagName), _sourceTagId, CausalOutcome.Success);
@@ -308,6 +317,7 @@ namespace AIFramework.Adapters.Unity
 
         /// <summary>
         /// 释放全部模块、UI、音频、特效与活跃会话；由 <see cref="AIFrameworkApp"/> 在应用退出时调用，可重复调用。
+        /// 任一步骤异常不得阻断其余服务与根级 <see cref="AssetsScope"/> 的释放。
         /// </summary>
         public void Dispose()
         {
@@ -317,16 +327,38 @@ namespace AIFramework.Adapters.Unity
             }
 
             _disposed = true;
+            List<Exception>? errors = null;
+            SafeDisposeStep(() => _modules.UninstallAll(), ref errors);
+            SafeDisposeStep(DisposeSignInPresenter, ref errors);
+            SafeDisposeStep(() => _ui.Dispose(), ref errors);
+            SafeDisposeStep(() => _audio.Dispose(), ref errors);
+            SafeDisposeStep(() => _vfx.Dispose(), ref errors);
+            SafeDisposeStep(() => _sessions.Dispose(), ref errors);
+            SafeDisposeStep(() => _spatial.Clear(), ref errors);
+            SafeDisposeStep(() => _assetsScope.Dispose(), ref errors);
 
-            _modules.UninstallAll();
-            DisposeSignInPresenter();
+            if (errors != null)
+            {
+                if (errors.Count == 1)
+                {
+                    throw errors[0];
+                }
 
-            _ui.Dispose();
-            _audio.Dispose();
-            _vfx.Dispose();
+                throw new AggregateException("释放 AIFrameworkUnityHost 时出现多项异常。", errors);
+            }
+        }
 
-            _sessions.Dispose();
-            _spatial.Clear();
+        private static void SafeDisposeStep(Action action, ref List<Exception>? errors)
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception exception)
+            {
+                errors ??= new List<Exception>();
+                errors.Add(exception);
+            }
         }
     }
 }

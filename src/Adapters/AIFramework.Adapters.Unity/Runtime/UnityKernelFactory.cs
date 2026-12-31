@@ -46,6 +46,11 @@ namespace AIFramework.Adapters.Unity
             _spatial = spatial;
             _phases = phases;
             _registry = new GameplayCartridgeRegistry();
+        }
+
+        /// <summary>显式安装生成器提供的 3 个内置卡带；通用宿主默认保持空白注册表。</summary>
+        internal void InstallBuiltInCartridges()
+        {
             RegisterBuiltInCartridges();
         }
 

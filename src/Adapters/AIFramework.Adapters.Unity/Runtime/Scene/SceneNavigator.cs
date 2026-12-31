@@ -60,10 +60,10 @@ namespace AIFramework.Adapters.Unity.Scene
                 return;
             }
 
-            _director ??= new UnitySceneDirector(new UnityLogger("[AIFramework/Nav] "));
-            bool ok = UnityAssetRuntime.UseYooAsset
-                ? await _director.LoadAsync(targetScene)
-                : _director.Load(targetScene);
+            IUnityAssetRuntimeContext context = AIFrameworkApp.CurrentHost?.AssetRuntimeContext
+                ?? UnityAssetRuntimeContext.ForEditorPreview();
+            _director ??= new UnitySceneDirector(context.CreateSceneLoader(), new UnityLogger("[AIFramework/Nav] "));
+            bool ok = await _director.LoadAsync(targetScene);
 
             if (!ok)
             {

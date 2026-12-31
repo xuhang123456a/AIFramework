@@ -1,6 +1,7 @@
 #if UNITY_EDITOR
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -12,30 +13,20 @@ namespace AIFramework.Adapters.Unity.Assets
     /// <summary>仅供编辑器绕过 BootScene 直接调试单个场景或运行测试。正常启动使用 YooAsset 模拟包。</summary>
     internal sealed class EditorPreviewAssetProvider : IUnityAssetProvider
     {
+        private readonly Dictionary<UnityEngine.Object, int> _persistentReferences =
+            new Dictionary<UnityEngine.Object, int>();
+        private readonly HashSet<UnityEngine.Object> _instances = new HashSet<UnityEngine.Object>();
+        private int _activeHandleCount;
+
+        public int ActiveHandleCount
+        {
+            get { return _activeHandleCount; }
+        }
+
         public T? TryLoad<T>(string key) where T : UnityEngine.Object
         {
-            key = key.Replace('\\', '/');
-            if (key.Contains("..") || Path.IsPathRooted(key))
-                throw new ArgumentException("非法资源键", nameof(key));
-            if (key.StartsWith("MineSweeper/", StringComparison.Ordinal))
-                return AssetDatabase.LoadAssetAtPath<T>("Assets/AIFrameworkDemo/" + key);
-
-            string path = "Assets/Business/" + key;
-            string folder = Path.GetDirectoryName(path)!;
-            if (Directory.Exists(folder))
-            {
-                foreach (string file in Directory.GetFiles(folder, Path.GetFileName(path) + ".*"))
-                {
-                    if (file.EndsWith(".meta", StringComparison.Ordinal) || Path.GetFileNameWithoutExtension(file) != Path.GetFileName(path))
-                        continue;
-                    T value = AssetDatabase.LoadAssetAtPath<T>(file.Replace('\\', '/'));
-                    if (value != null)
-                        return value;
-                }
-            }
-            return key.StartsWith("UI/", StringComparison.Ordinal)
-                ? AssetDatabase.LoadAssetAtPath<T>("Assets/AIFrameworkDemo/Prefabs/" + key.Substring(3) + ".prefab")
-                : null;
+            T? asset = LoadRaw<T>(key);
+            return asset != null ? Retain(asset) : null;
         }
 
         public Task<T> LoadAsync<T>(string key, CancellationToken cancellationToken = default) where T : UnityEngine.Object
@@ -46,14 +37,95 @@ namespace AIFramework.Adapters.Unity.Assets
 
         public async Task<GameObject> InstantiateAsync(string key, Transform? parent = null, CancellationToken cancellationToken = default)
         {
-            var prefab = await LoadAsync<GameObject>(key, cancellationToken);
-            return UnityEngine.Object.Instantiate(prefab, parent);
+            cancellationToken.ThrowIfCancellationRequested();
+            GameObject prefab = LoadRaw<GameObject>(key)
+                ?? throw new FileNotFoundException(key);
+            GameObject instance = UnityEngine.Object.Instantiate(prefab, parent);
+            _instances.Add(instance);
+            _activeHandleCount++;
+            return instance;
         }
 
         public void Release(UnityEngine.Object? asset)
         {
-            if (asset is GameObject go && !EditorUtility.IsPersistent(go))
-                UnityEngine.Object.Destroy(go);
+            if (ReferenceEquals(asset, null))
+            {
+                return;
+            }
+
+            if (_instances.Remove(asset))
+            {
+                _activeHandleCount--;
+                if (asset is GameObject go)
+                {
+                    UnityServiceObjects.DestroyInstance(go);
+                }
+                else
+                {
+                    UnityEngine.Object.Destroy(asset);
+                }
+
+                return;
+            }
+
+            if (_persistentReferences.TryGetValue(asset!, out int count))
+            {
+                _activeHandleCount--;
+                if (count <= 1)
+                {
+                    _persistentReferences.Remove(asset!);
+                }
+                else
+                {
+                    _persistentReferences[asset!] = count - 1;
+                }
+            }
+        }
+
+        private T Retain<T>(T asset) where T : UnityEngine.Object
+        {
+            _persistentReferences.TryGetValue(asset, out int count);
+            _persistentReferences[asset] = count + 1;
+            _activeHandleCount++;
+            return asset;
+        }
+
+        private T? LoadRaw<T>(string key) where T : UnityEngine.Object
+        {
+            key = key.Replace('\\', '/');
+            if (key.Contains("..") || Path.IsPathRooted(key))
+            {
+                throw new ArgumentException("非法资源键", nameof(key));
+            }
+
+            if (key.StartsWith("MineSweeper/", StringComparison.Ordinal))
+            {
+                return AssetDatabase.LoadAssetAtPath<T>("Assets/AIFrameworkDemo/" + key);
+            }
+
+            string path = "Assets/Business/" + key;
+            string folder = Path.GetDirectoryName(path)!;
+            if (Directory.Exists(folder))
+            {
+                foreach (string file in Directory.GetFiles(folder, Path.GetFileName(path) + ".*"))
+                {
+                    if (file.EndsWith(".meta", StringComparison.Ordinal)
+                        || Path.GetFileNameWithoutExtension(file) != Path.GetFileName(path))
+                    {
+                        continue;
+                    }
+
+                    T value = AssetDatabase.LoadAssetAtPath<T>(file.Replace('\\', '/'));
+                    if (value != null)
+                    {
+                        return value;
+                    }
+                }
+            }
+
+            return key.StartsWith("UI/", StringComparison.Ordinal)
+                ? AssetDatabase.LoadAssetAtPath<T>("Assets/AIFrameworkDemo/Prefabs/" + key.Substring(3) + ".prefab")
+                : null;
         }
     }
 }

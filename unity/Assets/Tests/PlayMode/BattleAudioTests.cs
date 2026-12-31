@@ -33,7 +33,7 @@ namespace AIFramework.Tests.PlayMode
         public void BattleClip_ContainsPlayableSamples(int cue)
         {
             string key = "Audio/" + cue;
-            var provider = UnityAssetRuntime.CreateUnityAssetProvider();
+            var provider = UnityAssetRuntimeContext.ForEditorPreview().CreateUnityAssetProvider();
             AudioClip clip = provider.TryLoad<AudioClip>(key);
             Assert.IsNotNull(clip, key);
             try

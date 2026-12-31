@@ -16,10 +16,11 @@ namespace AIFramework.Adapters.Unity.Assets
     public sealed class YooAssetProvider : IUnityAssetProvider
     {
         private readonly string _packageName;
-        private readonly Dictionary<UnityEngine.Object, Stack<AssetHandle>> _loadedHandles =
-            new Dictionary<UnityEngine.Object, Stack<AssetHandle>>();
-        private readonly Dictionary<GameObject, AssetHandle> _instanceHandles =
-            new Dictionary<GameObject, AssetHandle>();
+        private readonly Dictionary<UnityEngine.Object, Stack<HandleLease>> _loadedHandles =
+            new Dictionary<UnityEngine.Object, Stack<HandleLease>>();
+        private readonly Dictionary<GameObject, HandleLease> _instanceHandles =
+            new Dictionary<GameObject, HandleLease>();
+        private int _activeHandleCount;
 
         public YooAssetProvider(string packageName = "DefaultPackage")
         {
@@ -29,6 +30,11 @@ namespace AIFramework.Adapters.Unity.Assets
             }
 
             _packageName = packageName.Trim();
+        }
+
+        public int ActiveHandleCount
+        {
+            get { return _activeHandleCount; }
         }
 
         public T? TryLoad<T>(string key) where T : UnityEngine.Object
@@ -46,9 +52,11 @@ namespace AIFramework.Adapters.Unity.Assets
 
         private T Retain<T>(T asset, AssetHandle handle) where T : UnityEngine.Object
         {
+            var lease = new HandleLease(handle);
             if (!_loadedHandles.TryGetValue(asset, out var handles))
-                _loadedHandles.Add(asset, handles = new Stack<AssetHandle>());
-            handles.Push(handle);
+                _loadedHandles.Add(asset, handles = new Stack<HandleLease>());
+            handles.Push(lease);
+            _activeHandleCount++;
             return asset;
         }
 
@@ -142,7 +150,8 @@ namespace AIFramework.Adapters.Unity.Assets
                     "YooAsset 预制体实例化失败 '" + location + "'：" + error);
             }
 
-            _instanceHandles[op.Result] = handle;
+            _instanceHandles[op.Result] = new HandleLease(handle);
+            _activeHandleCount++;
             return op.Result;
         }
 
@@ -156,15 +165,26 @@ namespace AIFramework.Adapters.Unity.Assets
                 _instanceHandles.Remove(go);
                 if (go != null)
                     UnityEngine.Object.Destroy(go);
-                instance.Release();
+                ReleaseLease(instance);
             }
             else if (_loadedHandles.TryGetValue(asset!, out var handles))
             {
                 var handle = handles.Pop();
                 if (handles.Count == 0)
                     _loadedHandles.Remove(asset!);
-                handle.Release();
+                ReleaseLease(handle);
             }
+        }
+
+        private void ReleaseLease(HandleLease lease)
+        {
+            if (!lease.IsActive)
+            {
+                return;
+            }
+
+            _activeHandleCount--;
+            lease.Release();
         }
 
         /// <summary>回收未被引用的 YooAsset 资源包内存。</summary>
@@ -204,6 +224,33 @@ namespace AIFramework.Adapters.Unity.Assets
             }
 
             return normalized;
+        }
+
+        private sealed class HandleLease
+        {
+            private AssetHandle? _handle;
+
+            public HandleLease(AssetHandle handle)
+            {
+                _handle = handle;
+            }
+
+            public bool IsActive
+            {
+                get { return _handle != null; }
+            }
+
+            public void Release()
+            {
+                AssetHandle? handle = _handle;
+                if (handle == null)
+                {
+                    return;
+                }
+
+                _handle = null;
+                handle.Release();
+            }
         }
     }
 }

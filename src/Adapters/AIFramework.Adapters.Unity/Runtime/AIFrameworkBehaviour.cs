@@ -6,6 +6,7 @@ using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Meta;
 using AIFramework.Contracts.Numerics;
 using AIFramework.Core.Gameplay;
+using AIFramework.Adapters.Unity.Demo;
 using AIFramework.Features.DailySignIn;
 using AIFramework.Kernel.Realtime;
 using UnityEngine;
@@ -478,11 +479,12 @@ namespace AIFramework.Adapters.Unity
             host.Spatial.Clear();
 
             // 一局结束是"事实"，广播给任务/活动/成就类切片；它们不需要知道这是哪个内核。
-            host.SettleRealtime(
-                result.SessionId,
+            ArenaDemoSettlement.Settle(
+                host,
                 _activeLevelId,
                 result.IsVictory,
                 null,
+                result.SessionId,
                 _settlementOperationId);
 
             int remaining = result.TryGetDetail(out CombatOutcome outcome)

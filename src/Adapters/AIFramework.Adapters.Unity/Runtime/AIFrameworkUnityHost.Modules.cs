@@ -35,6 +35,7 @@ namespace AIFramework.Adapters.Unity
         private readonly RedDotTree _redDots;
         private readonly PopupQueue _popups;
         private readonly NullSignInView _signInView;
+        private bool _demoModulesInstalled;
 
         private ShopHandler? _shop;
         private QuestHandler? _quests;
@@ -63,6 +64,18 @@ namespace AIFramework.Adapters.Unity
 
         /// <summary>大厅存档服务；未 Initialize 前为 null。</summary>
         public SaveService? LobbySave { get { return _lobbySave; } }
+
+        /// <summary>显式安装 11 个 Demo 模块；通用宿主构造与 Initialize 不会自动调用。</summary>
+        internal void InstallDemoBuiltInModules()
+        {
+            if (_demoModulesInstalled)
+            {
+                return;
+            }
+
+            _demoModulesInstalled = true;
+            RegisterBuiltInFeatureModules();
+        }
 
         /// <summary>签到切片是否可用（子表存在且校验通过）。</summary>
         public bool SignInAvailable { get { return _signIn != null; } }

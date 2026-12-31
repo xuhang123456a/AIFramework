@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.IO;
 using AIFramework.Adapters.Unity;
+using AIFramework.Adapters.Unity.Demo;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Localization;
 using AIFramework.Contracts.Meta;
@@ -33,7 +34,10 @@ namespace AIFramework.Tests.EditMode
 
         private static AIFrameworkUnityHost CreateHost()
         {
-            var host = new AIFrameworkUnityHost(storageSubDirectory: TestStorageDir + System.Guid.NewGuid().ToString("N"));
+            var host = AIFrameworkDemoCompositionRoot.CreateHost(new AIFrameworkHostOptions
+            {
+                StorageSubDirectory = TestStorageDir + System.Guid.NewGuid().ToString("N")
+            });
             host.Initialize();
             return host;
         }
@@ -117,7 +121,10 @@ namespace AIFramework.Tests.EditMode
         public void Inventory_PersistsAcrossHostRestart_AndRefusesToOverwriteCorruptSave()
         {
             string storageDir = TestStorageDir + "-persist-" + System.Guid.NewGuid().ToString("N");
-            using (var first = new AIFrameworkUnityHost(storageSubDirectory: storageDir))
+            using (var first = AIFrameworkDemoCompositionRoot.CreateHost(new AIFrameworkHostOptions
+            {
+                StorageSubDirectory = storageDir
+            }))
             {
                 first.Initialize();
                 Assert.AreEqual(1000, first.Inventory.GetCount(MetaItemIds.Gold), "新档默认金币应为 1000。");
@@ -126,13 +133,19 @@ namespace AIFramework.Tests.EditMode
                 Assert.AreEqual(900, first.Inventory.GetCount(MetaItemIds.Gold));
             }
 
-            using (var second = new AIFrameworkUnityHost(storageSubDirectory: storageDir))
+            using (var second = AIFrameworkDemoCompositionRoot.CreateHost(new AIFrameworkHostOptions
+            {
+                StorageSubDirectory = storageDir
+            }))
             {
                 second.Initialize();
                 Assert.AreEqual(900, second.Inventory.GetCount(MetaItemIds.Gold), "重启后应恢复已提交余额。");
             }
 
-            using (var broken = new AIFrameworkUnityHost(storageSubDirectory: storageDir))
+            using (var broken = AIFrameworkDemoCompositionRoot.CreateHost(new AIFrameworkHostOptions
+            {
+                StorageSubDirectory = storageDir
+            }))
             {
                 var save = new SaveService(broken.Storage, "lobby");
                 byte[] corrupt = { 1, 2, 3, 4, 5 };
@@ -147,7 +160,10 @@ namespace AIFramework.Tests.EditMode
         {
             string storageDir = TestStorageDir + "-gacha-" + System.Guid.NewGuid().ToString("N");
             int itemId;
-            using (var first = new AIFrameworkUnityHost(storageSubDirectory: storageDir))
+            using (var first = AIFrameworkDemoCompositionRoot.CreateHost(new AIFrameworkHostOptions
+            {
+                StorageSubDirectory = storageDir
+            }))
             {
                 first.Initialize();
                 Assert.IsTrue(first.GachaAvailable, "抽卡切片未装配。");
@@ -162,7 +178,10 @@ namespace AIFramework.Tests.EditMode
                 Assert.AreEqual(1, first.Inventory.GetCount(itemId));
             }
 
-            using (var second = new AIFrameworkUnityHost(storageSubDirectory: storageDir))
+            using (var second = AIFrameworkDemoCompositionRoot.CreateHost(new AIFrameworkHostOptions
+            {
+                StorageSubDirectory = storageDir
+            }))
             {
                 second.Initialize();
                 Assert.AreEqual(900, second.Inventory.GetCount(MetaItemIds.Gold));

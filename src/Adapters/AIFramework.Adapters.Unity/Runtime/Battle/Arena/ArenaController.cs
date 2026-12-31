@@ -7,6 +7,7 @@ using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Meta;
 using AIFramework.Contracts.Numerics;
 using AIFramework.Contracts.Ports;
+using AIFramework.Adapters.Unity.Demo;
 using AIFramework.Core.Ai;
 using AIFramework.Core.Gameplay;
 using AIFramework.Core.Replay;
@@ -515,11 +516,12 @@ namespace AIFramework.Adapters.Unity.Battle
 
             _isVictory = result.IsVictory;
 
-            host.SettleRealtime(
-                result.SessionId,
+            ArenaDemoSettlement.Settle(
+                host,
                 levelId,
                 result.IsVictory,
                 _script,
+                result.SessionId,
                 _settlementOperationId);
 
             ArenaHud? view = hud;
@@ -694,6 +696,7 @@ namespace AIFramework.Adapters.Unity.Battle
                 SceneManager.MoveGameObjectToScene(root, scene);
                 var spatial = host.Spatial.ForScene(scene.GetPhysicsScene());
                 var factory = new UnityKernelFactory(spatial, UnityKernelFactory.CreateDefaultPhases());
+                factory.InstallBuiltInCartridges();
                 using var sessions = new GameplaySessionHost(factory);
                 using var replay = new ArenaRun(sessions, spatial, root.transform, script.RandomSeed, _live!.Clock.StepSeconds);
                 return VerifyFrames(host, replay, script, verifier, recordedFrames);

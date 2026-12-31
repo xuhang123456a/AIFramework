@@ -71,10 +71,14 @@ namespace AIFramework.Adapters.Unity
         /// <param name="transform">槽位节点的父节点；<c>null</c> 时放场景根。</param>
         /// <param name="clock">时间源（返回单调递增秒数）；<c>null</c> 时用引擎时钟。</param>
         /// <exception cref="ArgumentNullException"><paramref name="logger"/> 为 <c>null</c>。</exception>
-        public UnityVfxService(ILogger logger, Transform? transform = null, Func<float>? clock = null, IUnityAssetProvider? assetProvider = null)
+        public UnityVfxService(
+            ILogger logger,
+            IUnityAssetProvider assetProvider,
+            Transform? transform = null,
+            Func<float>? clock = null)
         {
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-            _assetProvider = assetProvider ?? UnityAssetRuntime.CreateUnityAssetProvider();
+            _assetProvider = assetProvider ?? throw new ArgumentNullException(nameof(assetProvider));
             _root = transform;
             _clock = clock ?? EngineClock;
             _prefabCache = new Dictionary<int, GameObject>();

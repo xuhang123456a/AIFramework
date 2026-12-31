@@ -4,7 +4,7 @@
 
 **当前处于框架底座研发期（研发期直接重构，不背历史兼容包袱；首个真机目标平台为 Android）。** 仓库目前同时包含三层内容：
 - **框架核心原语**：`Contracts`、`Core`、`Kernel.*`、`Analyzer` 与切片/代码生成工具链。
-- **Unity 适配与演示应用**：当前同在 `Adapters.Unity` 内，将在 `06A` 拆清通用适配原语与 `AIFrameworkDemo` 演示组合根。
+- **Unity 适配与演示应用**：已在 `06A` 同程序集内拆清通用 `AIFrameworkUnityHost` 适配原语与 `AIFrameworkDemoCompositionRoot` 演示组合根；`AIFrameworkApp.EnsureMinimalHost` 支持零 Demo 依赖启动，竞技场奖励结算由 `ArenaDemoSettlement` 独立编排。
 - **演示样例与离线桩**：全仓现有 18 个 `Feature.*` 切片（含竞技场、抽卡及 11 个 Unity 侧示例模块）以及位于 `Kernel.Turn` 的扫雷样例，均用于验证框架能力，不属于底座公共承诺；云存档已具备纯逻辑同步底座（`CloudSaveSyncClient`），但生产 HTTP 传输尚未实现，账号、云存档适配、IAP、社交、推送与排行榜当前均为本地离线模拟实现。
 
 | 引用 | 用途 |

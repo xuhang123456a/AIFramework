@@ -1,5 +1,8 @@
 #nullable enable
+using AIFramework.Adapters.Unity.Assets;
 using AIFramework.Contracts.Ports;
+using AIFramework.Contracts.Services;
+using AIFramework.Core.Services;
 
 namespace AIFramework.Adapters.Unity
 {
@@ -25,5 +28,39 @@ namespace AIFramework.Adapters.Unity
 
         /// <summary>引擎侧常驻服务节点（音效/特效等）的父节点；由 <see cref="AIFrameworkApp"/> 传入其 <c>DontDestroyOnLoad</c> 根节点。</summary>
         public UnityEngine.Transform? ServiceRoot { get; set; }
+
+        /// <summary>资源运行上下文；为 <c>null</c> 时使用编辑器预览上下文。</summary>
+        public IUnityAssetRuntimeContext? AssetRuntimeContext { get; set; }
+
+        /// <summary>可选的 IAP 服务；为 <c>null</c> 时不装配。</summary>
+        public UnityIapService? Iap { get; set; }
+
+        /// <summary>可选的广告服务；为 <c>null</c> 时不装配。</summary>
+        public UnityAdService? Ads { get; set; }
+
+        /// <summary>可选账号会话；为 <c>null</c> 时不装配。</summary>
+        public AccountSessionManager? Account { get; set; }
+
+        /// <summary>可选社交服务；为 <c>null</c> 时不装配。</summary>
+        public UnitySocialService? Social { get; set; }
+
+        /// <summary>可选好友服务；为 <c>null</c> 时不装配。</summary>
+        public FriendService? Friends { get; set; }
+
+        /// <summary>可选推送服务；为 <c>null</c> 时不装配。</summary>
+        public UnityPushService? Push { get; set; }
+
+        /// <summary>可选推送排期器；为 <c>null</c> 时不装配。</summary>
+        public PushScheduler? PushScheduler { get; set; }
+
+        /// <summary>可选错误上报器；为 <c>null</c> 时不装配。</summary>
+        public ErrorReportAggregator? ErrorReporter { get; set; }
+
+        /// <summary>可选排行榜服务；为 <c>null</c> 时不装配。</summary>
+        public UnityLeaderboardService? Leaderboard { get; set; }
+
+        /// <summary>可选云存档服务；为 <c>null</c> 时不装配。</summary>
+        public UnityCloudSaveService? CloudSave { get; set; }
+
     }
 }
