@@ -94,7 +94,9 @@ public sealed class SliceIndex(string id)
 
     public static SliceIndex[] Build(Registration[] registrations, JsonSerializerOptions options)
     {
-        Boundaries.CheckInstallers(registrations);
+        var featureSources = Boundaries.Sources(Features).ToArray();
+        var featureTrees = featureSources.Select(p => CSharpSyntaxTree.ParseText(File.ReadAllText(p), path: p)).ToArray();
+        Boundaries.CheckInstallers(registrations, featureTrees);
         Boundaries.CheckGameplay();
         var items = Directory.GetDirectories(Features, "Feature.*").Order(StringComparer.Ordinal)
             .Select(p => new SliceIndex(Path.GetFileName(p)[8..])).ToArray();
@@ -107,11 +109,12 @@ public sealed class SliceIndex(string id)
                 || folder != "Feature." + item.Id) throw new InvalidDataException($"孤儿文件 {path}");
             return item;
         }
-        var compilation = Boundaries.Compile(Boundaries.Sources("src/AIFramework.Contracts")
-            .Concat(Boundaries.Sources(Features)).Select(p => CSharpSyntaxTree.ParseText(File.ReadAllText(p), path: p)));
-        foreach (var tree in compilation.SyntaxTrees.Where(t => t.FilePath.StartsWith(Features + "/Feature.")))
+        var contractTrees = Boundaries.Sources("src/AIFramework.Contracts")
+            .Select(p => CSharpSyntaxTree.ParseText(File.ReadAllText(p), path: p));
+        var compilation = Boundaries.Compile(contractTrees.Concat(featureTrees));
+        foreach (var tree in featureTrees.Where(t => t.FilePath.StartsWith(Features + "/Feature.")))
             Owner(tree.FilePath).Scan(tree, compilation.GetSemanticModel(tree));
-        foreach (string p in Boundaries.Sources(Features).Where(p => !p.StartsWith(Features + "/Feature.")))
+        foreach (string p in featureSources.Where(p => !p.StartsWith(Features + "/Feature.")))
             if (!p.StartsWith(Features + "/Interactions/")) throw new InvalidDataException($"孤儿文件 {p}");
         foreach (string p in Boundaries.Sources(TestsRoot).Where(p => !p.StartsWith(TestsRoot + "/Fakes/")))
         {

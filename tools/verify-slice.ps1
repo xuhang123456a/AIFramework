@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     按切片运行有实际命中数的无头测试。公共代码、未知影响和引擎变更扩大验收。
 #>
@@ -10,10 +10,30 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $timer = [Diagnostics.Stopwatch]::StartNew()
+function Test-AssetsFresh {
+    param([string]$Project)
+    $assetsPath = "artifacts/obj/$Project/project.assets.json"
+    if (!(Test-Path -LiteralPath $assetsPath -PathType Leaf)) { return $false }
+    $assetsTime = (Get-Item -LiteralPath $assetsPath).LastWriteTimeUtc
+    foreach ($rootFile in @('Directory.Build.props', 'Directory.Build.targets', 'Directory.Packages.props', 'nuget.config', 'NuGet.Config', 'AIFramework.Pure.sln')) {
+        if ((Test-Path -LiteralPath $rootFile -PathType Leaf) -and ((Get-Item -LiteralPath $rootFile).LastWriteTimeUtc -gt $assetsTime)) {
+            return $false
+        }
+    }
+    $newerProj = Get-ChildItem -Path @('src', 'tests') -Recurse -File -Filter '*.csproj' -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTimeUtc -gt $assetsTime } |
+        Select-Object -First 1
+    return $null -eq $newerProj
+}
+
 function Invoke-SliceTests {
     param([string]$Project, [string]$Filter, [string[]]$RequiredNamespaces = @())
     $output = Join-Path $results "$Project.trx"
-    dotnet test "tests/$Project/$Project.csproj" --filter $Filter -v q --nologo --results-directory $results --logger "trx;LogFileName=$Project.trx"
+    $testArgs = @('test', "tests/$Project/$Project.csproj", '--filter', $Filter, '-v', 'q', '--nologo', '--results-directory', $results, '--logger', "trx;LogFileName=$Project.trx")
+    if (Test-AssetsFresh $Project) {
+        $testArgs += '--no-restore'
+    }
+    & dotnet @testArgs
     $code = $LASTEXITCODE
     if (!(Test-Path -LiteralPath $output)) { throw "测试未生成报告 $output" }
     [xml]$report = Get-Content -LiteralPath $output -Raw

@@ -1,17 +1,18 @@
-<#
+﻿<#
 .SYNOPSIS
-    生成一个标准 AIFramework 业务切片骨架（元玩法 / 技能两种模板）。
+    生成一个标准 AIFramework 业务切片骨架（Meta / Skill / Session 三种模板）。
 
 .DESCRIPTION
-    在 src/AIFramework.Features/Feature.<Name>/ 下生成带正确命名空间的模板文件与 60 行内的 CONTRACT.md，
-    并在 tests/AIFramework.Features.Tests/Feature.<Name>/ 下生成对应的无头单测模板。
+    在 src/AIFramework.Features/Feature.<Name>/ 下生成带正确命名空间的模板文件与精简 CONTRACT.md，
+    并在 tests/AIFramework.Features.Tests/Feature.<Name>/ 下生成对应的无头单测模板（含 3 个用例槽位）。
     禁止手工新建切片目录，一律走本脚本，避免命名空间拼错导致 Analyzer 漏检。
 
 .PARAMETER Name
-    切片名（Domain），只允许字母、数字与下划线，例如 DailySignIn、HeroC_Shield。
+    切片名（Domain），只允许字母、数字与下划线，例如 DailySignIn、HeroC_Shield、BuildSim。
 
 .PARAMETER Type
-    Meta = 元玩法切片（State + Handler + Presenter 占位）；Skill = 强实时技能切片（Intent 驱动的阶段实现）。
+    Meta = 元玩法切片（State + Handler）；Skill = 强实时技能切片（Intent 驱动）；
+    Session = 非战斗/持续行为会话切片（IGameplaySession + IGameplayStepContract，零战斗结果）。
 
 .PARAMETER Force
     目标目录已存在时覆盖生成（默认拒绝并报错）。
@@ -21,6 +22,9 @@
 
 .EXAMPLE
     pwsh tools/new-slice.ps1 -Name HeroD_Spear -Type Skill
+
+.EXAMPLE
+    pwsh tools/new-slice.ps1 -Name CampBuilder -Type Session
 #>
 [CmdletBinding()]
 param(
@@ -29,7 +33,7 @@ param(
     [string]$Name,
 
     [Parameter(Mandatory = $true)]
-    [ValidateSet('Meta', 'Skill')]
+    [ValidateSet('Meta', 'Skill', 'Session')]
     [string]$Type,
 
     [switch]$Force
@@ -69,32 +73,34 @@ $ns = "AIFramework.Features.$Name"
 $contract = @"
 # Feature.$Name 切片边界契约
 
-## 职责与状态
+## 1. 职责定位
 
-- 本切片负责哪些行为，哪些行为由其他模块负责？
-- 哪些状态由本切片写入，何时初始化、重置和释放？
+- 说明本切片负责的行为与不负责的外部职责。
+- 说明本切片写入的状态及其初始化、重置和释放时机。
 
-## 输入与输出
+## 2. 跨模块契约依赖
 
-- 列出实际处理的命令、查询、事件或只读阶段视图。
-- 列出发出的命令、事件或意图，说明失败时允许发生的变化。
-- 写明配置表、视图接口和必要的装配入口。没有依赖的项可删除。
+- 列出处理的命令、查询、事件、会话或只读阶段视图。
+- 列出发出的命令、事件或意图，写明失败时哪些状态保持原值。
+- 涉及背包扣款/发奖时声明通过 ``IInventoryTransaction`` 与 ``OperationId`` 提交。
 
-## 禁止事项
+## 3. 禁止事项
 
-- 禁止直接引用其他切片，包括 ``Interactions``。双边特例需在独立互动命名空间显式授权。
-- 仅依赖 ``AIFramework.Contracts`` 中的框架端口。禁止依赖 Core、内核、适配层、Unity 或协程。
-- 时间与随机性由注入端口或明确输入提供。禁止直接修改其他模块的状态。
+- 遵守 [AGENTS.md](../../../AGENTS.md) 强制边界与 [C# 编码规范](../../../Doc/02_CSharp编码规范.md)。
+- 补充本切片特有的业务禁区（禁止重复抄写全局分析器条款）。
 
-## 验收
+## 4. 验收命令
 
-说明一个正常路径和至少两个边界反例的可观察结果。
+覆盖 1 条正常路径与至少 2 条边界反例（禁止 ``Skip`` 与恒真断言）：
 
-``pwsh tools/verify-slice.ps1 -Id $Name``
+```powershell
+pwsh tools/verify-slice.ps1 -Id $Name
+```
 "@
 
 if ($Type -eq 'Meta') {
     $state = @"
+#nullable enable
 namespace $ns
 {
     /// <summary>本切片专属纯数据状态：只有字段，没有行为，可序列化。</summary>
@@ -107,6 +113,8 @@ namespace $ns
 "@
 
     $handler = @"
+#nullable enable
+using System;
 using AIFramework.Contracts.Cqe;
 
 namespace $ns
@@ -118,8 +126,10 @@ namespace $ns
 
         public ${Name}Handler(ICqeBus bus)
         {
-            _bus = bus;
+            _bus = bus ?? throw new ArgumentNullException(nameof(bus));
         }
+
+        public ICqeBus Bus => _bus;
 
         public ${Name}State Snapshot { get; } = new ${Name}State();
     }
@@ -130,8 +140,9 @@ namespace $ns
     Write-Utf8 -Path (Join-Path $sliceDir "${Name}State.cs") -Content $state
     Write-Utf8 -Path (Join-Path $sliceDir "${Name}Handler.cs") -Content $handler
 }
-else {
+elseif ($Type -eq 'Skill') {
     $steps = @"
+#nullable enable
 using AIFramework.Contracts.Gameplay;
 
 namespace $ns
@@ -145,7 +156,7 @@ namespace $ns
         {
             // 1. 用 context.Spatial.QueryProjectilesCircle(..., Span<ProjectileHandle>) 零分配取周边飞行物
             // 2. 读 context.Projectiles.TryGetProjectile 拿只读视图
-            // 3. 按 GameplayTag 仲裁，向 writer.Submit(new ReflectProjectileIntent(...)) 提交意图
+            // 3. 按 GameplayTag 仲裁，向 writer.Submit(...) 提交意图
         }
     }
 }
@@ -153,6 +164,79 @@ namespace $ns
 
     Write-Utf8 -Path (Join-Path $sliceDir 'CONTRACT.md') -Content $contract
     Write-Utf8 -Path (Join-Path $sliceDir "${Name}Steps.cs") -Content $steps
+}
+else {
+    $session = @"
+#nullable enable
+using System;
+using AIFramework.Contracts.Gameplay;
+
+namespace $ns
+{
+    /// <summary>
+    /// 非战斗/持续行为会话切片：实现通用会话与可变步长契约，结算不伪造 CombatOutcome。
+    /// </summary>
+    public sealed class ${Name}Session : IGameplaySession, IGameplayStepContract
+    {
+        private readonly GameSessionId _sessionId;
+        private readonly GameplayCartridgeId _cartridgeId;
+        private int _stepCount;
+        private bool _collected;
+
+        public ${Name}Session(
+            in GameplayInitData init,
+            GameSessionId sessionId = default,
+            GameplayCartridgeId cartridgeId = default)
+        {
+            LevelId = init.LevelId;
+            _sessionId = sessionId;
+            _cartridgeId = cartridgeId.IsValid ? cartridgeId : new GameplayCartridgeId("$Name");
+        }
+
+        public int LevelId { get; }
+
+        public GameplayStepMode StepMode => GameplayStepMode.Variable;
+
+        public float FixedDeltaSeconds => 0f;
+
+        public bool IsFinished { get; private set; }
+
+        public void Step(float deltaSeconds)
+        {
+            if (deltaSeconds < 0f || float.IsNaN(deltaSeconds) || float.IsInfinity(deltaSeconds))
+            {
+                throw new ArgumentOutOfRangeException(nameof(deltaSeconds), deltaSeconds, "步长必须为非负有限数。");
+            }
+
+            if (IsFinished)
+            {
+                return;
+            }
+
+            _stepCount++;
+        }
+
+        public void Complete()
+        {
+            IsFinished = true;
+        }
+
+        public GameplayResult CollectResult()
+        {
+            if (!IsFinished || _collected)
+            {
+                throw new InvalidOperationException("会话未结束或已结算。");
+            }
+
+            _collected = true;
+            return new GameplayResult(_sessionId, _cartridgeId, isVictory: true, _stepCount);
+        }
+    }
+}
+"@
+
+    Write-Utf8 -Path (Join-Path $sliceDir 'CONTRACT.md') -Content $contract
+    Write-Utf8 -Path (Join-Path $sliceDir "${Name}Session.cs") -Content $session
 }
 
 $test = @"
@@ -180,4 +264,4 @@ Write-Host ''
 Write-Host "切片已生成：$Type"
 Write-Host "  实现：$sliceDir"
 Write-Host "  测试：$testDir"
-Write-Host '下一步：填写 CONTRACT.md 契约 → 只在上述两个目录内写代码 → 跑 CONTRACT.md 里的验收命令。'
+Write-Host '下一步：填写 CONTRACT.md 契约 → 只在上述两个目录内写代码 → 补齐至少 3 条真实测试 → 跑 CONTRACT.md 里的验收命令。'

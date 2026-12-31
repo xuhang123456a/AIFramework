@@ -134,24 +134,53 @@ public static class Boundaries
         }
     }
 
-    internal static void CheckInstallers(Registration[] registrations)
+    internal static void CheckInstallers(Registration[] registrations, IReadOnlyList<SyntaxTree>? parsedFeatureTrees = null)
     {
-        CheckFeatureOwnership(registrations);
-        CheckUnityInstallers(registrations);
+        CheckFeatureOwnership(registrations, parsedFeatureTrees);
+        CheckUnityInstallers(registrations, parsedFeatureTrees);
         CheckManualInstallation(registrations);
     }
 
     // 声明了 Slice 的非安装器注册，其 Feature 目标类型的所有分部声明都必须位于对应 Feature.<Slice> 目录。
     public static void CheckFeatureOwnership(Registration[] registrations)
     {
-        foreach (var r in registrations.Where(x => x.Slice != null && x.Kind != "UnityInstaller"))
+        CheckFeatureOwnership(registrations, parsedFeatureTrees: null);
+    }
+
+    internal static void CheckFeatureOwnership(Registration[] registrations, IReadOnlyList<SyntaxTree>? parsedFeatureTrees)
+    {
+        var targets = registrations.Where(x => x.Slice != null && x.Kind != "UnityInstaller").ToArray();
+        if (targets.Length == 0) return;
+        IReadOnlyList<SyntaxTree> trees = parsedFeatureTrees ?? ParseFeatureTrees();
+        var typeToFiles = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var tree in trees)
+        {
+            string path = tree.FilePath.Replace('\\', '/');
+            foreach (string full in DeclaredTypeNames(tree.GetRoot()))
+            {
+                if (!typeToFiles.TryGetValue(full, out var list)) typeToFiles[full] = list = [];
+                if (!list.Contains(path)) list.Add(path);
+            }
+        }
+        foreach (var r in targets)
         {
             string expected = $"src/AIFramework.Features/Feature.{r.Slice}/";
-            var locations = FeatureTypeLocations(r.Type);
-            if (locations.Length == 0 || locations.Any(p => !p.StartsWith(expected, StringComparison.Ordinal)))
+            var locations = typeToFiles.TryGetValue(r.Type, out var exact) ? new List<string>(exact) : [];
+            string prefix = r.Type + ".";
+            foreach (var kv in typeToFiles)
+                if (kv.Key.StartsWith(prefix, StringComparison.Ordinal))
+                    foreach (string p in kv.Value)
+                        if (!locations.Contains(p)) locations.Add(p);
+            locations.Sort(StringComparer.Ordinal);
+            if (locations.Count == 0 || locations.Any(p => !p.StartsWith(expected, StringComparison.Ordinal)))
                 throw new InvalidDataException($"注册 {r.Id} 的目标类型 {r.Type} 不全部位于 {expected} [{string.Join(", ", locations)}]");
         }
     }
+
+    private static IReadOnlyList<SyntaxTree> ParseFeatureTrees() =>
+        Directory.Exists(FeaturesRoot)
+            ? Sources(FeaturesRoot).Select(p => CSharpSyntaxTree.ParseText(File.ReadAllText(p), path: p)).ToArray()
+            : Array.Empty<SyntaxTree>();
 
     public static string[] FeatureTypeLocations(string type)
     {
@@ -200,17 +229,42 @@ public static class Boundaries
     public static void CheckUnityInstallers(Registration[] registrations, IEnumerable<(string Path, string Text)> hostSources,
         IEnumerable<(string Path, string Text)> featureSources)
     {
-        var hostFiles = NonGeneratedSources(hostSources).ToArray();
-        var hostRoots = hostFiles.Select(s => CSharpSyntaxTree.ParseText(s.Text, path: s.Path).GetRoot()).ToArray();
-        var declared = new HashSet<string>(featureSources.SelectMany(s =>
-            DeclaredTypeNames(CSharpSyntaxTree.ParseText(s.Text, path: s.Path).GetRoot())), StringComparer.Ordinal);
-        foreach (var r in registrations.Where(x => x.Kind == "UnityInstaller"))
+        var featureTrees = featureSources.Select(s => CSharpSyntaxTree.ParseText(s.Text, path: s.Path)).ToArray();
+        CheckUnityInstallers(registrations, hostSources, featureTrees);
+    }
+
+    internal static void CheckUnityInstallers(Registration[] registrations, IEnumerable<(string Path, string Text)> hostSources,
+        IReadOnlyList<SyntaxTree> featureTrees)
+    {
+        var installers = registrations.Where(x => x.Kind == "UnityInstaller").ToArray();
+        if (installers.Length == 0) return;
+        var hostTrees = NonGeneratedSources(hostSources)
+            .Select(s => (s.Path, Root: CSharpSyntaxTree.ParseText(s.Text, path: s.Path).GetRoot())).ToArray();
+        var methodsByName = new Dictionary<string, List<(string Path, MethodDeclarationSyntax Method)>>(StringComparer.Ordinal);
+        foreach (var (path, root) in hostTrees)
+        {
+            foreach (var method in root.DescendantNodes().OfType<MethodDeclarationSyntax>())
+            {
+                string key = method.Identifier.ValueText;
+                if (!methodsByName.TryGetValue(key, out var list)) methodsByName[key] = list = [];
+                list.Add((path, method));
+            }
+        }
+        var typeToFiles = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var tree in featureTrees)
+        {
+            string path = tree.FilePath.Replace('\\', '/');
+            foreach (string full in DeclaredTypeNames(tree.GetRoot()))
+            {
+                if (!typeToFiles.TryGetValue(full, out var list)) typeToFiles[full] = list = [];
+                if (!list.Contains(path)) list.Add(path);
+            }
+        }
+        foreach (var r in installers)
         {
             if (r.Slice == null || r.Id != "Feature." + r.Slice)
                 throw new InvalidDataException($"安装器注册须声明 Slice 且模块名等于 Feature.<Slice> {r.Type} / {r.Id}");
-            var matches = hostFiles.SelectMany(s => CSharpSyntaxTree.ParseText(s.Text, path: s.Path).GetRoot()
-                .DescendantNodes().OfType<MethodDeclarationSyntax>()
-                .Where(m => m.Identifier.ValueText == r.Type).Select(m => (s.Path, Method: m))).ToArray();
+            var matches = methodsByName.TryGetValue(r.Type, out var found) ? found.ToArray() : [];
             if (matches.Length != 1 || matches[0].Method.ParameterList.Parameters.Count != 0 || matches[0].Method.Body == null)
                 throw new InvalidDataException($"安装入口缺失、重复或非零参方法 {r.Type} / {r.Id}");
             var module = ModuleRegistrations(matches[0].Method.Body!);
@@ -218,9 +272,13 @@ public static class Boundaries
                 throw new InvalidDataException($"安装入口与注册声明不匹配 {r.Type} / {r.Id}：须恰好注册一次模块");
             string expected = $"AIFramework.Features.{r.Slice}";
             var candidates = CandidateTypeNames(matches[0].Method, module[0].Type.TypeArgumentList.Arguments[0])
-                .Where(declared.Contains).ToArray();
+                .Where(typeToFiles.ContainsKey).ToArray();
             if (candidates.Length != 1 || !candidates[0].StartsWith(expected + ".", StringComparison.Ordinal))
                 throw new InvalidDataException($"安装入口 OptionalFeatureModule<T> 的 T 不归属 {expected} {r.Type} [{string.Join(", ", candidates)}]");
+            string expectedDir = $"src/AIFramework.Features/Feature.{r.Slice}/";
+            var locations = typeToFiles[candidates[0]].OrderBy(p => p, StringComparer.Ordinal).ToArray();
+            if (locations.Length == 0 || locations.Any(p => !p.StartsWith(expectedDir, StringComparison.Ordinal)))
+                throw new InvalidDataException($"安装入口 OptionalFeatureModule<T> 的类型 {candidates[0]} 不全部位于 {expectedDir} [{string.Join(", ", locations)}]");
         }
     }
 
@@ -239,10 +297,14 @@ public static class Boundaries
 
     public static void CheckUnityInstallers(Registration[] registrations)
     {
+        CheckUnityInstallers(registrations, parsedFeatureTrees: null);
+    }
+
+    internal static void CheckUnityInstallers(Registration[] registrations, IReadOnlyList<SyntaxTree>? parsedFeatureTrees)
+    {
         var files = Directory.Exists(SliceIndex.Unity) ? Sources(SliceIndex.Unity) : [];
-        var features = Directory.Exists(FeaturesRoot) ? Sources(FeaturesRoot) : [];
-        CheckUnityInstallers(registrations, files.Select(p => (p, File.ReadAllText(p))),
-            features.Select(p => (p, File.ReadAllText(p))));
+        IReadOnlyList<SyntaxTree> featureTrees = parsedFeatureTrees ?? ParseFeatureTrees();
+        CheckUnityInstallers(registrations, files.Select(p => (p, File.ReadAllText(p))), featureTrees);
     }
 
     // 组合根（AIFrameworkUnityHost、UnityKernelFactory、ConsoleAppBootstrap、DemoKernelFactory 的非生成源码）中

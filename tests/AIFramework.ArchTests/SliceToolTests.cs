@@ -389,6 +389,26 @@ namespace AIFramework.ArchTests
         }
 
         [Fact]
+        public void UnityInstallerRejectsPartialTypeOutsideSliceDirectory()
+        {
+            var reg = new[] { new Registration("Feature.A", "UnityInstaller", "RegisterA", 1, Array.Empty<string>(), Host: "Unity", Slice: "A") };
+            var host = new[] {
+                ("src/Adapters/AIFramework.Adapters.Unity/Runtime/AIFrameworkUnityHost.Modules.cs",
+                 "using AIFramework.Features.A; partial class AIFrameworkUnityHost { void RegisterA() { _modules.Register(new OptionalFeatureModule<Handler>(\"Feature.A\")); } }")
+            };
+            var okFeatures = new[] {
+                ("src/AIFramework.Features/Feature.A/Handler.cs", "namespace AIFramework.Features.A { public partial class Handler {} }")
+            };
+            Boundaries.CheckUnityInstallers(reg, host, okFeatures);
+
+            var leakedFeatures = new[] {
+                ("src/AIFramework.Features/Feature.A/Handler.cs", "namespace AIFramework.Features.A { public partial class Handler {} }"),
+                ("src/AIFramework.Features/Interactions/Sneak.cs", "namespace AIFramework.Features.A { public partial class Handler {} }")
+            };
+            Assert.Throws<InvalidDataException>(() => Boundaries.CheckUnityInstallers(reg, host, leakedFeatures));
+        }
+
+        [Fact]
         public void MarkdownLinksParseRespectsFencesAndInlineCode()
         {
             string doc = string.Join("\n",
