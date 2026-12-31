@@ -78,6 +78,7 @@ namespace AIFramework.Adapters.Unity
         private readonly IUnityAssetProvider _unityAssets;
         private readonly UnityLeaderboardService? _leaderboard;
         private readonly UnityCloudSaveService? _cloudSave;
+        private readonly IHttpTransport? _http;
         private bool _initialized;
         private bool _disposed;
 
@@ -141,6 +142,7 @@ namespace AIFramework.Adapters.Unity
             _saveMigration = new SaveMigrationService(_storage, _time);
             _leaderboard = options.Leaderboard;
             _cloudSave = options.CloudSave;
+            _http = options.Http;
             _inventory = new InventoryHandler(_diagnostics);
             _redDots = new RedDotTree();
             _popups = new PopupQueue();
@@ -245,6 +247,9 @@ namespace AIFramework.Adapters.Unity
 
         /// <summary>统一结构化诊断日志（本地定长环形缓冲 + 隐私脱敏 + 按关联编号导出）。</summary>
         public IDiagnosticLogger Diagnostics { get { return _diagnostics; } }
+
+        /// <summary>可选通用 HTTP 传输端口；未装配时为 <c>null</c>。</summary>
+        public IHttpTransport? Http { get { return _http; } }
 
         /// <summary>因果日志（导出/断言用，不要进热路径）。</summary>
         public RingCausalLog CausalLog { get { return _causalLog; } }

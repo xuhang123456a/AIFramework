@@ -68,5 +68,8 @@ namespace AIFramework.Adapters.Unity
         /// <summary>可选结构化诊断日志；为 <c>null</c> 时宿主创建默认定长环形缓冲 <see cref="StructuredDiagnosticLogger"/>。</summary>
         public IDiagnosticLogger? Diagnostics { get; set; }
 
+        /// <summary>可选最小通用 HTTP 传输端口；未配置时为 <c>null</c>，由项目或测试显式装配。</summary>
+        public IHttpTransport? Http { get; set; }
+
     }
 }

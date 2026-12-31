@@ -1,8 +1,8 @@
 # 框架研发路线图
 
-**下一批为 `07B`。** 路线分为**轨 1（框架底座必做轨）**和**轨 2（产品触发轨）**。底座冻结前不批量实现玩法或内容切片；研发期发现公共契约或宿主边界问题**直接重构，不做双轨兼容**。这里的候选方案不自动授予修改公共契约的权限，修改 `Contracts` 前仍须按 [AGENTS.md](../AGENTS.md) 评审确认。
+**下一批为 `07C`（Android 真机技术风险尖峰）。** 路线分为**轨 1（框架底座必做轨）**和**轨 2（产品触发轨）**。底座冻结前不批量实现玩法或内容切片；研发期发现公共契约或宿主边界问题**直接重构，不做双轨兼容**。这里的候选方案不自动授予修改公共契约的权限，修改 `Contracts` 前仍须按 [AGENTS.md](../AGENTS.md) 评审确认。
 
-## 已落地的基础（01～07A）
+## 已落地的基础（01～07B）
 
 | 批次 | 当前结果 | 证据 |
 | --- | --- | --- |
@@ -16,6 +16,7 @@
 | 06A | `06A-1`、`06A-2`、`06A-3` 全部落地：AI 友好守卫收口、公共契约去战斗绑定、通用宿主与 Demo 组合根拆分、资源运行时上下文与作用域账本 | [架构守卫](../tests/AIFramework.ArchTests/TopologyTests.cs)、[通用宿主](../src/Adapters/AIFramework.Adapters.Unity/Runtime/AIFrameworkUnityHost.cs)、[Demo 组合根](../src/Adapters/AIFramework.Adapters.Unity/Runtime/Demo/AIFrameworkDemoCompositionRoot.cs)、[资源上下文](../src/Adapters/AIFramework.Adapters.Unity/Runtime/Assets/UnityAssetRuntimeContext.cs) |
 | 06B | `06B-1` 与 `06B-2` 全部落地：极薄并行/故障注入/1-10-100 扩展实证、防变砖两阶段启动协议 v2、Windows64/Android 显式多平台构建、10 组 Windows64 真实 IL2CPP Player 故障矩阵与真实 Android ARM64 IL2CPP APK/补丁校验 | [扩展实证脚本](../tools/verify-06b-scale.ps1)、[防变砖守卫](../src/Adapters/AIFramework.Boot.AOT/Runtime/BootHealthGuard.cs)、[多平台构建](../unity/tools/build-player.ps1)、[补丁矩阵脚本](../tools/verify-06b-patch-matrix.ps1) |
 | 07A | 最小关联诊断与日志落地：`CorrelationId`/`ICorrelationContext`/`IDiagnosticLogger`、`PrivacyRedactor` 脱敏、定长环形缓冲、错误聚合关联及 Unity/Console 全链路接线 | [诊断契约](../src/AIFramework.Contracts/Services/DiagnosticsContracts.cs)、[环形日志](../src/AIFramework.Core/Services/StructuredDiagnosticLogger.cs)、[隐私脱敏](../src/AIFramework.Core/Services/PrivacyRedactor.cs)、[关联测试](../tests/AIFramework.Core.Tests/Services/DiagnosticsCorrelationTests.cs) |
+| 07B | 最小 HTTP 传输与请求治理落地：`IHttpTransport`/`IHttpRawTransport`、`GovernedHttpTransport`（超时/退避重试/幂等键复用/401 单次刷新/响应上限/取消/脱敏）、Console `HttpClient` 与 Unity `UnityWebRequest` 实现及本地 TCP 故障注入测试 | [HTTP 契约](../src/AIFramework.Contracts/Services/HttpTransportContracts.cs)、[治理层](../src/AIFramework.Core/Services/GovernedHttpTransport.cs)、[Console 实现](../src/Adapters/AIFramework.Adapters.Console/Http/HttpClientRawTransport.cs)、[Unity 实现](../src/Adapters/AIFramework.Adapters.Unity/Runtime/Http/UnityWebRequestRawTransport.cs)、[故障注入测试](../tests/AIFramework.Adapters.Tests/HttpTransportFaultTests.cs) |
 
 Tag `unity-stable-baseline`（`3fc6c8d`）保留历史 Windows 热更新对照；早期 Windows 验证阶段曾用原母包验证过本地 HTTP `0.2.3` 补丁、六个热更程序集加载与内置包回退，仅代表当时 Windows 验证环境。
 
@@ -51,11 +52,11 @@ Tag `unity-stable-baseline`（`3fc6c8d`）保留历史 Windows 热更新对照�
 - **核心任务（已落地）**：已建立 `CorrelationId`、`ICorrelationContext`（`AsyncLocal` + 确定性单调序号，零 `AIF003` 违规）、`IDiagnosticLogger` / `StructuredDiagnosticLogger`（定长本地环形缓冲）、`PrivacyRedactor`（凭据/JWT/敏感头/邮箱/长数字脱敏）与 `ErrorReportEntry.CorrelationId` 关联，并贯穿接入 `CqeBus`、`InventoryHandler`（`OperationId`）、`GameplaySessionHost`（`GameSessionId`）、`ErrorReportAggregator` 及 Unity/Console 宿主。**不包含**远程配置与灰度开关。
 - **退出证据**：单次失败链路可凭同一 `CorrelationId` 贯通追踪，脱敏反例、环形缓冲覆盖边界与事务/会话测试全通过（见 [DiagnosticsCorrelationTests](../tests/AIFramework.Core.Tests/Services/DiagnosticsCorrelationTests.cs)、[InventoryDiagnosticsTests](../tests/AIFramework.Features.Tests/Feature.Inventory/InventoryDiagnosticsTests.cs)）。
 
-### 07B 最小网络传输与请求治理（原 07A）
+### 07B 最小网络传输与请求治理（原 07A，已落地）
 
-- **进入条件**：`07A` 关联日志就绪。当前仓库仅有 `ICloudTransport`、`CloudSaveSyncClient`、`MockGateway` 等离线底座，**没有生产网络模块**。
-- **核心任务**：在 `Contracts` 定义最小通用 HTTP 请求/响应端口（方法、路径、头、超时、取消、响应体上限、关联编号、幂等键与稳定错误枚举，不向业务泄漏传输库异常）；在 Console 与 Unity 适配层分别提供真实 HTTP 传输实现，统一处理超时、退避重试、取消、鉴权刷新钩子、序列化版本、日志脱敏与离线判定。业务切片只依赖端口，保留 `MockGateway` 无头单测桩。
-- **退出证据**：本地测试服务器注入 401/403/409/5xx、超时、截断、半截响应与重复请求；证明超时重试复用同一幂等键、不可重试错误不放大流量、取消后无回调、全链路带同一关联编号。
+- **进入条件**：`07A` 关联日志就绪。
+- **核心任务（已落地）**：已在 `Contracts` 定义最小通用 HTTP 请求/响应端口（[HttpTransportContracts](../src/AIFramework.Contracts/Services/HttpTransportContracts.cs)：方法、路径、头、超时、取消、响应体上限、`CorrelationId`、幂等键 `OperationId`、协议版本与稳定 `HttpErrorKind` 枚举，不向业务泄漏传输库异常）；在 `Core` 落地 [GovernedHttpTransport](../src/AIFramework.Core/Services/GovernedHttpTransport.cs) 与内存桩 [MockHttpRawTransport](../src/AIFramework.Core/Services/MockHttpTransport.cs)；在 Console（[HttpClientRawTransport](../src/Adapters/AIFramework.Adapters.Console/Http/HttpClientRawTransport.cs)）与 Unity（[UnityWebRequestRawTransport](../src/Adapters/AIFramework.Adapters.Unity/Runtime/Http/UnityWebRequestRawTransport.cs)，全 `async Task` 零协程）分别提供真实传输实现并挂接 `AIFrameworkUnityHost.Http`。业务服务端同步端点仍归 `P1` 按首个产品需求触发。
+- **退出证据**：[GovernedHttpTransportTests](../tests/AIFramework.Core.Tests/Services/GovernedHttpTransportTests.cs) 与本地回环 TCP 故障注入服务器测试 [HttpTransportFaultTests](../tests/AIFramework.Adapters.Tests/HttpTransportFaultTests.cs) 全绿，实测覆盖 401 单次刷新、403/409 不重试、5xx/超时退避重试复用同一幂等键与 `CorrelationId`、无幂等键 POST 不重试、响应体超限拦截、TCP 半截响应拒绝、取消立即停止与敏感头脱敏。
 - **可推翻条件**：若首个产品需要长连接推送/弱网双工，则在 `07B` 完成后按协议需求追加 WebSocket 传输端口，不提前做大而全协议栈。
 
 ### 07C Android 技术风险尖峰（首个目标真机前置验证）

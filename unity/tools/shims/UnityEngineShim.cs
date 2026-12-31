@@ -802,6 +802,7 @@ namespace UnityEngine
     public static class Application
     {
         public static bool isPlaying => true;
+        public static NetworkReachability internetReachability => NetworkReachability.ReachableViaLocalAreaNetwork;
         public static bool CanStreamedLevelBeLoaded(string sceneName) => true;
         public static RuntimePlatform platform = RuntimePlatform.WindowsPlayer;
 
