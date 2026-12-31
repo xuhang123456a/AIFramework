@@ -7,6 +7,9 @@
     并在 tests/AIFramework.Features.Tests/Feature.<Name>/ 下生成对应的无头单测模板（含 3 个用例槽位）。
     禁止手工新建切片目录，一律走本脚本，避免命名空间拼错导致 Analyzer 漏检。
 
+.PARAMETER RegisterProvider
+    仅用于 Session。生成双宿主 Provider 注册声明、会话工厂与开局边界测试，不覆盖既有注册。
+
 .PARAMETER Name
     切片名（Domain），只允许字母、数字与下划线，例如 DailySignIn、HeroC_Shield、BuildSim。
 
@@ -36,7 +39,8 @@ param(
     [ValidateSet('Meta', 'Skill', 'Session')]
     [string]$Type,
 
-    [switch]$Force
+    [switch]$Force,
+    [switch]$RegisterProvider
 )
 
 $ErrorActionPreference = 'Stop'
@@ -46,6 +50,14 @@ $sliceDir = Join-Path $repoRoot "src/AIFramework.Features/Feature.$Name"
 $testDir = Join-Path $repoRoot "tests/AIFramework.Features.Tests/Feature.$Name"
 
 if ($Name -in 'Interactions','Tests','Fakes') { throw "保留名称 $Name" }
+if ($RegisterProvider) {
+    if ($Type -ne 'Session') { throw '只有 Session 模板支持 -RegisterProvider。' }
+    $registrationDir = Join-Path $repoRoot 'src/Adapters/Registrations'
+    $registrationPath = Join-Path $registrationDir "$Name.json"
+    if (Get-ChildItem -LiteralPath $registrationDir -Filter '*.json' | Where-Object { $_.BaseName -eq $Name }) {
+        throw "注册 ID 已存在：$Name。请换用独立 ID，-Force 不覆盖公共注册。"
+    }
+}
 if (((Test-Path $sliceDir) -or (Test-Path $testDir)) -and -not $Force) {
     throw "切片目录已存在：$sliceDir（如需覆盖请加 -Force）"
 }
@@ -93,9 +105,9 @@ $contract = @"
 
 覆盖 1 条正常路径与至少 2 条边界反例（禁止 ``Skip`` 与恒真断言）：
 
-```powershell
+``````powershell
 pwsh tools/verify-slice.ps1 -Id $Name
-```
+``````
 "@
 
 if ($Type -eq 'Meta') {
@@ -235,6 +247,49 @@ namespace $ns
 }
 "@
 
+    if ($RegisterProvider) {
+        $contract = @"
+# Feature.$Name 切片边界契约
+
+## 1. 职责定位
+
+可变步长会话。每局独立记录步数，显式 Complete 后允许收取一次结果。当前骨架不包含具体玩法判定，接入时同步替换完成条件与测试。
+
+## 2. 跨模块契约依赖
+
+通过 IGameplayCartridgeProvider 接收 GameplaySessionRequest。只接受 $Name 和空载荷，原样传递会话与卡带身份。错误请求抛 ArgumentException，不创建会话。
+
+## 3. 禁止事项
+
+不得缩窄会话 ID、伪造战斗结果或允许未完成及重复结算。拒绝负数及非有限步长，完成后不再累计步数。
+
+## 4. 验收命令
+
+覆盖身份透传、结算所有权、错误卡带和载荷。新增业务规则需补充对应反例。
+
+    pwsh tools/verify-slice.ps1 -Id $Name
+"@
+        $session += @"
+
+namespace $ns
+{
+    public sealed class ${Name}Provider : IGameplayCartridgeProvider
+    {
+        public GameplayCartridgeId Id => new GameplayCartridgeId("$Name");
+
+        public IGameplaySession Create(in GameplaySessionRequest request)
+        {
+            if (request.CartridgeId != Id || request.Payload != null)
+                throw new ArgumentException("卡带 $Name 的标识或开局载荷无效。", nameof(request));
+
+            return new ${Name}Session(request.Init, request.SessionId, request.CartridgeId);
+        }
+    }
+}
+"@
+        $registration = [ordered]@{ Id = $Name; Kind = 'Provider'; Type = "$ns.${Name}Provider"; Slice = $Name }
+        Write-Utf8 -Path $registrationPath -Content ($registration | ConvertTo-Json)
+    }
     Write-Utf8 -Path (Join-Path $sliceDir 'CONTRACT.md') -Content $contract
     Write-Utf8 -Path (Join-Path $sliceDir "${Name}Session.cs") -Content $session
 }
@@ -258,10 +313,58 @@ namespace AIFramework.Features.Tests.$Name
 }
 "@
 
+if ($RegisterProvider) {
+    $test = @"
+using System;
+using AIFramework.Contracts.Gameplay;
+using $ns;
+using Xunit;
+
+namespace AIFramework.Features.Tests.$Name
+{
+    public sealed class ${Name}Tests
+    {
+        [Fact]
+        public void Provider_PreservesFullSessionIdentityAndCollectsOnce()
+        {
+            var provider = new ${Name}Provider();
+            var id = new GameSessionId(0x100000001UL);
+            var request = new GameplaySessionRequest(provider.Id, new GameplayInitData(1, 7, 2), sessionId: id);
+            var session = Assert.IsType<${Name}Session>(provider.Create(request));
+            Assert.Throws<InvalidOperationException>(() => session.CollectResult());
+            session.Step(1f);
+            session.Complete();
+            var result = session.CollectResult();
+            Assert.Equal(id, result.SessionId);
+            Assert.Equal(provider.Id, result.CartridgeId);
+            Assert.Equal(1, result.StepCount);
+            Assert.Throws<InvalidOperationException>(() => session.CollectResult());
+        }
+
+        [Fact]
+        public void Provider_RejectsForeignCartridge()
+        {
+            var provider = new ${Name}Provider();
+            var request = new GameplaySessionRequest(new GameplayCartridgeId("$Name.Other"), new GameplayInitData(1, 7, 2));
+            Assert.Throws<ArgumentException>(() => provider.Create(request));
+        }
+
+        [Fact]
+        public void Provider_RejectsUnexpectedPayload()
+        {
+            var provider = new ${Name}Provider();
+            var request = new GameplaySessionRequest(provider.Id, new GameplayInitData(1, 7, 2), new object());
+            Assert.Throws<ArgumentException>(() => provider.Create(request));
+        }
+    }
+}
+"@
+}
 Write-Utf8 -Path (Join-Path $testDir "${Name}Tests.cs") -Content $test
 
 Write-Host ''
 Write-Host "切片已生成：$Type"
 Write-Host "  实现：$sliceDir"
 Write-Host "  测试：$testDir"
-Write-Host '下一步：填写 CONTRACT.md 契约 → 只在上述两个目录内写代码 → 补齐至少 3 条真实测试 → 跑 CONTRACT.md 里的验收命令。'
+if ($RegisterProvider) { Write-Host '注册已声明，请运行 dotnet run --project tools/slicetool -- generate 重建双宿主。' }
+Write-Host '下一步：填写 CONTRACT.md 契约 → 实现实际行为并补齐业务测试 → 跑 CONTRACT.md 里的验收命令。'
