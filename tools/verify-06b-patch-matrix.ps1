@@ -1007,11 +1007,23 @@ function Invoke-WindowsScenarios {
         Write-Section '场景 1：离线首次启动（-aifw-no-hot-update）'
         $health1 = Join-Path $healthRoot 'health-1'
         Remove-DirectorySafe $health1
+        # 用同名目录阻止创建锁文件，确认 Player 自行退出，移除故障后再正常冷启。
+        $blockedLock = Join-Path $health1 'boot.lock'
+        [void][IO.Directory]::CreateDirectory($blockedLock)
+        try {
+            $blocked = Invoke-PlayerScenario -ScenarioId 's1-lock' -HealthDir $health1 -ExtraArguments @('-aifw-no-hot-update')
+        } finally {
+            [IO.Directory]::Delete($blockedLock)
+        }
         Clear-YooAssetWindowsCache
         $script:server.ResetRequests()
         $script:server.ServeDirectory($patch1)
         $probe1 = Invoke-PlayerScenario -ScenarioId 's1' -HealthDir $health1 -ExtraArguments @('-aifw-no-hot-update')
         $rec1 = New-ScenarioRecord -Id '1' -Name '离线首次启动（-aifw-no-hot-update）'
+        Add-Check $rec1 '启动锁不可用时 BOOT_ABORT 且自行退出' (
+            -not $blocked.TimedOut -and -not $blocked.ReadyDetected -and
+            $blocked.ExitCode -eq 1 -and $blocked.LogText -match 'BOOT_ABORT 无法获取启动锁'
+        ) ("ExitCode={0} Log={1}" -f $blocked.ExitCode, $blocked.LogPath)
         $rec1.Ledger = Get-LedgerSummary (Get-LedgerInfo (Join-Path $health1 'ledger.json'))
         $rec1.Probe = $probe1.ProbeLine
         $rec1.ExitCode = $probe1.ExitCode

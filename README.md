@@ -26,7 +26,7 @@ pwsh tools/verify-all.ps1
 pwsh tools/verify-all.ps1 -Unity
 ```
 
-Unity 工程说明见 [unity/README.md](unity/README.md)。Android ARM64 真机 9 场景技术风险尖峰（[verify-07c-android-device.ps1](tools/verify-07c-android-device.ps1)）已在当前 `07C` AOT 母包通过；Windows64 IL2CPP 10 场景故障矩阵（[verify-06b-patch-matrix.ps1](tools/verify-06b-patch-matrix.ps1)）在 `06B-2` 基线（commit `de65e23`）通过，本轮 `07C` AOT 改动后尚未在 Windows 侧重跑；多机型兼容矩阵与正式商店提审属产品触发轨 `P5`，详见 [资源与热更新规范](Doc/05_资源与热更新规范.md) 和 [测试与验收规范](Doc/06_测试与验收规范.md)。
+Unity 工程说明见 [unity/README.md](unity/README.md)。Android ARM64 真机 9 场景技术风险尖峰（[verify-07c-android-device.ps1](tools/verify-07c-android-device.ps1)）与 Windows 验收均使用 `07D` 重建的各平台母包；Windows64 IL2CPP 10 场景故障矩阵（[verify-06b-patch-matrix.ps1](tools/verify-06b-patch-matrix.ps1)）已通过，包含启动锁故障与恢复反例；多机型兼容矩阵与正式商店提审属产品触发轨 `P5`，详见 [资源与热更新规范](Doc/05_资源与热更新规范.md) 和 [测试与验收规范](Doc/06_测试与验收规范.md)。
 
 ## 定位代码和规范
 

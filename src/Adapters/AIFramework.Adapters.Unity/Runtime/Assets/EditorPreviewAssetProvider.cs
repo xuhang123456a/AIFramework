@@ -35,15 +35,26 @@ namespace AIFramework.Adapters.Unity.Assets
             return Task.FromResult(TryLoad<T>(key) ?? throw new FileNotFoundException(key));
         }
 
-        public async Task<GameObject> InstantiateAsync(string key, Transform? parent = null, CancellationToken cancellationToken = default)
+        public Task<GameObject> InstantiateAsync(string key, Transform? parent = null, CancellationToken cancellationToken = default)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            GameObject prefab = LoadRaw<GameObject>(key)
-                ?? throw new FileNotFoundException(key);
-            GameObject instance = UnityEngine.Object.Instantiate(prefab, parent);
-            _instances.Add(instance);
-            _activeHandleCount++;
-            return instance;
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return Task.FromCanceled<GameObject>(cancellationToken);
+            }
+
+            try
+            {
+                GameObject prefab = LoadRaw<GameObject>(key)
+                    ?? throw new FileNotFoundException(key);
+                GameObject instance = UnityEngine.Object.Instantiate(prefab, parent);
+                _instances.Add(instance);
+                _activeHandleCount++;
+                return Task.FromResult(instance);
+            }
+            catch (Exception ex)
+            {
+                return Task.FromException<GameObject>(ex);
+            }
         }
 
         public void Release(UnityEngine.Object? asset)

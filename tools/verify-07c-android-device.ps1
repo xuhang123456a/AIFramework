@@ -1,8 +1,9 @@
-﻿<#
+<#
 .SYNOPSIS
     07C Android 真机技术风险尖峰自动化验收脚本。
 
 .DESCRIPTION
+    可用 -Serial 指定设备。-CheckDeviceOnly 仅检查连接与设备信息，无需构建产物，不安装 APK。
     使用 adb + 本地回环故障/HTTP 服务器（经 adb reverse 映射），在真实 Android 设备上验证：
       A1  离线首次冷启（jar:file:// 母包锚点 + 6 段热更 DLL + LobbyScene + persistentDataPath File.Replace 权限探针）
           + 内存/启动耗时采样 + 前后台切换（PAUSE/FOCUS）+ 低内存 trim（am send-trim-memory）
@@ -23,7 +24,9 @@ param(
     [string]$Activity = 'com.unity3d.player.UnityPlayerGameActivity',
     [string]$ReportPath = 'artifacts/reports/07C-android-device-report.md',
     [int]$BootTimeoutSeconds = 40,
-    [switch]$SkipInstall
+    [switch]$SkipInstall,
+    [string]$Serial = $env:ANDROID_SERIAL,
+    [switch]$CheckDeviceOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -37,13 +40,50 @@ $metaPath = Join-Path $WorkDirAndroid 'unity\Build\Android-IL2CPP\mother-meta.js
 $patch1Dir = Join-Path $PatchRoot '0.2.1'
 $patch2Dir = Join-Path $PatchRoot '0.2.2'
 
-foreach ($required in @($AdbPath, $apkPath, $metaPath, $patch1Dir, $patch2Dir)) {
+if (-not (Test-Path -LiteralPath $AdbPath -PathType Leaf)) {
+    throw "找不到 adb，请通过 -AdbPath 指定可执行文件：$AdbPath"
+}
+
+function Invoke-Adb {
+    param([string[]]$ArgList, [switch]$AllowNonZero)
+    if ($Serial -and $ArgList[0] -ne 'start-server') {
+        $ArgList = @('-s', $Serial) + $ArgList
+    }
+    $out = & $AdbPath @ArgList 2>&1
+    $code = $LASTEXITCODE
+    if (-not $AllowNonZero -and $code -ne 0) {
+        throw "adb $($ArgList -join ' ') 失败（exit=$code）：$($out -join "`n")"
+    }
+    return [pscustomobject]@{ Code = $code; Lines = @($out | ForEach-Object { $_.ToString() }); Text = (($out | ForEach-Object { $_.ToString() }) -join "`n") }
+}
+
+[void](Invoke-Adb @('start-server'))
+$deviceSerial = ((Invoke-Adb @('get-serialno')).Lines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Last 1).Trim()
+if (-not $deviceSerial -or $deviceSerial -eq 'unknown' -or ($Serial -and $Serial -cne $deviceSerial)) {
+    throw "无法确认目标设备，请检查 adb devices -l 并指定 -Serial。"
+}
+# 安装、日志、反向端口及清理始终指向同一设备。
+$Serial = $deviceSerial
+if ((Invoke-Adb @('get-state')).Text.Trim() -ne 'device') { throw "目标设备未就绪：$Serial" }
+$manufacturer = ((Invoke-Adb @('shell', 'getprop', 'ro.product.manufacturer')).Text).Trim()
+$model = ((Invoke-Adb @('shell', 'getprop', 'ro.product.model')).Text).Trim()
+$androidRelease = ((Invoke-Adb @('shell', 'getprop', 'ro.build.version.release')).Text).Trim()
+$androidSdk = ((Invoke-Adb @('shell', 'getprop', 'ro.build.version.sdk')).Text).Trim()
+$abi = ((Invoke-Adb @('shell', 'getprop', 'ro.product.cpu.abi')).Text).Trim()
+
+Write-Host "[07C] 真机：$manufacturer $model (Android $androidRelease / API $androidSdk / $abi / serial=$deviceSerial)"
+if ($CheckDeviceOnly) { return }
+
+foreach ($required in @($apkPath, $metaPath, $patch1Dir, $patch2Dir)) {
     if (-not (Test-Path -LiteralPath $required)) {
         throw "缺少必需文件或目录：$required"
     }
 }
 
 $motherMeta = Get-Content -LiteralPath $metaPath -Raw | ConvertFrom-Json
+if ((Get-FileHash -LiteralPath $apkPath -Algorithm SHA256).Hash -ine $motherMeta.artifactSha256) {
+    throw 'APK 与母包档案的 SHA-256 不一致。'
+}
 
 # 内嵌本地 TCP 服务器（同时支撑 YooAsset 补丁服务 + 07B HTTP 探针服务）
 $serverSource = @'
@@ -276,30 +316,15 @@ if (-not ('AndroidSpikeServer' -as [type])) {
     Add-Type -TypeDefinition $serverSource -Language CSharp
 }
 
-function Invoke-Adb {
-    param([string[]]$ArgList, [switch]$AllowNonZero)
-    $out = & $AdbPath @ArgList 2>&1
-    $code = $LASTEXITCODE
-    if (-not $AllowNonZero -and $code -ne 0) {
-        throw "adb $($ArgList -join ' ') 失败（exit=$code）：$($out -join "`n")"
-    }
-    return [pscustomobject]@{ Code = $code; Lines = @($out | ForEach-Object { $_.ToString() }); Text = (($out | ForEach-Object { $_.ToString() }) -join "`n") }
-}
-
-[void](Invoke-Adb @('start-server'))
-$deviceSerial = ((Invoke-Adb @('get-serialno')).Lines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Last 1).Trim()
-$manufacturer = ((Invoke-Adb @('shell', 'getprop', 'ro.product.manufacturer')).Text).Trim()
-$model = ((Invoke-Adb @('shell', 'getprop', 'ro.product.model')).Text).Trim()
-$androidRelease = ((Invoke-Adb @('shell', 'getprop', 'ro.build.version.release')).Text).Trim()
-$androidSdk = ((Invoke-Adb @('shell', 'getprop', 'ro.build.version.sdk')).Text).Trim()
-$abi = ((Invoke-Adb @('shell', 'getprop', 'ro.product.cpu.abi')).Text).Trim()
-
-Write-Host "[07C] 真机：$manufacturer $model (Android $androidRelease / API $androidSdk / $abi / serial=$deviceSerial)"
 if (-not $SkipInstall) {
     Write-Host "[07C] 安装 APK：$apkPath"
     [void](Invoke-Adb @('install', '-r', $apkPath))
 }
 
+$installedPath = (Invoke-Adb @('shell', 'pm', 'path', $PackageId)).Text.Trim()
+if ($installedPath -notmatch '^package:(/[^\s]+/base\.apk)$') { throw "无法定位单 APK 安装：$installedPath" }
+$installedHash = (Invoke-Adb @('shell', 'sha256sum', $Matches[1])).Text.Split(' ')[0]
+if ($installedHash -ine $motherMeta.artifactSha256) { throw '设备实际安装包与母包档案不一致。' }
 $deviceFilesRoot = "/sdcard/Android/data/$PackageId/files"
 $deviceBootDir = "$deviceFilesRoot/aifw-boot/v1"
 $deviceArgsFile = "$deviceBootDir/boot-args.txt"
@@ -414,6 +439,7 @@ function Record-Scenario {
     Write-Host "  [$tag] $Id $Name — $Detail"
 }
 
+$ownedPorts = @()
 $patchServer = [AndroidSpikeServer]::new()
 $httpServer = [AndroidSpikeServer]::new()
 $memSample = ''
@@ -421,8 +447,10 @@ $bootLatencySample = ''
 
 try {
     Ensure-AppOwnedBootDir
-    [void](Invoke-Adb @('reverse', 'tcp:18080', "tcp:$($patchServer.Port)"))
-    [void](Invoke-Adb @('reverse', 'tcp:18081', "tcp:$($httpServer.Port)"))
+    [void](Invoke-Adb @('reverse', '--no-rebind', 'tcp:18080', "tcp:$($patchServer.Port)"))
+    $ownedPorts += 'tcp:18080'
+    [void](Invoke-Adb @('reverse', '--no-rebind', 'tcp:18081', "tcp:$($httpServer.Port)"))
+    $ownedPorts += 'tcp:18081'
     Write-Host "[07C] adb reverse 已就绪：18080 → $($patchServer.Port)（补丁站），18081 → $($httpServer.Port)（HTTP 探针站）"
 
     # ---- A0：校验 APK 权限清单（防 HybridCLR 热更层隐藏 ACCESS_NETWORK_STATE） ----
@@ -454,15 +482,19 @@ try {
     Record-Scenario 'A1' '离线冷启 + HybridCLR 6段加载 + LobbyScene + 存储权限/File.Replace' $a1Ok "耗时=$($r1.ElapsedSeconds)s; $hybridLine1; $probeLine1; $storageLine1; probeDirClean=$probeDirClean; $memSample"
 
     # 前后台切换与低内存回调验证（使用 HOME Intent，无需小米 USB 安全调试 INJECT_EVENTS 权限）
+    # 前台注入，避免后台进程暂停后延迟分发。只接受本次标记之后的回调。
+    $marker = "AIFW_TRIM_$pidBefore"
+    [void](Invoke-Adb @('shell', 'log', '-t', 'Unity', $marker))
+    [void](Invoke-Adb @('shell', 'am', 'send-trim-memory', $PackageId, 'RUNNING_LOW'))
+    $lowMemWait = Wait-ForLogPattern -Pattern "(?s)$marker.*\[AIFramework/Lifecycle\] LOW_MEMORY" -TimeoutSeconds 10
+    $lowMemLogged = $lowMemWait.Matched
     [void](Invoke-Adb @('shell', 'am', 'start', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.HOME'))
-    $bgWait = Wait-ForLogPattern -Pattern '\[AIFramework/Lifecycle\] PAUSE paused=True' -TimeoutSeconds 10
-    [void](Invoke-Adb @('shell', 'am', 'send-trim-memory', $PackageId, 'RUNNING_LOW') -AllowNonZero)
-    $lowMemWait = Wait-ForLogPattern -Pattern '\[AIFramework/Lifecycle\] LOW_MEMORY' -TimeoutSeconds 5
+    $pausePattern = "(?s)$marker.*\[AIFramework/Lifecycle\] PAUSE paused=True"
+    $bgWait = Wait-ForLogPattern -Pattern $pausePattern -TimeoutSeconds 10
     [void](Invoke-Adb @('shell', 'am', 'start', '-n', "$PackageId/$Activity"))
-    $fgWait = Wait-ForLogPattern -Pattern '\[AIFramework/Lifecycle\] PAUSE paused=False' -TimeoutSeconds 10
+    $fgWait = Wait-ForLogPattern -Pattern "$pausePattern.*\[AIFramework/Lifecycle\] PAUSE paused=False" -TimeoutSeconds 10
     $pidAfter = ((Invoke-Adb @('shell', 'pidof', $PackageId) -AllowNonZero).Text).Trim()
-    $lowMemLogged = $lowMemWait.Matched -or ($fgWait.Log -match '\[AIFramework/Lifecycle\] LOW_MEMORY')
-    $noCrash = ($fgWait.Log -notmatch 'FATAL EXCEPTION|SIGSEGV|SIGABRT')
+    $noCrash = (($r1.Log + $lowMemWait.Log + $bgWait.Log + $fgWait.Log) -notmatch 'FATAL EXCEPTION|SIGSEGV|SIGABRT')
     $a1LifeOk = $bgWait.Matched -and $fgWait.Matched -and $lowMemLogged -and $noCrash -and (-not [string]::IsNullOrWhiteSpace($pidAfter)) -and ($pidBefore -eq $pidAfter)
     Record-Scenario 'A1-Life' '前后台切换 + 低内存 trim + 进程存活' $a1LifeOk "pausedTrue=$($bgWait.Matched) pausedFalse=$($fgWait.Matched) lowMemoryCallback=$lowMemLogged pid=$pidBefore->$pidAfter noCrash=$noCrash"
 
@@ -515,14 +547,20 @@ try {
     $patchServer.ServeDirectory($patch1Dir)
     Set-DeviceBootArgs '-aifw-play-mode host -aifw-host-url http://127.0.0.1:18080 -aifw-simulate-activation-crash'
     $r4a = Launch-AppAndWait -WaitPattern 'ACTIVATION_FAILED '
-    Start-Sleep -Milliseconds 1200
+    # 在下一次启动的 force-stop 之前确认进程已自行退出。ADB 断连不能算退出。
+    $exitTimer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        Start-Sleep -Milliseconds 300
+        $pidCheck = Invoke-Adb @('shell', 'pidof', $PackageId) -AllowNonZero
+        $exited = $pidCheck.Code -eq 1 -and [string]::IsNullOrWhiteSpace($pidCheck.Text)
+    } while (-not $exited -and $exitTimer.Elapsed.TotalSeconds -lt 10)
     $ledger4a = Read-DeviceLedger
     $pending4a = if ($null -ne $ledger4a -and $null -ne $ledger4a.pending) { $ledger4a.pending.packageVersion } else { '<null>' }
-    $a4aOk = $r4a.Matched -and
+    $a4aOk = $r4a.Matched -and $exited -and
         ($r4a.Log -match 'ACTIVATION_PENDING version=0\.2\.1') -and
         ($r4a.Log -notmatch 'PROBE_READY ') -and
         ($pending4a -ceq '0.2.1')
-    Record-Scenario 'A4a' '激活崩溃后保留 Pending 并退出' $a4aOk "pending=$pending4a"
+    Record-Scenario 'A4a' '激活崩溃后保留 Pending 并退出' $a4aOk "pending=$pending4a exited=$exited"
 
     Write-Host "`n=== A4b：下次冷启动自动隔离 0.2.1 并强制内置（0 HTTP 请求） ==="
     $patchServer.ResetRequests()
@@ -572,8 +610,8 @@ try {
 } finally {
     [void](Invoke-Adb @('shell', 'am', 'force-stop', $PackageId) -AllowNonZero)
     [void](Invoke-Adb @('shell', 'rm', '-f', $deviceArgsFile) -AllowNonZero)
-    [void](Invoke-Adb @('reverse', '--remove', 'tcp:18080') -AllowNonZero)
-    [void](Invoke-Adb @('reverse', '--remove', 'tcp:18081') -AllowNonZero)
+    if ('tcp:18080' -in $ownedPorts) { [void](Invoke-Adb @('reverse', '--remove', 'tcp:18080') -AllowNonZero) }
+    if ('tcp:18081' -in $ownedPorts) { [void](Invoke-Adb @('reverse', '--remove', 'tcp:18081') -AllowNonZero) }
     $patchServer.Dispose()
     $httpServer.Dispose()
 }

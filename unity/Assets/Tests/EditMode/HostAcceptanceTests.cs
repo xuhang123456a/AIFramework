@@ -153,6 +153,11 @@ namespace AIFramework.Tests.EditMode
             // 编辑器预览后端可真实产出提供器；Yoo 包未初始化时必须显式失败且不影响编辑器上下文。
             IUnityAssetProvider provider = editor.CreateUnityAssetProvider();
             Assert.IsNotNull(provider);
+            var canceled = provider.InstantiateAsync("../invalid", null, new System.Threading.CancellationToken(true));
+            Assert.IsTrue(canceled.IsCanceled, "取消应先于资源查找。");
+            var invalid = provider.InstantiateAsync("../invalid");
+            Assert.IsTrue(invalid.IsFaulted);
+            Assert.IsInstanceOf<ArgumentException>(invalid.Exception!.InnerException);
             Assert.AreEqual(0, provider.ActiveHandleCount);
 
             Assert.Throws<InvalidOperationException>(() => yoo.CreateUnityAssetProvider());

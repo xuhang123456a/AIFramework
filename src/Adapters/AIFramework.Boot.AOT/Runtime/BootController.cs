@@ -48,11 +48,12 @@ namespace AIFramework.Boot.AOT
 
             if (string.IsNullOrEmpty(nextScene))
             {
-                Debug.LogWarning(LogPrefix + "nextScene 为空，已停止自动跳转。");
+                await FailStopAsync("nextScene 为空，无法进入业务场景。");
                 return;
             }
 
             _bootCts = new CancellationTokenSource();
+            CancellationToken bootToken = _bootCts.Token;
             bool keepAlive = Application.isPlaying;
             if (keepAlive)
             {
@@ -62,15 +63,15 @@ namespace AIFramework.Boot.AOT
 
             try
             {
-                await RunBootSequenceAsync(_bootCts.Token);
+                await RunBootSequenceAsync(bootToken);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (bootToken.IsCancellationRequested)
             {
                 // 场景销毁触发取消，属于正常生命周期退出。
             }
             catch (Exception exception)
             {
-                Debug.LogError(LogPrefix + "启动流程失败：" + (exception.InnerException ?? exception));
+                await FailStopAsync("启动流程失败：" + exception);
             }
             finally
             {
@@ -109,7 +110,7 @@ namespace AIFramework.Boot.AOT
             }
             catch (Exception lockError) when (lockError is IOException || lockError is UnauthorizedAccessException)
             {
-                Debug.LogError(LogPrefix + "无法获取启动锁，终止本次启动：" + lockError.Message);
+                await FailStopAsync("无法获取启动锁，终止本次启动：" + lockError.Message);
                 return;
             }
 

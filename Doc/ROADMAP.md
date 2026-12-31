@@ -63,13 +63,28 @@ Tag `unity-stable-baseline`（`3fc6c8d`）保留历史 Windows 热更新对照�
 ### 07C Android 技术风险尖峰（已落地）
 
 - **进入条件**：`06B` 热更启动协议就绪（解除原 08 与 11 的逆序依赖）；其中“最小 HTTP 请求联通”验收项等待 `07B` 最小传输实现就绪。
-- **核心任务（已落地）**：固定 Android ARM64 IL2CPP 母包（`motherId=mother-androidarm64-1bcce4c3a65f`，`aotDigest=1BCCE4C3A65F7EBB1717CB43EEA89EDC14DDE56EBAFE7EFE81C957BD05BEB0DE`，APK SHA-256 `ff8c753d2a887506752c870649e2bb3e292dd9af52ce691e5dd52363389c7ebe`，内置版本 `0.2.0`），在真机 **Xiaomi `2407FRK8EC`（Android 17 / API 37 / `arm64-v8a`）** 经 [verify-07c-android-device.ps1](../tools/verify-07c-android-device.ps1) 完成 9/9 真机场景实测：
+- **核心任务（已落地）**：以下为 07C 首轮验收的历史数据，07D 重打母包后以 07D 记录为准。首轮 Android ARM64 IL2CPP 母包（`motherId=mother-androidarm64-1bcce4c3a65f`，`aotDigest=1BCCE4C3A65F7EBB1717CB43EEA89EDC14DDE56EBAFE7EFE81C957BD05BEB0DE`，APK SHA-256 `ff8c753d2a887506752c870649e2bb3e292dd9af52ce691e5dd52363389c7ebe`，内置版本 `0.2.0`），在真机 **Xiaomi `2407FRK8EC`（Android 17 / API 37 / `arm64-v8a`）** 经 [verify-07c-android-device.ps1](../tools/verify-07c-android-device.ps1) 完成 9/9 真机场景实测：
   - `A0` 权限审计：`android.permission.INTERNET` 与 `android.permission.ACCESS_NETWORK_STATE` 均已授予；
   - `A1` 与 `A1-Life`：离线冷启 `3.41s` 进入 `LobbyScene`（`jar:file://` 锚点 + 6 段 HybridCLR 热更 DLL + `STORAGE_PROBE ok=True`），`dumpsys meminfo` 采样 `TOTAL PSS 249,058 KB / Native Heap 21,667 KB`；前后台切换（`PAUSE paused=True/False`）与 `am send-trim-memory RUNNING_LOW` 触发 `Application.lowMemory` 回调且进程存活（PID 不变、零崩溃）；
   - `A2`：YooAsset 远端补丁 `0.2.1` 下载激活，并经 `adb reverse` 实测 `07B` `UnityWebRequestRawTransport` + `GovernedHttpTransport`（503 退避重试复用同一 `Idempotency-Key` 与 `X-Correlation-Id`、流式 `BoundedDownloadHandler` 在 ARM64 HybridCLR 下拦截超限响应返回 `ResponseTooLarge` 且 0 字节、敏感 `Authorization` 头在 `07A` 诊断链中完全脱敏）；
   - `A3` 与 `A4a`～`A4d`：远端 503 自动回退内置 `0.2.0`；激活崩溃留存 `Pending` → 下次冷启动 0 HTTP 强制内置并隔离 `0.2.1` → 再次启动命中 `QUARANTINED_SKIP`（0 `.bundle` 下载）→ 发版 `0.2.2` 解除停更并完成 Android 文件系统多次 `File.Replace` 账本替换。
 - **真机暴露并回修的底座缺陷**：首轮真机实测暴露 `Application.internetReachability` 仅存在于热更程序集 `AIFramework.Adapters.Unity.dll` 时，Unity Android 清单生成器不会注入 `ACCESS_NETWORK_STATE` 权限，导致真机联网状态下 `UnityConnectivityProbe` 恒判 `Offline`。已在 `Boot.AOT` 的 [BootController](../src/Adapters/AIFramework.Boot.AOT/Runtime/BootController.cs) 冷启动路径显式读取 `Application.internetReachability`（自动触发权限声明），并在 `A0` 权限审计中固化防回归；本次 AOT 改动已同步重打 Android 母包与补丁并复测全绿。
 - **退出证据**：真机自动化验收脚本 [verify-07c-android-device.ps1](../tools/verify-07c-android-device.ps1)（9/9 PASS）与完整运行报告（本机落盘 `artifacts/reports/07C-android-device-report.md`，`artifacts/` 默认不入库）。
+
+### 07D 底座正式收口（已完成）
+
+- 已审查启动和激活失败路径。启动锁不可用、自动启动目标为空或启动异常未被恢复时，Player 记录 `BOOT_ABORT` 并退出。正常生命周期取消仍允许结束启动任务。
+- 重打 Windows64 和 Android ARM64 母包。Windows 离线场景先模拟锁文件不可创建，检查退出码后再正常启动。Android 验收核对母包档案、本地 APK 和设备安装包的 SHA-256，并在 A4a 检查进程自行退出。
+- 两路独立复审提出的扩展风险留到 08 验证，包括每个宿主只有一个活动会话，以及玩法专属载荷在运行期才检查类型。暂不扩大公共契约。
+
+#### 07D 复测记录
+
+基线为 `unity-only` 的 `91981db` 加本次收口变更。使用 Unity 6000.3.21f1，内置版本 `0.2.0`，配套补丁 `0.2.1` 和 `0.2.2`。原始报告在本机 `artifacts/reports/`，不入库。
+
+- `pwsh tools/verify-06b-patch-matrix.ps1 -ReportPath artifacts/reports/07D-matrix.md` 验证两端母包与补丁，Windows64 10/10 通过，锁故障退出码 1。Windows 的 GameAssembly.dll SHA-256 为 `F4390E2D364E82E8E68EC739463A1E13842303AEC76060BB843589DF86134CE5`。
+- Android 另用 `build-player.ps1 -Target Android -YooPatch -PackageVersion 0.2.2` 在同一副本导出第二版补丁。母包 `mother-androidarm64-c0b0e6f0f770`，APK SHA-256 为 `f715d62c0c643f3121c9c9e8755ff986fd70f144cb4549cd76c25cbfd29ce49c`。
+- Xiaomi 2407FRK8EC，Android 17。首轮后台注入未观察到低内存回调。改为前台注入并按日志标记验证回调及后续暂停、恢复顺序，`verify-07c-android-device.ps1 -SkipInstall` 连续两轮 9/9 通过（`07D-android.md`、`07D-repeat.md`）。未证明后台注入必然触发回调，未覆盖多机型。
+- `pwsh tools/verify-all.ps1 -Unity` 覆盖离线测试、场景生成、EditMode 和 PlayMode。编辑器预览实例化已补取消和非法资源键反例。
 
 ### 底座冻结门禁（轨 1 已达成）
 
