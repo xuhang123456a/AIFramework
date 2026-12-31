@@ -61,7 +61,24 @@ namespace AIFramework.Adapters.Unity
 
             THandler created = _install(context);
             _instance = created;
-            _onInstalled?.Invoke(created);
+            try
+            {
+                _onInstalled?.Invoke(created);
+            }
+            catch (Exception error)
+            {
+                _instance = null;
+                try
+                {
+                    _uninstall?.Invoke(created);
+                }
+                catch (Exception cleanupError)
+                {
+                    error.Data["OptionalFeatureModule.CleanupFailure"] = cleanupError;
+                }
+
+                throw;
+            }
         }
 
         /// <inheritdoc />

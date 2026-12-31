@@ -29,7 +29,7 @@ namespace AIFramework.Adapters.Console
             }
 
             IGameplaySession session = host.Begin(
-                new GameplayCartridgeId("MineSweeper"),
+                GameplayCartridgeId.MineSweeper,
                 new GameplayInitData(levelId: 1, randomSeed: 20261120, unitCount: 0));
             var view = (IMineSweeperReadView)session;
             var input = (IMineSweeperInput)session;

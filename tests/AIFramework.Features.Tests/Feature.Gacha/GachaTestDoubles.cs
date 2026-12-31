@@ -332,6 +332,32 @@ namespace AIFramework.Features.Tests.Gacha
     }
 
     /// <summary>
+    /// 背包事务桩：记录已提交的 <see cref="OperationId"/> 实现幂等去重，不落盘。
+    /// 命令与提交回调按真实事务顺序同步执行。
+    /// </summary>
+    internal sealed class GachaTransactionStub : IInventoryTransaction
+    {
+        private readonly HashSet<string> _receipts = new HashSet<string>(StringComparer.Ordinal);
+
+        public bool Execute(OperationId operationId, Action commands, Action committed)
+        {
+            if (operationId.IsDefined && _receipts.Contains(operationId.Value!))
+            {
+                return false;
+            }
+
+            commands();
+            if (operationId.IsDefined)
+            {
+                _receipts.Add(operationId.Value!);
+            }
+
+            committed();
+            return true;
+        }
+    }
+
+    /// <summary>
     /// 本切片测试夹具：真实 <see cref="CqeBus"/> + 私有桩端口 + 真实 <see cref="GachaHandler"/>。
     /// 装配顺序与线上一致：先挂钱包/背包处理器，再注册切片自身。
     /// </summary>
@@ -392,7 +418,7 @@ namespace AIFramework.Features.Tests.Gacha
                 configureBus(bus);
             }
 
-            GachaHandler handler = new GachaHandler(bus, random, loader);
+            GachaHandler handler = new GachaHandler(bus, random, loader, new GachaTransactionStub());
             handler.Register(bus);
             return new GachaHarness(bus, handler, inventory, messages);
         }

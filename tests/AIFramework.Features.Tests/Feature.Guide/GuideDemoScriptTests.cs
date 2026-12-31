@@ -265,6 +265,16 @@ namespace AIFramework.Features.Tests.Guide
             {
             }
 
+            public void UnregisterCommandHandler<TCommand>()
+                where TCommand : struct, ICommand
+            {
+            }
+
+            public void UnregisterQueryHandler<TQuery, TResult>()
+                where TQuery : struct, IQuery<TResult>
+            {
+            }
+
             public void Subscribe<TEvent>(IEventHandler<TEvent> handler)
                 where TEvent : struct, IEvent
             {

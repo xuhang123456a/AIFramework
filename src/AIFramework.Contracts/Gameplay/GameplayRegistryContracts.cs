@@ -5,11 +5,14 @@ using System.Collections.Generic;
 namespace AIFramework.Contracts.Gameplay
 {
     /// <summary>
-    /// 开放式玩法卡带标识：替代封闭枚举 <see cref="GameplayKernelType"/> 的扩展入口。
-    /// 新增玩法只需注册新 ID，无需修改 <c>Contracts</c> 或核心工厂枚举。
+    /// 开放式玩法卡带标识：新增玩法只需注册新 ID，无需修改 <c>Contracts</c> 或核心宿主。
     /// </summary>
     public readonly struct GameplayCartridgeId : IEquatable<GameplayCartridgeId>
     {
+        public static readonly GameplayCartridgeId Turn = new GameplayCartridgeId("Turn");
+        public static readonly GameplayCartridgeId Realtime = new GameplayCartridgeId("Realtime");
+        public static readonly GameplayCartridgeId MineSweeper = new GameplayCartridgeId("MineSweeper");
+
         private readonly string? _value;
 
         public GameplayCartridgeId(string value)
@@ -32,25 +35,6 @@ namespace AIFramework.Contracts.Gameplay
         public bool IsValid
         {
             get { return !string.IsNullOrEmpty(_value); }
-        }
-
-        /// <summary>将旧版 <see cref="GameplayKernelType"/> 映射为对应的开放式卡带标识。</summary>
-        public static GameplayCartridgeId FromKernelType(GameplayKernelType type)
-        {
-            return new GameplayCartridgeId(type.ToString());
-        }
-
-        /// <summary>尝试将当前标识解析为旧版 <see cref="GameplayKernelType"/>（用于向后兼容旧工厂）。</summary>
-        public bool TryToKernelType(out GameplayKernelType kernelType)
-        {
-            if (!IsValid)
-            {
-                kernelType = default;
-                return false;
-            }
-
-            return Enum.TryParse(Value, ignoreCase: false, out kernelType)
-                && Enum.IsDefined(typeof(GameplayKernelType), kernelType);
         }
 
         public bool Equals(GameplayCartridgeId other)
@@ -92,7 +76,8 @@ namespace AIFramework.Contracts.Gameplay
         public GameplaySessionRequest(
             GameplayCartridgeId cartridgeId,
             in GameplayInitData init,
-            object? payload = null)
+            object? payload = null,
+            GameSessionId sessionId = default)
         {
             if (!cartridgeId.IsValid)
             {
@@ -102,6 +87,7 @@ namespace AIFramework.Contracts.Gameplay
             CartridgeId = cartridgeId;
             Init = init;
             Payload = payload;
+            SessionId = sessionId;
         }
 
         /// <summary>目标卡带标识。</summary>
@@ -112,6 +98,9 @@ namespace AIFramework.Contracts.Gameplay
 
         /// <summary>可选的卡带专属负载对象（无负载时为 <c>null</c>）。</summary>
         public object? Payload { get; }
+
+        /// <summary>会话身份；<see cref="GameSessionId.None"/> 表示由宿主分配。</summary>
+        public GameSessionId SessionId { get; }
     }
 
     /// <summary>按开局请求创建会话实例的工厂委托。</summary>

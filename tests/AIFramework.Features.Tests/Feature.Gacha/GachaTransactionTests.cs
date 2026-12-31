@@ -140,12 +140,13 @@ namespace AIFramework.Features.Tests.Gacha
             SequenceRandomSource random = new SequenceRandomSource(0);
             TransactionHarness harness = TransactionHarness.Create(
                 500, random, (_, _) => persistCalls++, log);
+            OperationId operationId = new OperationId("gacha:op-1");
 
-            Assert.True(harness.Handler.TryDraw(1, "gacha:op-1"));
+            Assert.True(harness.Handler.TryDraw(1, operationId));
             int eventCount = log.Entries.Count;
             int randomCalls = random.CallCount;
 
-            Assert.False(harness.Handler.TryDraw(1, "gacha:op-1"));
+            Assert.False(harness.Handler.TryDraw(1, operationId));
 
             Assert.Equal(1, persistCalls);
             Assert.Equal(400, harness.Inventory.GetCount(MetaItemIds.Gold));
@@ -157,16 +158,68 @@ namespace AIFramework.Features.Tests.Gacha
         }
 
         [Fact]
-        public void TryDraw_WithoutTransactionOrWithBlankId_Throws()
+        public void Constructor_WithNullTransaction_ThrowsArgumentNullException()
+        {
+            ArgumentNullException error = Assert.Throws<ArgumentNullException>(() =>
+                new GachaHandler(
+                    new CqeBus(),
+                    new SequenceRandomSource(0),
+                    GachaFixture.DefaultLoader(),
+                    null!));
+            Assert.Equal("transaction", error.ParamName);
+        }
+
+        [Fact]
+        public void TryDraw_WithUndefinedOrBlankOperationId_Throws()
         {
             CqeBus bus = new CqeBus();
             var inventory = new InventoryHandler();
             inventory.Seed(MetaItemIds.Gold, 500);
             inventory.Register(bus);
-            var handler = new GachaHandler(bus, new SequenceRandomSource(0), GachaFixture.DefaultLoader());
+            var handler = new GachaHandler(
+                bus,
+                new SequenceRandomSource(0, 0),
+                GachaFixture.DefaultLoader(),
+                inventory);
 
-            Assert.Throws<InvalidOperationException>(() => handler.TryDraw(1, "gacha:op-1"));
-            Assert.Throws<ArgumentException>(() => handler.TryDraw(1, "   "));
+            Assert.Throws<ArgumentException>(() => handler.TryDraw(1, OperationId.None));
+            Assert.Throws<ArgumentException>(() => new OperationId("   "));
+            Assert.Throws<ArgumentException>(() => new OperationId(string.Empty));
+            Assert.True(handler.TryDraw(1, new OperationId("gacha:op-1")));
+            Assert.Equal(400, inventory.GetCount(MetaItemIds.Gold));
+        }
+
+        [Fact]
+        public void DrawCommand_WithRepeatedOperationId_PersistsOnceAndDifferentIdExecutes()
+        {
+            EventLog log = new EventLog();
+            int persistCalls = 0;
+            SequenceRandomSource random = new SequenceRandomSource(0, 0);
+            TransactionHarness harness = TransactionHarness.Create(
+                500, random, (_, _) => persistCalls++, log);
+            OperationId operationId = new OperationId("gacha:cmd-1");
+
+            harness.Bus.Send(new DrawGachaCommand(1, operationId));
+            int eventCount = log.Entries.Count;
+            int randomCalls = random.CallCount;
+
+            harness.Bus.Send(new DrawGachaCommand(1, operationId));
+
+            Assert.Equal(1, persistCalls);
+            Assert.Equal(400, harness.Inventory.GetCount(MetaItemIds.Gold));
+            Assert.Equal(1, harness.Inventory.GetCount(CommonItemId));
+            Assert.Equal(eventCount, log.Entries.Count);
+            Assert.Equal(randomCalls, random.CallCount);
+            Assert.Equal(1, harness.Handler.PityCounter);
+
+            harness.Bus.Send(new DrawGachaCommand(1, new OperationId("gacha:cmd-2")));
+
+            Assert.Equal(2, persistCalls);
+            Assert.Equal(300, harness.Inventory.GetCount(MetaItemIds.Gold));
+            Assert.Equal(2, harness.Inventory.GetCount(CommonItemId));
+            Assert.Equal(6, log.Entries.Count);
+            Assert.Equal(2, random.CallCount);
+            Assert.Equal(2, harness.Handler.PityCounter);
         }
 
         private sealed class EventLog :
@@ -223,7 +276,7 @@ namespace AIFramework.Features.Tests.Gacha
                 bus.Subscribe<ItemChangeRejectedEvent>(log);
                 bus.Subscribe<GachaDrawnEvent>(log);
 
-                var handler = new GachaHandler(bus, random, GachaFixture.DefaultLoader(), inventory.ExecuteBatch);
+                var handler = new GachaHandler(bus, random, GachaFixture.DefaultLoader(), inventory);
                 handler.Register(bus);
                 return new TransactionHarness(bus, inventory, handler);
             }

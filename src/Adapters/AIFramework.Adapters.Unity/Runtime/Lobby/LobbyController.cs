@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using AIFramework.Contracts.Gameplay;
+using AIFramework.Contracts.Meta;
 using AIFramework.Adapters.Unity.Localization;
 using AIFramework.Contracts.Numerics;
 using AIFramework.Features.DailySignIn;
@@ -193,7 +194,7 @@ namespace AIFramework.Adapters.Unity.Lobby
             }
 
             var init = new GameplayInitData(1, 20261120, 2);
-            using var lease = host.Sessions.BeginOwned(GameplayKernelType.Realtime, in init);
+            using var lease = host.Sessions.BeginOwned(GameplayCartridgeId.Realtime, in init);
             IGameplaySession session = lease.Session;
 
             IRealtimeSandbox? sandbox = session as IRealtimeSandbox;
@@ -206,14 +207,23 @@ namespace AIFramework.Adapters.Unity.Lobby
             }
 
             int frames = 0;
+            float fixedDeltaSeconds = session is IGameplayStepContract stepContract
+                && stepContract.StepMode == GameplayStepMode.Fixed
+                ? stepContract.FixedDeltaSeconds
+                : 0f;
             while (!session.IsFinished && frames < 1200)
             {
-                session.Step(1f / 60f);
+                session.Step(fixedDeltaSeconds);
                 frames++;
             }
 
             GameplayResult result = lease.EndAndCollect();
-            host.SettleRealtime(1, result.IsVictory, null, "lobby:" + Guid.NewGuid().ToString("N"));
+            host.SettleRealtime(
+                result.SessionId,
+                1,
+                result.IsVictory,
+                null,
+                new OperationId("lobby:" + Guid.NewGuid().ToString("N")));
 
             RefreshAll();
             SetStatus("战斗结束：帧=" + frames + " 胜负=" + result.IsVictory + " 反射="

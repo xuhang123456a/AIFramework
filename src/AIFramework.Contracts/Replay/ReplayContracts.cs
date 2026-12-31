@@ -52,7 +52,7 @@ namespace AIFramework.Contracts.Replay
             FrameCount = frameCount;
         }
 
-        /// <summary>内核类型码，取值见 <c>GameplayKernelType</c>。</summary>
+        /// <summary>内核类型码（0=回合/离散，1=实时）。</summary>
         public int KernelType { get; }
 
         /// <summary>关卡编号。</summary>

@@ -198,7 +198,7 @@ namespace AIFramework.Adapters.Console.E2e
                     () =>
                     {
                         var init = new GameplayInitData(1, 20261120, 3);
-                        IGameplaySession battleSession = host.Begin(GameplayKernelType.Turn, in init);
+                        IGameplaySession battleSession = host.Begin(GameplayCartridgeId.Turn, in init);
 
                         int steps = 0;
                         while (!battleSession.IsFinished && steps < BattleStepLimit)
@@ -210,7 +210,7 @@ namespace AIFramework.Adapters.Console.E2e
                         battle = host.EndAndCollect();
                     },
                     () => battle != null
-                        && battle.KernelType == GameplayKernelType.Turn
+                        && battle.CartridgeId == GameplayCartridgeId.Turn
                         && battle.IsVictory
                         && battle.StepCount > 0),
 
@@ -222,13 +222,13 @@ namespace AIFramework.Adapters.Console.E2e
                         goldBeforeSettlement = inventory.GetCount(ConsoleIapService.GoldItemId);
                         settlementDelta = 0;
 
-                        if (battle == null)
+                        if (battle == null || !battle.TryGetDetail(out CombatOutcome outcome))
                         {
                             // 上游战斗失败时（非停止模式）没有结算可发：保持增量 0，由断言报失败。
                             return;
                         }
 
-                        IReadOnlyList<LootItem> loots = battle.Loots;
+                        IReadOnlyList<LootItem> loots = outcome.Loots;
                         for (int i = 0; i < loots.Count; i++)
                         {
                             LootItem loot = loots[i];

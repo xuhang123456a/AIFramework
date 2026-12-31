@@ -335,6 +335,18 @@ namespace AIFramework.Features.Tests.ReplayBrowser
                 _queryHandlers[typeof(TQuery)] = handler;
             }
 
+            public void UnregisterCommandHandler<TCommand>()
+                where TCommand : struct, ICommand
+            {
+                _commandHandlers.Remove(typeof(TCommand));
+            }
+
+            public void UnregisterQueryHandler<TQuery, TResult>()
+                where TQuery : struct, IQuery<TResult>
+            {
+                _queryHandlers.Remove(typeof(TQuery));
+            }
+
             public void Subscribe<TEvent>(IEventHandler<TEvent> handler)
                 where TEvent : struct, IEvent
             {

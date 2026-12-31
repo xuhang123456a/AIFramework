@@ -360,6 +360,16 @@ namespace AIFramework.Core.Tests.Services
                 where TQuery : struct, IQuery<TResult>
             {
             }
+
+            public void UnregisterCommandHandler<TCommand>()
+                where TCommand : struct, ICommand
+            {
+            }
+
+            public void UnregisterQueryHandler<TQuery, TResult>()
+                where TQuery : struct, IQuery<TResult>
+            {
+            }
         }
 
         private sealed class ThrowingBus : ICqeBus
@@ -398,6 +408,16 @@ namespace AIFramework.Core.Tests.Services
             }
 
             public void RegisterQueryHandler<TQuery, TResult>(IQueryHandler<TQuery, TResult> handler)
+                where TQuery : struct, IQuery<TResult>
+            {
+            }
+
+            public void UnregisterCommandHandler<TCommand>()
+                where TCommand : struct, ICommand
+            {
+            }
+
+            public void UnregisterQueryHandler<TQuery, TResult>()
                 where TQuery : struct, IQuery<TResult>
             {
             }

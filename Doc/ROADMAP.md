@@ -26,9 +26,9 @@ Tag `unity-stable-baseline`（`3fc6c8d`）保留历史 Windows 热更新对照�
 
 - **进入条件**：阶段 0 文档真源收口完成；改动 `Contracts` 前先单开契约评审确认。
 - **核心任务（直接重构，不做兼容）**：
-  1. **拆清通用适配原语与 Demo 应用组合根**：将 `AIFrameworkUnityHost` 中的通用底座能力与 `AIFrameworkDemo` 业务装配、竞技场结算编排、本地假服务默认值和手写 `*Hud` 分离，确保新项目可以零 Demo 依赖启动最小场景；消除 `UnityAssetRuntime` 可变静态全局开关，改为宿主注入上下文；补资源作用域账本与 `FrameworkModuleHost` 可选模块安装失败的副作用回滚或无副作用约束。
-  2. **重构公共契约去战斗绑定**：解耦通用会话接口与战斗结果（不再强迫非战斗品类通过 `GameplayKernelType` 或 `GameplayResult` 伪造 `RemainingUnits`/`Loots`）；明确固定步长与可变步长的内核边界；为会话、世界和结算事件引入作用域标识，避免多世界事件串扰；将事务提交与幂等编号（`operationId`）正式纳入契约。
-  3. **封口 AI 友好守卫与局部快反馈**：修正 `verify-slice.ps1` 将本切片注册 JSON 误判为全仓及 `Unknown` 全局放大的问题；扩充 `AIF003` 覆盖 `DateTimeOffset.Now/UtcNow`、`DateTime.Today`、`Environment.TickCount`、`Guid.NewGuid()`、`Stopwatch`、`Random.Shared`；封口 `slice.json` 归属检查；补齐 `CONTRACT.md` 结构/漂移、最低反例底线与禁止无理由 `Skip` 的自动化守卫；补齐 `slicetool` 回归测试与文档命令/链接校验；明确双宿主注册边界。
+  1. **拆清通用适配原语与 Demo 应用组合根（`06A-3` 进行中）**：将 `AIFrameworkUnityHost` 中的通用底座能力与 `AIFrameworkDemo` 业务装配、竞技场结算编排、本地假服务默认值和手写 `*Hud` 分离，确保新项目可以零 Demo 依赖启动最小场景；消除 `UnityAssetRuntime` 可变静态全局开关，改为宿主注入上下文；补资源作用域账本。（注：`FrameworkModuleHost` 安装失败作用域回滚已在 `06A-2` 落地。）
+  2. **重构公共契约去战斗绑定（`06A-2` 已落地）**：移除 `GameplayKernelType`/`IGameplayKernelFactory`，解耦通用 `GameplayResult` 与可选 `CombatOutcome`；新增 `IGameplayStepContract` 并由 `BattleWorld` 在边界锁定固定步长；引入确定性 `GameSessionId` 作用域标识透传至 `Lease`/`GameplayResult`/`GameFinishedEvent`；将 `OperationId` 与 `IInventoryTransaction` 正式纳入 `Contracts`。
+  3. **封口 AI 友好守卫与局部快反馈（`06A-1` 已落地）**：修正 `verify-slice.ps1` 扩圈与 `Unknown` 范围；扩充 `AIF003` 全量覆盖非确定性 API；封口 `slice.json` 归属检查；补齐 `CONTRACT.md` 结构、最低用例底线、禁 `Skip`/恒真断言、组合根手写重复安装拦截与 `MarkdownLinks` 断链守卫。
 - **退出证据**：最小无 Demo 场景启动测试通过；重构后全部纯逻辑、架构、EditMode/PlayMode 测试零错误零警告；上述守卫均有正反例测试锁定。
 - **可推翻条件**：若契约评审确认某项重构会引发过高非预期返工，经开发者确认后拆分为 `06A-1`（宿主/守卫）与 `06A-2`（Contracts 重构）。
 

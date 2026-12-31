@@ -166,6 +166,36 @@ namespace AIFramework.Core.Cqe
         }
 
         /// <inheritdoc />
+        public void UnregisterCommandHandler<TCommand>()
+            where TCommand : struct, ICommand
+        {
+            int slot = MessageTypeId<TCommand>.Id;
+            object?[] slots = _commandSlots;
+            if (slot >= slots.Length || slots[slot] == null)
+            {
+                return;
+            }
+
+            slots[slot] = null;
+            _commandHandlerCount--;
+        }
+
+        /// <inheritdoc />
+        public void UnregisterQueryHandler<TQuery, TResult>()
+            where TQuery : struct, IQuery<TResult>
+        {
+            int slot = MessageTypeId<TQuery>.Id;
+            object?[] slots = _querySlots;
+            if (slot >= slots.Length || slots[slot] == null)
+            {
+                return;
+            }
+
+            slots[slot] = null;
+            _queryHandlerCount--;
+        }
+
+        /// <inheritdoc />
         /// <remarks>
         /// 同一事件类型允许任意多个订阅者；<b>重复订阅同一个 handler 实例被允许</b>，
         /// 每次订阅都会在广播时按注册顺序各自回调一次（不去重、不合并）。

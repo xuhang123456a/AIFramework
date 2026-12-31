@@ -12,7 +12,7 @@ namespace AIFramework.Adapters.Console
     /// 装配层的内核工厂：基于开放式 <see cref="GameplayCartridgeRegistry"/> 注册全部内置卡带，
     /// 支持外部动态追加新玩法，不再通过封闭枚举与硬编码分支扩展。
     /// </summary>
-    public sealed partial class DemoKernelFactory : IGameplayKernelFactory, IGameplayCartridgeRegistry
+    public sealed partial class DemoKernelFactory : IGameplayCartridgeRegistry
     {
         private readonly ISpatialQuery? _spatial;
         private readonly IReadOnlyList<ISkillInteractionPhase> _phases;
@@ -72,12 +72,6 @@ namespace AIFramework.Adapters.Console
         public IGameplaySession Create(in GameplaySessionRequest request)
         {
             return _registry.Create(in request);
-        }
-
-        /// <inheritdoc />
-        public IGameplaySession Create(GameplayKernelType type, in GameplayInitData init)
-        {
-            return _registry.Create(type, in init);
         }
     }
 }

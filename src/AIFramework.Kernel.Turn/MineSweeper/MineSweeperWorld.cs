@@ -42,9 +42,7 @@ namespace AIFramework.Kernel.Turn.MineSweeper
     /// 扫雷沙盒（卡带 <c>MineSweeper</c>）：Kernel.Turn 的又一套内容，
     /// 验证"网格 + 一次性生成 + 洪水填充 + 能量掉落"这类玩法同样能挂进回合进出门。
     /// <para>
-    /// <b>为什么复用 Turn 卡带</b>：对主板而言扫雷只是"另一个会话"——进门拿
-    /// <see cref="GameplayInitData.LevelId"/> 与配置，出门交 <see cref="GameplayResult"/>。
-    /// 新增 <c>GameplayKernelType</c> 枚举值会逼装配层与存档协议同步扩容，收益为零。
+    /// 扫雷与回合内核同在 <c>Kernel.Turn</c> 程序集，但使用独立卡带 ID 并只输出通用会话结果。
     /// </para>
     /// <para>
     /// <b>核心规则（对齐线上原版，非"一击必杀"）</b>：
@@ -63,7 +61,11 @@ namespace AIFramework.Kernel.Turn.MineSweeper
     /// 随机源为内核私有的 xorshift32，不依赖宿主 <c>System.Random</c> 的实现差异。
     /// </para>
     /// </summary>
-    public sealed class MineSweeperWorld : ITimedGameplaySession, IMineSweeperReadView, IMineSweeperInput
+    public sealed class MineSweeperWorld
+        : ITimedGameplaySession,
+          IGameplayStepContract,
+          IMineSweeperReadView,
+          IMineSweeperInput
     {
         /// <summary>手动翻开一格的得分。</summary>
         private const int ScoreRevealManual = 10;
@@ -83,18 +85,14 @@ namespace AIFramework.Kernel.Turn.MineSweeper
         /// <summary>道具 A 十字臂长（含中心共 5 格）。</summary>
         private const int ScanArmLength = 1;
 
-        /// <summary>通关战利品模板 ID。</summary>
-        private const int VictoryLootItemId = 1007;
-
-        /// <summary>通关战利品数量。</summary>
-        private const int VictoryLootCount = 1;
-
         private readonly int _rows;
         private readonly int _cols;
         private readonly int _mineCount;
         private readonly int _safeZoneSize;
         private readonly int _seed;
         private readonly int _levelId;
+        private readonly GameSessionId _sessionId;
+        private readonly GameplayCartridgeId _cartridgeId;
 
         /// <summary>能量阈值：由开局负载指定（原版在 Bootstrap 上可调，默认 20）。</summary>
         private readonly int _energyThreshold;
@@ -135,20 +133,23 @@ namespace AIFramework.Kernel.Turn.MineSweeper
         /// <summary>本次操作实际记录的掉落数量。</summary>
         private int _lastDropCount;
 
-        public MineSweeperWorld(in GameplayInitData init)
-            : this(in init, null)
-        {
-        }
-
         /// <summary>
         /// 带开局负载的构造：棋盘尺寸、雷数、安全区、种子由 <see cref="MineSweeperSetupPayload"/> 指定。
         /// </summary>
         /// <param name="init">会话初始化数据；<c>RandomSeed</c> 在负载未给种子时作为兜底。</param>
         /// <param name="setup">开局负载；<c>null</c> 时用默认 14×14 / 45 雷 / 安全区 6。</param>
+        /// <param name="sessionId">会话身份；默认由上层决定，结果为 <see cref="GameSessionId.None"/>。</param>
+        /// <param name="cartridgeId">卡带标识；未提供时使用 <see cref="GameplayCartridgeId.MineSweeper"/>。</param>
         /// <exception cref="ArgumentOutOfRangeException">棋盘参数非法（尺寸非正、雷数越界、安全区过大）。</exception>
-        public MineSweeperWorld(in GameplayInitData init, MineSweeperSetupPayload? setup)
+        public MineSweeperWorld(
+            in GameplayInitData init,
+            MineSweeperSetupPayload? setup = null,
+            GameSessionId sessionId = default,
+            GameplayCartridgeId cartridgeId = default)
         {
             _levelId = init.LevelId;
+            _sessionId = sessionId;
+            _cartridgeId = cartridgeId.IsValid ? cartridgeId : GameplayCartridgeId.MineSweeper;
 
             int rows = setup?.Rows ?? MineSweeperSetupPayload.DefaultRows;
             int cols = setup?.Cols ?? MineSweeperSetupPayload.DefaultCols;
@@ -818,6 +819,26 @@ namespace AIFramework.Kernel.Turn.MineSweeper
             set { _isPaused = value; }
         }
 
+        public GameplayStepMode StepMode
+        {
+            get { return GameplayStepMode.Variable; }
+        }
+
+        public float FixedDeltaSeconds
+        {
+            get { return 0f; }
+        }
+
+        public GameSessionId SessionId
+        {
+            get { return _sessionId; }
+        }
+
+        public GameplayCartridgeId CartridgeId
+        {
+            get { return _cartridgeId; }
+        }
+
         /// <inheritdoc />
         public void Step(float deltaSeconds)
         {
@@ -860,18 +881,7 @@ namespace AIFramework.Kernel.Turn.MineSweeper
 
             _resultCollected = true;
 
-            bool isVictory = _cleared;
-            IReadOnlyList<LootItem> loots = isVictory
-                ? new[] { new LootItem(VictoryLootItemId, VictoryLootCount) }
-                : Array.Empty<LootItem>();
-
-            return new GameplayResult(
-                GameplayKernelType.Turn,
-                isVictory,
-                _stepCount,
-                isVictory ? 1 : 0,
-                Array.Empty<GameplayTag>(),
-                loots);
+            return new GameplayResult(_sessionId, _cartridgeId, _cleared, _stepCount);
         }
 
         private void ResetState()

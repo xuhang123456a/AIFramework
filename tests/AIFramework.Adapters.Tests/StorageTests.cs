@@ -38,9 +38,9 @@ namespace AIFramework.Adapters.Tests
             var ledger = Open(checkpoint);
             Assert.Equal(1000, ledger.GetCount(MetaItemIds.Gold));
             var purchase = new ExchangeItemsCommand(MetaItemIds.Gold, 100, 2001, 1, 1);
-            ledger.ExecuteBatch("purchase:1", () => ledger.Handle(purchase), () => { });
+            ledger.Execute(new OperationId("purchase:1"), () => ledger.Handle(purchase), () => { });
             var restarted = Open(checkpoint);
-            restarted.ExecuteBatch("purchase:1", () => throw new Exception("重复交易"), () => throw new Exception("重复发奖"));
+            restarted.Execute(new OperationId("purchase:1"), () => throw new Exception("重复交易"), () => throw new Exception("重复发奖"));
             Assert.Equal(900, restarted.GetCount(MetaItemIds.Gold));
             Assert.Equal(1, restarted.GetCount(2001));
             restarted.Handle(new ConsumeItemCommand(MetaItemIds.Gold, 900, 1));

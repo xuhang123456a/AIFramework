@@ -244,7 +244,7 @@ namespace AIFramework.Adapters.Unity.Battle
             var setup = new MineSweeperSetupPayload(
                 rows, cols, targetMines, safeZoneSize, actualSeed, energyThreshold, TimeLimitSeconds);
             var request = new GameplaySessionRequest(
-                new GameplayCartridgeId("MineSweeper"),
+                GameplayCartridgeId.MineSweeper,
                 new GameplayInitData(1, actualSeed, 1),
                 setup);
 
@@ -502,7 +502,10 @@ namespace AIFramework.Adapters.Unity.Battle
             gamestatus = 2;
             var settlement = new MineSweeperSettlement(_view.IsCleared, _view.ExplodedCount, _view.Score,
                 _timedSession.RemainingSeconds, _view.Energy, _view.EnergyThreshold, _view.ItemACount, _view.ItemBCount);
-            if (!isReplay) settlement.NotifyOnce(win => _host!.PublishGameFinished(GameplayKernelType.Turn, 1, win));
+            GameSessionId sessionId = _lease?.SessionId ?? GameSessionId.None;
+            if (!isReplay)
+                settlement.NotifyOnce(win =>
+                    _host!.PublishGameFinished(sessionId, GameplayCartridgeId.MineSweeper, 1, win));
             StartCoroutine(settlement.Victory ? CoWinSequence(settlement) : CoTimeoutSequence(settlement));
         }
 

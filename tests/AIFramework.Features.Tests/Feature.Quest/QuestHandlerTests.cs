@@ -73,6 +73,52 @@ namespace AIFramework.Features.Tests.Quest
         }
 
         [Fact]
+        public void GameFinished_WithSameValidSessionId_DoesNotCountTwice()
+        {
+            QuestHarness harness = QuestHarness.Create(QuestTableStub.WithRows(
+                new QuestRowSpec(6051, 3, 3351, 5)));
+            GameSessionId sessionId = new GameSessionId(42);
+
+            harness.FinishGame(sessionId);
+            harness.FinishGame(sessionId);
+
+            Assert.Equal(1, harness.Handler.GetState(6051).Progress);
+            Assert.Single(harness.MessagesOf<QuestProgressedEvent>());
+            Assert.Single(harness.MessagesOf<RedDotDeltaCommand>());
+        }
+
+        [Fact]
+        public void GameFinished_WithDifferentValidSessionIds_CountsIndependently()
+        {
+            QuestHarness harness = QuestHarness.Create(QuestTableStub.WithRows(
+                new QuestRowSpec(6061, 3, 3361, 5)));
+            GameSessionId first = new GameSessionId(101);
+            GameSessionId second = new GameSessionId(202);
+
+            harness.FinishGame(first);
+            harness.FinishGame(second);
+            harness.FinishGame(first);
+
+            Assert.Equal(2, harness.Handler.GetState(6061).Progress);
+            Assert.Equal(2, harness.MessagesOf<QuestProgressedEvent>().Count);
+            Assert.Equal(2, harness.MessagesOf<RedDotDeltaCommand>().Count);
+        }
+
+        [Fact]
+        public void GameFinished_WithNoneSessionId_CountsEveryEvent()
+        {
+            QuestHarness harness = QuestHarness.Create(QuestTableStub.WithRows(
+                new QuestRowSpec(6071, 3, 3371, 5)));
+
+            harness.FinishGame();
+            harness.FinishGame();
+
+            Assert.Equal(2, harness.Handler.GetState(6071).Progress);
+            Assert.Equal(2, harness.MessagesOf<QuestProgressedEvent>().Count);
+            Assert.Equal(2, harness.MessagesOf<RedDotDeltaCommand>().Count);
+        }
+
+        [Fact]
         public void ClaimBeforeCompletion_IsRejectedWithoutAnyMessage()
         {
             QuestHarness harness = QuestHarness.Create(QuestTableStub.WithRows(
@@ -473,7 +519,12 @@ namespace AIFramework.Features.Tests.Quest
 
             internal void FinishGame()
             {
-                Bus.Publish(new GameFinishedEvent(GameplayKernelType.Turn, LevelId, true));
+                FinishGame(GameSessionId.None);
+            }
+
+            internal void FinishGame(GameSessionId sessionId)
+            {
+                Bus.Publish(new GameFinishedEvent(sessionId, GameplayCartridgeId.Turn, LevelId, true));
             }
 
             internal void Claim(int questId)

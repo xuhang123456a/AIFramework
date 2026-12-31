@@ -111,14 +111,21 @@ namespace AIFramework.Contracts.Meta
     /// <summary>一局战斗结束事实：任务、活动、成就类切片据此推进进度，不需要知道战斗细节。</summary>
     public readonly struct GameFinishedEvent : IEvent
     {
-        public GameFinishedEvent(GameplayKernelType kernelType, int levelId, bool isVictory)
+        public GameFinishedEvent(
+            GameSessionId sessionId,
+            GameplayCartridgeId cartridgeId,
+            int levelId,
+            bool isVictory)
         {
-            KernelType = kernelType;
+            SessionId = sessionId;
+            CartridgeId = cartridgeId;
             LevelId = levelId;
             IsVictory = isVictory;
         }
 
-        public GameplayKernelType KernelType { get; }
+        public GameSessionId SessionId { get; }
+
+        public GameplayCartridgeId CartridgeId { get; }
 
         public int LevelId { get; }
 

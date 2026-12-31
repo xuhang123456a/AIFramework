@@ -64,6 +64,14 @@ namespace AIFramework.Contracts.Cqe
         void RegisterQueryHandler<TQuery, TResult>(IQueryHandler<TQuery, TResult> handler)
             where TQuery : struct, IQuery<TResult>;
 
+        /// <summary>注销命令处理器；未注册时安全返回。</summary>
+        void UnregisterCommandHandler<TCommand>()
+            where TCommand : struct, ICommand;
+
+        /// <summary>注销查询处理器；未注册时安全返回。</summary>
+        void UnregisterQueryHandler<TQuery, TResult>()
+            where TQuery : struct, IQuery<TResult>;
+
         /// <summary>订阅事件。允许多个订阅者，按注册顺序回调。</summary>
         void Subscribe<TEvent>(IEventHandler<TEvent> handler)
             where TEvent : struct, IEvent;

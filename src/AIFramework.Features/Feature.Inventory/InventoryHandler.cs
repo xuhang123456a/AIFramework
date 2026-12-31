@@ -12,7 +12,7 @@ namespace AIFramework.Features.Inventory
     /// <para>
     /// 写操作只来自 <see cref="GrantItemCommand"/> / <see cref="ConsumeItemCommand"/> / <see cref="ExchangeItemsCommand"/>，
     /// 读操作只来自 <see cref="InventoryQueryRequest"/>、<see cref="InventoryListQueryRequest"/> 与 <see cref="Snapshot"/>。
-    /// 业务拒绝保持账本不变并广播 <see cref="ItemChangeRejectedEvent"/>；跨多条指令的业务经 <see cref="ExecuteBatch"/>
+    /// 业务拒绝保持账本不变并广播 <see cref="ItemChangeRejectedEvent"/>；跨多条指令的业务经 <see cref="Execute"/>
     /// 原子提交，并在切换账本前完成持久化。
     /// </para>
     /// </summary>
@@ -21,7 +21,8 @@ namespace AIFramework.Features.Inventory
           ICommandHandler<ConsumeItemCommand>,
           ICommandHandler<ExchangeItemsCommand>,
           IQueryHandler<InventoryQueryRequest, InventorySnapshot>,
-          IQueryHandler<InventoryListQueryRequest, InventoryListSnapshot>
+          IQueryHandler<InventoryListQueryRequest, InventoryListSnapshot>,
+          IInventoryTransaction
     {
         /// <summary>空账本快照的共享实例：高频轮询时避免反复分配零长度数组。</summary>
         private static readonly InventoryEntry[] EmptyEntries = Array.Empty<InventoryEntry>();
@@ -102,25 +103,23 @@ namespace AIFramework.Features.Inventory
 
         /// <summary>
         /// 在单个背包事务中执行一批指令：拒绝或落盘失败时整体不提交；成功时先持久化，再切换账本并广播事件。
-        /// 非空 <paramref name="operationId"/> 提交后成为持久化回执，重复调用直接返回 <c>false</c>。
+        /// 已定义 <paramref name="operationId"/> 提交后成为持久化回执，重复调用直接返回 <c>false</c>。
         /// </summary>
-        public bool ExecuteBatch(string? operationId, Action commands, Action committed)
+        public bool Execute(OperationId operationId, Action commands, Action committed)
         {
             if (commands == null) throw new ArgumentNullException(nameof(commands));
             if (committed == null) throw new ArgumentNullException(nameof(committed));
             if (_pending != null) throw new InvalidOperationException("不支持嵌套背包交易。");
-            if (operationId != null && string.IsNullOrWhiteSpace(operationId))
-                throw new ArgumentException("交易编号不能为空白。", nameof(operationId));
-            if (operationId != null && _receipts.Contains(operationId)) return false;
+            if (operationId.IsDefined && _receipts.Contains(operationId.Value!)) return false;
             var batch = new Batch(_counts);
             bool committedBatch = false;
             _pending = batch;
             try
             {
                 commands();
-                if (!batch.Failed && (batch.Events.Count != 0 || operationId != null))
+                if (!batch.Failed && (batch.Events.Count != 0 || operationId.IsDefined))
                 {
-                    Commit(batch, operationId);
+                    Commit(batch, operationId.Value);
                     committedBatch = true;
                 }
             }
@@ -166,7 +165,7 @@ namespace AIFramework.Features.Inventory
         private void Stage(Action<Batch> change)
         {
             if (_pending != null) change(_pending);
-            else ExecuteBatch(null, () => change(_pending!), () => { });
+            else Execute(OperationId.None, () => change(_pending!), () => { });
         }
 
         public void Handle(in GrantItemCommand command)

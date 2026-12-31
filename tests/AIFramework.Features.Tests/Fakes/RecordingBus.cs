@@ -86,6 +86,20 @@ namespace AIFramework.Features.Tests.Fakes
         }
 
         /// <inheritdoc />
+        public void UnregisterCommandHandler<TCommand>()
+            where TCommand : struct, ICommand
+        {
+            _inner.UnregisterCommandHandler<TCommand>();
+        }
+
+        /// <inheritdoc />
+        public void UnregisterQueryHandler<TQuery, TResult>()
+            where TQuery : struct, IQuery<TResult>
+        {
+            _inner.UnregisterQueryHandler<TQuery, TResult>();
+        }
+
+        /// <inheritdoc />
         public void Subscribe<TEvent>(IEventHandler<TEvent> handler)
             where TEvent : struct, IEvent
         {

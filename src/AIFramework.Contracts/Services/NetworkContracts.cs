@@ -33,7 +33,7 @@ namespace AIFramework.Contracts.Services
     public readonly struct MatchSummary
     {
         /// <summary>构造一份上报摘要。</summary>
-        /// <param name="kernelType">内核类型（对应 <c>GameplayKernelType</c> 的数值）。</param>
+        /// <param name="kernelType">内核类型码（0=回合/离散，1=实时）。</param>
         /// <param name="levelId">关卡 ID。</param>
         /// <param name="randomSeed">本局随机种子。</param>
         /// <param name="frameCount">本局推进的总帧数（回合制按结算步数）。</param>

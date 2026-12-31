@@ -44,14 +44,16 @@ namespace AIFramework.Core.Tests.Kernel
             GameplayResult result = world.CollectResult();
 
             Assert.True(result.IsVictory);
-            Assert.Equal(0, result.RemainingUnits);
-            Assert.Equal(GameplayKernelType.Turn, result.KernelType);
+            Assert.Equal(GameplayCartridgeId.Turn, result.CartridgeId);
             Assert.Equal(6, result.StepCount);
             Assert.True(result.StepCount <= world.MaxSteps);
-            Assert.Single(result.Loots);
-            Assert.Equal(1001, result.Loots[0].ItemId);
-            Assert.Equal(1, result.Loots[0].Count);
-            Assert.Empty(result.TriggeredTags);
+            Assert.True(result.TryGetDetail(out CombatOutcome outcome));
+            Assert.NotNull(outcome);
+            Assert.Equal(0, outcome.RemainingUnits);
+            Assert.Single(outcome.Loots);
+            Assert.Equal(1001, outcome.Loots[0].ItemId);
+            Assert.Equal(1, outcome.Loots[0].Count);
+            Assert.Empty(outcome.TriggeredTags);
         }
 
         [Fact]
@@ -77,8 +79,20 @@ namespace AIFramework.Core.Tests.Kernel
 
                 GameplayResult result = world.CollectResult();
                 Assert.True(result.IsVictory);
-                Assert.Equal(0, result.RemainingUnits);
+                Assert.True(result.TryGetDetail(out CombatOutcome outcome));
+                Assert.NotNull(outcome);
+                Assert.Equal(0, outcome.RemainingUnits);
             }
+        }
+
+        [Fact]
+        public void StepContract_DeclaresVariableModeAndZeroFixedDelta()
+        {
+            TurnWorld world = new TurnWorld(new GameplayInitData(1, 1, 1));
+            IGameplayStepContract contract = Assert.IsAssignableFrom<IGameplayStepContract>(world);
+
+            Assert.Equal(GameplayStepMode.Variable, contract.StepMode);
+            Assert.Equal(0f, contract.FixedDeltaSeconds);
         }
 
         [Fact]

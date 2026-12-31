@@ -1,5 +1,6 @@
 #nullable enable
 using AIFramework.Contracts.Cqe;
+using AIFramework.Contracts.Meta;
 
 namespace AIFramework.Features.Gacha
 {
@@ -9,13 +10,17 @@ namespace AIFramework.Features.Gacha
     /// </summary>
     public readonly struct DrawGachaCommand : ICommand
     {
-        public DrawGachaCommand(int count)
+        public DrawGachaCommand(int count, OperationId operationId = default)
         {
             Count = count;
+            OperationId = operationId;
         }
 
         /// <summary>抽卡次数；Phase 1 只支持 1 或 10。</summary>
         public int Count { get; }
+
+        /// <summary>本次抽卡的事务编号；<see cref="OperationId.None"/> 表示不启用持久化幂等回执。</summary>
+        public OperationId OperationId { get; }
     }
 
     /// <summary>

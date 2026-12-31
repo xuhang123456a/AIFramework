@@ -55,7 +55,7 @@ namespace AIFramework.Adapters.Tests
             building.Paused = paused;
             using var host = new GameplaySessionHost(new DemoKernelFactory(new MockSpatialWorld(), DemoKernelFactory.DefaultPhases()));
             var init = new GameplayInitData(1, 42, 2);
-            using (var battle = host.BeginOwned(GameplayKernelType.Realtime, in init))
+            using (var battle = host.BeginOwned(GameplayCartridgeId.Realtime, in init))
             {
                 var world = Assert.IsType<BattleWorld>(battle.Session);
                 Spawn(world, 0);
@@ -85,7 +85,7 @@ namespace AIFramework.Adapters.Tests
         private static BattleWorld Create(DemoKernelFactory factory)
         {
             var init = new GameplayInitData(1, 42, 3);
-            return Assert.IsType<BattleWorld>(factory.Create(GameplayKernelType.Realtime, in init));
+            return Assert.IsType<BattleWorld>(factory.Create(new GameplaySessionRequest(GameplayCartridgeId.Realtime, in init)));
         }
 
         private static UnitHandle Spawn(BattleWorld world, float x, bool shield = true) =>

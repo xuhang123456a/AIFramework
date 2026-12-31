@@ -204,22 +204,27 @@ namespace AIFramework.Adapters.Console
         private void RunTurnSandbox()
         {
             var init = new GameplayInitData(1, 20261118, 3);
-            IGameplaySession session = _host.Begin(GameplayKernelType.Turn, in init);
+            IGameplaySession session = _host.Begin(GameplayCartridgeId.Turn, in init);
             for (int i = 0; i < 12 && !session.IsFinished; i++)
             {
                 session.Step(1f / 60f);
             }
 
             GameplayResult result = _host.EndAndCollect();
+            if (!result.TryGetDetail(out CombatOutcome turnOutcome))
+            {
+                throw new InvalidOperationException("Turn 结算缺少 CombatOutcome 详情。");
+            }
+
             _writer.WriteLine("[Turn] 胜负=" + result.IsVictory + "，推演步数=" + result.StepCount
-                + "，存活=" + result.RemainingUnits + "，战利品=" + DescribeLoots(result.Loots));
-            GrantLoots(result.Loots);
+                + "，存活=" + turnOutcome.RemainingUnits + "，战利品=" + DescribeLoots(turnOutcome.Loots));
+            GrantLoots(turnOutcome.Loots);
         }
 
         private int RunRealtimeSandbox()
         {
             var init = new GameplayInitData(2, 777, 2);
-            IGameplaySession session = _host.Begin(GameplayKernelType.Realtime, in init);
+            IGameplaySession session = _host.Begin(GameplayCartridgeId.Realtime, in init);
 
             // 通过沙盒布场，空间查询由本局内核持有。
             IRealtimeSandbox sandbox = _host.Current as IRealtimeSandbox
@@ -229,18 +234,28 @@ namespace AIFramework.Adapters.Console
             UnitHandle attacker = sandbox.SpawnUnit(new Vec2(0f, 3f), 1f, 1, 5, GameplayTagMask.Empty);
             sandbox.SpawnProjectile(attacker, new Vec2(0f, 1.4f), new Vec2(0f, -6f), 10, GameplayTagMask.Empty);
 
+            // 实时内核声明固定步长契约，推演必须按它声明的步长推进。
+            float fixedDelta = session is IGameplayStepContract stepContract
+                ? stepContract.FixedDeltaSeconds
+                : throw new InvalidOperationException("Realtime 内核未实现 IGameplayStepContract。");
+
             int frames = 0;
             for (int i = 0; i < 120 && !session.IsFinished; i++)
             {
-                session.Step(1f / 60f);
+                session.Step(fixedDelta);
                 frames++;
             }
 
             GameplayResult result = _host.EndAndCollect();
+            if (!result.TryGetDetail(out CombatOutcome realtimeOutcome))
+            {
+                throw new InvalidOperationException("Realtime 结算缺少 CombatOutcome 详情。");
+            }
+
             var rewards = ArenaRules.Rewards(result.IsVictory);
             _writer.WriteLine("[Realtime] 推进帧=" + frames + "，反射次数=" + sandbox.ReflectedCount
                 + "，打断次数=" + sandbox.InterruptedCount + "，胜负=" + result.IsVictory
-                + "，结算步数=" + result.StepCount + "，触发标签数=" + result.TriggeredTags.Count
+                + "，结算步数=" + result.StepCount + "，触发标签数=" + realtimeOutcome.TriggeredTags.Count
                 + "，战利品=" + DescribeLoots(rewards));
             GrantLoots(rewards);
             return frames;
@@ -729,7 +744,7 @@ namespace AIFramework.Adapters.Console
 
             // 完成一场战斗由事件桥接驱动（切片间不互相引用）。
             _bus.Subscribe(new BattleGuideBridge(_bus));
-            _bus.Publish(new GameFinishedEvent(GameplayKernelType.Turn, 1, isVictory: true));
+            _bus.Publish(new GameFinishedEvent(GameSessionId.None, GameplayCartridgeId.Turn, 1, isVictory: true));
 
             GuideSnapshot snapshot = _bus.Query<GuideQueryRequest, GuideSnapshot>(new GuideQueryRequest());
             _writer.WriteLine("[Guide] 当前=" + snapshot.StepId + "(" + snapshot.Title + ")"
@@ -989,9 +1004,9 @@ namespace AIFramework.Adapters.Console
         /// </summary>
         private void PublishBattleFacts()
         {
-            var turn = new GameFinishedEvent(GameplayKernelType.Turn, 1, isVictory: true);
+            var turn = new GameFinishedEvent(GameSessionId.None, GameplayCartridgeId.Turn, 1, isVictory: true);
             _bus.Publish(in turn);
-            var realtime = new GameFinishedEvent(GameplayKernelType.Realtime, 2, isVictory: false);
+            var realtime = new GameFinishedEvent(GameSessionId.None, GameplayCartridgeId.Realtime, 2, isVictory: false);
             _bus.Publish(in realtime);
 
             var query = new QuestListQueryRequest();

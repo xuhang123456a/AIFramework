@@ -19,10 +19,10 @@
 
 * `RestoreOnce(items, receipts, persist)`：只在首次装配、尚未写入时调用一次，之后调用抛 `InvalidOperationException`。
   条目须 `itemId > 0`、`count > 0` 且不重复，交易编号非空不重复，否则抛 `InvalidDataException` 且不部分恢复。
-* `ExecuteBatch(operationId, commands, committed)`：暂存整批命令。任一命令被拒绝则整批不提交，
+* `Execute(operationId, commands, committed)`：实现 `IInventoryTransaction` 并暂存整批命令。任一命令被拒绝则整批不提交，
   广播拒绝事件并返回 `false`；成功则先落盘再切账本、按序广播背包事件，最后调用 `committed` 并返回 `true`。
   空批次但带 `operationId` 时仍写回执并调用 `committed` 一次；重复编号直接返回 `false`，不执行命令也不回调。
-* `operationId` 非空时记入已提交集合；重复调用直接返回 `false`，不执行命令也不调用回调，重启后仍有效。
+* `operationId.IsDefined` 为真时记入已提交集合；重复调用直接返回 `false`，不执行命令也不调用回调，重启后仍有效。
 * 落盘抛异常时不切换内存账本、不广播成功事件、不记录回执；异常向上传播给宿主，调用方可用同一编号重试。
 
 ## 4. 独立子表（Config）

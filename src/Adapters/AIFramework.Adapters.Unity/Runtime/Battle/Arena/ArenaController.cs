@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using AIFramework.Contracts.Ai;
 using AIFramework.Contracts.Gameplay;
+using AIFramework.Contracts.Meta;
 using AIFramework.Contracts.Numerics;
 using AIFramework.Contracts.Ports;
 using AIFramework.Core.Ai;
@@ -50,8 +51,8 @@ namespace AIFramework.Adapters.Unity.Battle
         /// <summary>随机种子：固定值让"同一波同一布场"可复现。</summary>
         [SerializeField] private int randomSeed = 20261120;
 
-        /// <summary>每个逻辑步的固定时长（秒）。默认 1/60 与强实时内核的帧长一致，便于对拍。</summary>
-        [SerializeField] private float fixedStepSeconds = 1f / 60f;
+        /// <summary>每个逻辑步的固定时长（秒）。默认与强实时内核的帧长一致，便于对拍。</summary>
+        [SerializeField] private float fixedStepSeconds = AIFramework.Kernel.Realtime.BattleWorld.DefaultFixedDeltaSeconds;
 
         /// <summary>宿主（总线/会话/日志/背包的唯一入口）；销毁时置空。</summary>
         private AIFrameworkUnityHost? _host;
@@ -101,7 +102,7 @@ namespace AIFramework.Adapters.Unity.Battle
         }
 
         private ArenaRun? _live;
-        private string _settlementId = string.Empty;
+        private OperationId _settlementOperationId;
 
         /// <summary>敌人 AI 诊断日志的帧计数（每 <see cref="EnemyAiLogIntervalFrames"/> 帧输出一条）。</summary>
         private int _enemyAiLogCounter;
@@ -416,12 +417,18 @@ namespace AIFramework.Adapters.Unity.Battle
             try
             {
                 var init = new GameplayInitData(levelId, run.Random.NextInt(1, int.MaxValue), spec.EnemyCount + 1);
-                run.Lease = run.Sessions.BeginOwned(GameplayKernelType.Realtime, in init);
+                run.Lease = run.Sessions.BeginOwned(GameplayCartridgeId.Realtime, in init);
                 IGameplaySession session = run.Lease.Session;
                 if (session is not IRealtimeSandbox sandbox || session is not IUnitWorldReadView units
                     || session is not IProjectileWorldReadView projectiles || session is not IIntentWriter)
                 {
                     throw new InvalidOperationException("会话缺少竞技场所需的布场或只读端口。");
+                }
+
+                if (session is IGameplayStepContract stepContract
+                    && stepContract.StepMode == GameplayStepMode.Fixed)
+                {
+                    run.Clock = new ArenaStepClock(stepContract.FixedDeltaSeconds);
                 }
 
                 run.Wave = spec;
@@ -508,7 +515,12 @@ namespace AIFramework.Adapters.Unity.Battle
 
             _isVictory = result.IsVictory;
 
-            host.SettleRealtime(levelId, result.IsVictory, _script, _settlementId);
+            host.SettleRealtime(
+                result.SessionId,
+                levelId,
+                result.IsVictory,
+                _script,
+                _settlementOperationId);
 
             ArenaHud? view = hud;
             if (view != null)
@@ -516,9 +528,12 @@ namespace AIFramework.Adapters.Unity.Battle
                 view.ShowResult(result.IsVictory);
             }
 
+            int remaining = result.TryGetDetail(out CombatOutcome outcome)
+                ? outcome.RemainingUnits
+                : 0;
             host.Log.Info("[Arena] 结算：胜负=" + result.IsVictory
                 + "，总帧=" + _framesTotal
-                + "，剩余单位=" + result.RemainingUnits
+                + "，剩余单位=" + remaining
                 + "，反射=" + _reflectedTotal
                 + "，录制帧=" + RecordedFrames);
 
@@ -598,7 +613,7 @@ namespace AIFramework.Adapters.Unity.Battle
             AIFrameworkUnityHost host = _host ?? throw new InvalidOperationException("竞技场宿主未初始化。");
             _live?.Dispose();
             _live = new ArenaRun(host.Sessions, host.Spatial, transform, randomSeed, fixedStepSeconds);
-            _settlementId = "arena:" + Guid.NewGuid().ToString("N");
+            _settlementOperationId = new OperationId("arena:" + Guid.NewGuid().ToString("N"));
             _enemyAiLogCounter = 0;
             _finished = false;
             _isVictory = false;

@@ -41,14 +41,14 @@ namespace AIFramework.Tests.PlayMode
 
             for (int i = 0; i < WarmupSteps; i++)
             {
-                world.Step(1f / 60f);
+                world.Step(BattleWorld.DefaultFixedDeltaSeconds);
             }
 
             // 预热后再起一局，确保测的是稳态。
             long before = GC.GetAllocatedBytesForCurrentThread();
             for (int i = 0; i < MeasuredSteps; i++)
             {
-                world.Step(1f / 60f);
+                world.Step(BattleWorld.DefaultFixedDeltaSeconds);
             }
 
             long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
@@ -81,7 +81,7 @@ namespace AIFramework.Tests.PlayMode
 
             for (int i = 0; i < 120; i++)
             {
-                world.Step(1f / 60f);
+                world.Step(BattleWorld.DefaultFixedDeltaSeconds);
             }
 
             Assert.AreEqual(2, world.UnitCount, "单位数不应变化。");

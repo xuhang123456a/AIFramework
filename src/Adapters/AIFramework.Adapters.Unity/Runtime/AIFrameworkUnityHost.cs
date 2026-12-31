@@ -255,26 +255,35 @@ namespace AIFramework.Adapters.Unity
         /// 把一局结果翻成 <see cref="GameFinishedEvent"/> 广播出去：任务/活动/成就类切片只依赖这个事实，
         /// 不需要知道打的是哪个内核、更不需要引用内核类型。
         /// </summary>
-        public void PublishGameFinished(GameplayKernelType kernelType, int levelId, bool isVictory)
+        public void PublishGameFinished(
+            GameSessionId sessionId,
+            GameplayCartridgeId cartridgeId,
+            int levelId,
+            bool isVictory)
         {
-            var finished = new GameFinishedEvent(kernelType, levelId, isVictory);
+            var finished = new GameFinishedEvent(sessionId, cartridgeId, levelId, isVictory);
             _bus.Publish(in finished);
         }
 
-        internal void SettleRealtime(int levelId, bool victory, ArenaReplayScript? script = null, string? operationId = null)
+        internal void SettleRealtime(
+            GameSessionId sessionId,
+            int levelId,
+            bool victory,
+            ArenaReplayScript? script = null,
+            OperationId operationId = default)
         {
             LootItem[] rewards = ArenaRules.Rewards(victory, script);
-            if (rewards.Length == 0 && operationId == null)
+            if (rewards.Length == 0 && !operationId.IsDefined)
             {
-                PublishGameFinished(GameplayKernelType.Realtime, levelId, victory);
+                PublishGameFinished(sessionId, GameplayCartridgeId.Realtime, levelId, victory);
                 return;
             }
 
-            _inventory.ExecuteBatch(operationId, () =>
+            _inventory.Execute(operationId, () =>
             {
                 foreach (var reward in rewards)
                     _bus.Send(new GrantItemCommand(reward.ItemId, reward.Count, MetaReasonTags.GameLoot));
-            }, () => PublishGameFinished(GameplayKernelType.Realtime, levelId, victory));
+            }, () => PublishGameFinished(sessionId, GameplayCartridgeId.Realtime, levelId, victory));
         }
 
         /// <summary>

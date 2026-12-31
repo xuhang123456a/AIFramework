@@ -56,6 +56,18 @@ namespace AIFramework.Adapters.Console
             _inner.RegisterQueryHandler(handler);
         }
 
+        public void UnregisterCommandHandler<TCommand>()
+            where TCommand : struct, ICommand
+        {
+            _inner.UnregisterCommandHandler<TCommand>();
+        }
+
+        public void UnregisterQueryHandler<TQuery, TResult>()
+            where TQuery : struct, IQuery<TResult>
+        {
+            _inner.UnregisterQueryHandler<TQuery, TResult>();
+        }
+
         public void Subscribe<TEvent>(IEventHandler<TEvent> handler)
             where TEvent : struct, IEvent
         {

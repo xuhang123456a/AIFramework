@@ -45,7 +45,7 @@ namespace AIFramework.Features.Tests.Arena
             Assert.Null(ArenaRules.EvaluateCompletion(world, hero, 1, 2, start, start));
             UnitHandle enemy = ((IUnitWorldReadView)world)[1].Handle;
             world.Submit(new DamageIntent(hero, enemy, 100, 0));
-            world.Step(0f);
+            world.Step(StepSeconds);
             ArenaField field = ArenaRules.ReadField(world, hero);
             Assert.Null(ArenaRules.EvaluateCompletion(world, hero, 1, 2, start - 1, start));
             Assert.True(ArenaRules.EvaluateCompletion(world, hero, 1, 2, start, start));
@@ -157,7 +157,7 @@ namespace AIFramework.Features.Tests.Arena
             UnitHandle protagonist = ArenaRules.DeployWave(world, 1, 0.35f);
             UnitHandle enemy = ((IUnitWorldReadView)world)[1].Handle;
             world.Submit(new DamageIntent(protagonist, enemy, 100, 0));
-            world.Step(0f);
+            world.Step(StepSeconds);
             ArenaField field = ArenaRules.ReadField(world, protagonist);
 
             Assert.True(field.IsCleared);
@@ -173,7 +173,7 @@ namespace AIFramework.Features.Tests.Arena
             UnitHandle enemy = ((IUnitWorldReadView)world)[1].Handle;
             world.Submit(new DamageIntent(protagonist, enemy, 100, 0));
             world.Submit(new DamageIntent(enemy, protagonist, 100, 0));
-            world.Step(0f);
+            world.Step(StepSeconds);
             ArenaField field = ArenaRules.ReadField(world, protagonist);
 
             Assert.Equal(0, field.AliveEnemies);
@@ -189,18 +189,21 @@ namespace AIFramework.Features.Tests.Arena
             IUnitWorldReadView fieldView = world;
 
             world.Submit(new DamageIntent(protagonist, fieldView[1].Handle, 100, 0));
-            world.Step(0f);
+            world.Step(StepSeconds);
 
             Assert.Equal(1, ArenaRules.ReadField(world, protagonist).AliveEnemies);
             Assert.False(world.IsFinished);
 
             world.Submit(new DamageIntent(protagonist, fieldView[2].Handle, 100, 0));
-            world.Step(0f);
+            world.Step(StepSeconds);
 
             Assert.True(world.IsFinished);
             GameplayResult result = world.CollectResult();
             Assert.True(result.IsVictory);
-            Assert.Empty(result.Loots);
+            Assert.Equal(GameSessionId.None, result.SessionId);
+            Assert.Equal(GameplayCartridgeId.Realtime, result.CartridgeId);
+            Assert.True(result.TryGetDetail(out CombatOutcome outcome));
+            Assert.Empty(outcome.Loots);
             Assert.Equal(2001, Assert.Single(ArenaRules.Rewards(result.IsVictory)).ItemId);
             Assert.Equal(2, result.StepCount);
         }
@@ -210,28 +213,30 @@ namespace AIFramework.Features.Tests.Arena
         [InlineData(1100)]
         public void Timeout_EndsAtTheSharedBudgetWithoutDamageOrLoot(int previousFrames)
         {
-            BattleWorld world = CreateWorld();
+            const float tinyStep = 0.000001f;
+            BattleWorld world = CreateWorld(Array.Empty<ISkillInteractionPhase>(), tinyStep);
             UnitHandle protagonist = ArenaRules.DeployWave(world, 2, 0.35f);
             world.SetCompletionRule((units, frames) =>
                 ArenaRules.EvaluateCompletion(units, protagonist, 1, 1, previousFrames + frames));
             int remaining = ArenaRules.MaxTotalFrames - previousFrames;
             for (int frame = 1; frame < remaining; frame++)
             {
-                world.Step(0.000001f);
+                world.Step(tinyStep);
             }
 
             Assert.False(world.IsFinished);
-            world.Step(0.000001f);
+            world.Step(tinyStep);
             Assert.True(world.IsFinished);
             ArenaField field = ArenaRules.ReadField(world, protagonist);
             Assert.Equal(ArenaRules.ProtagonistHp, field.ProtagonistHp);
             Assert.Equal(2, field.AliveEnemies);
             Assert.Equal(ArenaWaveOutcome.Timeout, ArenaRules.ResolveWave(in field, 1, 1, previousFrames + remaining));
 
-            world.Step(0.000001f);
+            world.Step(tinyStep);
             GameplayResult result = world.CollectResult();
             Assert.False(result.IsVictory);
-            Assert.Empty(result.Loots);
+            Assert.True(result.TryGetDetail(out CombatOutcome outcome));
+            Assert.Empty(outcome.Loots);
             Assert.Equal(remaining, result.StepCount);
         }
 
@@ -244,7 +249,7 @@ namespace AIFramework.Features.Tests.Arena
             UnitHandle protagonist = ArenaRules.DeployWave(world, 1, 0.35f);
             UnitHandle enemy = ((IUnitWorldReadView)world)[1].Handle;
             world.Submit(new DamageIntent(protagonist, enemy, 100, 0));
-            world.Step(0f);
+            world.Step(StepSeconds);
             ArenaField field = ArenaRules.ReadField(world, protagonist);
 
             Assert.Equal(expected, ArenaRules.ResolveWave(in field, wave, 2, ArenaRules.MaxTotalFrames));
@@ -396,8 +401,13 @@ namespace AIFramework.Features.Tests.Arena
 
         private static BattleWorld CreateWorld(ISkillInteractionPhase[] phases)
         {
+            return CreateWorld(phases, BattleWorld.DefaultFixedDeltaSeconds);
+        }
+
+        private static BattleWorld CreateWorld(ISkillInteractionPhase[] phases, float fixedDeltaSeconds)
+        {
             var init = new GameplayInitData(1, 42, 8);
-            return new BattleWorld(in init, null!, phases);
+            return new BattleWorld(in init, null!, phases, fixedDeltaSeconds);
         }
     }
 }

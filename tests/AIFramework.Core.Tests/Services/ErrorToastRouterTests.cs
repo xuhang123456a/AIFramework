@@ -275,6 +275,18 @@ namespace AIFramework.Core.Tests.Services
             {
                 throw new NotImplementedException();
             }
+
+            public void UnregisterCommandHandler<TCommand>()
+                where TCommand : struct, ICommand
+            {
+                throw new NotImplementedException();
+            }
+
+            public void UnregisterQueryHandler<TQuery, TResult>()
+                where TQuery : struct, IQuery<TResult>
+            {
+                throw new NotImplementedException();
+            }
         }
     }
 

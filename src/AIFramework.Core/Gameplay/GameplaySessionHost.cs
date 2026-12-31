@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Threading;
 using AIFramework.Contracts.Gameplay;
 
 namespace AIFramework.Core.Gameplay
@@ -7,72 +8,133 @@ namespace AIFramework.Core.Gameplay
     /// <summary>
     /// 玩法会话宿主（主板）。
     /// <para>
-    /// <c>Core</c> 绝不 <c>new</c> 任何内核：进出门只走 <see cref="IGameplayKernelFactory"/>，
+    /// <c>Core</c> 绝不 <c>new</c> 任何内核：进出门只走 <see cref="IGameplayCartridgeRegistry"/>，
     /// 由适配壳（Console / Unity Bootstrap）决定装配哪一套卡带。
     /// </para>
     /// </summary>
     public sealed class GameplaySessionHost : IDisposable
     {
-        private readonly IGameplayKernelFactory _factory;
+        private static int _nextDefaultHostScope;
+
+        private readonly object _gate = new object();
+        private readonly IGameplayCartridgeRegistry _registry;
+        private readonly uint _hostScopeId;
         private IGameplaySession? _session;
         private GameplayCartridgeId? _currentCartridgeId;
+        private GameSessionId _currentSessionId;
+        private int _nextSessionSequence;
         private Lease? _owner;
         private bool _disposed;
 
         public sealed class Lease : IDisposable
         {
             private readonly GameplaySessionHost _host;
+            private readonly GameSessionId _sessionId;
 
-            internal Lease(GameplaySessionHost host) => _host = host;
+            internal Lease(GameplaySessionHost host, GameSessionId sessionId)
+            {
+                _host = host;
+                _sessionId = sessionId;
+            }
 
-            public bool IsCurrent => ReferenceEquals(_host._owner, this);
+            public bool IsCurrent
+            {
+                get
+                {
+                    lock (_host._gate)
+                    {
+                        return ReferenceEquals(_host._owner, this);
+                    }
+                }
+            }
 
-            public IGameplaySession Session => IsCurrent ? _host._session! : throw new ObjectDisposedException(nameof(Lease));
+            public IGameplaySession Session
+            {
+                get
+                {
+                    lock (_host._gate)
+                    {
+                        return ReferenceEquals(_host._owner, this)
+                            ? _host._session!
+                            : throw new ObjectDisposedException(nameof(Lease));
+                    }
+                }
+            }
+
+            public GameSessionId SessionId
+            {
+                get { return _sessionId; }
+            }
 
             public GameplayResult EndAndCollect()
             {
-                GameplayResult result = Session.CollectResult();
+                IGameplaySession session = Session;
+                GameplayResult result = session.CollectResult();
                 Dispose();
                 return result;
             }
 
             public void Dispose()
             {
-                if (IsCurrent) _host.Clear();
+                lock (_host._gate)
+                {
+                    if (ReferenceEquals(_host._owner, this))
+                    {
+                        _host.ClearUnlocked();
+                    }
+                }
             }
         }
 
-        public Lease BeginOwned(GameplayKernelType type, in GameplayInitData init)
+        public Lease BeginOwned(
+            GameplayCartridgeId cartridgeId,
+            in GameplayInitData init,
+            object? payload = null,
+            GameSessionId sessionId = default)
         {
-            Begin(type, in init);
-            return _owner = new Lease(this);
+            var request = new GameplaySessionRequest(cartridgeId, in init, payload, sessionId);
+            return BeginOwned(in request);
         }
 
         public Lease BeginOwned(in GameplaySessionRequest request)
         {
-            Begin(in request);
-            return _owner = new Lease(this);
+            lock (_gate)
+            {
+                BeginUnlocked(in request);
+                _owner = new Lease(this, _currentSessionId);
+                return _owner;
+            }
         }
 
-        /// <summary>用装配层提供的工厂创建宿主；此时还没有活跃会话。</summary>
-        /// <param name="factory">内核工厂，由适配壳注入。</param>
-        /// <exception cref="ArgumentNullException"><paramref name="factory"/> 为 <c>null</c>。</exception>
-        public GameplaySessionHost(IGameplayKernelFactory factory)
+        /// <summary>用装配层提供的卡带注册表创建宿主；此时还没有活跃会话。</summary>
+        /// <param name="registry">卡带注册表，由适配壳注入。</param>
+        /// <param name="hostScopeId">可选的确定性宿主作用域编号；为 0 时按进程内递增序列分配，防止多宿主共享总线时默认会话编号碰撞。</param>
+        /// <exception cref="ArgumentNullException"><paramref name="registry"/> 为 <c>null</c>。</exception>
+        public GameplaySessionHost(IGameplayCartridgeRegistry registry, uint hostScopeId = 0)
         {
-            if (factory == null)
+            if (registry == null)
             {
-                throw new ArgumentNullException(nameof(factory));
+                throw new ArgumentNullException(nameof(registry));
             }
 
-            _factory = factory;
+            _registry = registry;
+            _hostScopeId = hostScopeId != 0 ? hostScopeId : AllocateHostScopeId();
             _session = null;
             _currentCartridgeId = null;
+            _currentSessionId = GameSessionId.None;
+            _nextSessionSequence = 0;
         }
 
         /// <summary>当前是否存在未结算的活跃会话。</summary>
         public bool HasActiveSession
         {
-            get { return _session != null; }
+            get
+            {
+                lock (_gate)
+                {
+                    return _session != null;
+                }
+            }
         }
 
         /// <summary>
@@ -86,44 +148,60 @@ namespace AIFramework.Core.Gameplay
         /// </summary>
         public IGameplaySession? Current
         {
-            get { return _session; }
+            get
+            {
+                lock (_gate)
+                {
+                    return _session;
+                }
+            }
         }
 
         /// <summary>当前活跃会话的卡带标识；无活跃会话时为 <c>null</c>。</summary>
         public GameplayCartridgeId? CurrentCartridgeId
         {
-            get { return _currentCartridgeId; }
+            get
+            {
+                lock (_gate)
+                {
+                    return _currentCartridgeId;
+                }
+            }
         }
 
-        /// <summary>开启一局：向工厂申请会话并接管所有权。</summary>
-        /// <param name="type">要装配的玩法卡带类型。</param>
-        /// <param name="init">战前数据快照（<c>in</c> 只读引用，不复制）。</param>
-        /// <returns>新建的会话，调用方只允许 <c>Step</c> 推进；结算必须走 <see cref="EndAndCollect"/>。</returns>
-        /// <exception cref="InvalidOperationException">已有活跃会话未结算。</exception>
-        public IGameplaySession Begin(GameplayKernelType type, in GameplayInitData init)
+        /// <summary>当前活跃会话身份；无活跃会话时返回 <see cref="GameSessionId.None"/>。</summary>
+        public GameSessionId CurrentSessionId
         {
-            if (_disposed) throw new ObjectDisposedException(nameof(GameplaySessionHost));
-            if (_session != null)
+            get
             {
-                throw new InvalidOperationException(
-                    "A gameplay session is already active; call EndAndCollect or Release before Begin.");
+                lock (_gate)
+                {
+                    return _currentSessionId;
+                }
             }
-
-            IGameplaySession session = _factory.Create(type, in init);
-            _session = session;
-            _currentCartridgeId = GameplayCartridgeId.FromKernelType(type);
-            return session;
         }
 
         /// <summary>按开放式卡带标识开启一局，支持可选卡带负载透传。</summary>
-        public IGameplaySession Begin(GameplayCartridgeId cartridgeId, in GameplayInitData init, object? payload = null)
+        public IGameplaySession Begin(
+            GameplayCartridgeId cartridgeId,
+            in GameplayInitData init,
+            object? payload = null,
+            GameSessionId sessionId = default)
         {
-            var request = new GameplaySessionRequest(cartridgeId, in init, payload);
+            var request = new GameplaySessionRequest(cartridgeId, in init, payload, sessionId);
             return Begin(in request);
         }
 
-        /// <summary>按开放式开局请求开启一局；若底层工厂实现了 <see cref="IGameplayCartridgeRegistry"/> 则直接路由，否则尝试兼容回退。</summary>
+        /// <summary>按开放式开局请求开启一局；未指定有效会话身份时由宿主按作用域序列分配。</summary>
         public IGameplaySession Begin(in GameplaySessionRequest request)
+        {
+            lock (_gate)
+            {
+                return BeginUnlocked(in request);
+            }
+        }
+
+        private IGameplaySession BeginUnlocked(in GameplaySessionRequest request)
         {
             if (_disposed) throw new ObjectDisposedException(nameof(GameplaySessionHost));
             if (_session != null)
@@ -132,24 +210,25 @@ namespace AIFramework.Core.Gameplay
                     "A gameplay session is already active; call EndAndCollect or Release before Begin.");
             }
 
-            IGameplaySession session;
-            if (_factory is IGameplayCartridgeRegistry registry)
+            if (!request.CartridgeId.IsValid)
             {
-                session = registry.Create(in request);
+                throw new ArgumentException("玩法卡带标识无效。", nameof(request));
             }
-            else if (request.Payload == null && request.CartridgeId.TryToKernelType(out GameplayKernelType legacyType))
-            {
-                session = _factory.Create(legacyType, request.Init);
-            }
-            else
-            {
-                throw new NotSupportedException(
-                    "Current kernel factory does not implement IGameplayCartridgeRegistry for cartridge '"
-                    + request.CartridgeId.Value + "'.");
-            }
+
+            GameSessionId sessionId = request.SessionId.IsValid
+                ? request.SessionId
+                : AllocateSessionIdUnlocked();
+            GameplayInitData init = request.Init;
+            var effectiveRequest = new GameplaySessionRequest(
+                request.CartridgeId,
+                in init,
+                request.Payload,
+                sessionId);
+            IGameplaySession session = _registry.Create(in effectiveRequest);
 
             _session = session;
             _currentCartridgeId = request.CartridgeId;
+            _currentSessionId = sessionId;
             return session;
         }
 
@@ -164,32 +243,67 @@ namespace AIFramework.Core.Gameplay
         /// <exception cref="InvalidOperationException">当前没有活跃会话。</exception>
         public GameplayResult EndAndCollect()
         {
-            if (_owner != null) throw new InvalidOperationException("Use the owning lease to collect this session.");
-            IGameplaySession session = _session
-                ?? throw new InvalidOperationException("No active gameplay session to end.");
+            lock (_gate)
+            {
+                if (_owner != null) throw new InvalidOperationException("Use the owning lease to collect this session.");
+                IGameplaySession session = _session
+                    ?? throw new InvalidOperationException("No active gameplay session to end.");
 
-            GameplayResult result = session.CollectResult();
-            Clear();
-            return result;
+                GameplayResult result = session.CollectResult();
+                ClearUnlocked();
+                return result;
+            }
         }
 
         /// <summary>只释放通过普通 Begin 创建的会话，不干预场景持有的 Lease。</summary>
         public void Release()
         {
-            if (_owner == null) Clear();
+            lock (_gate)
+            {
+                if (_owner == null) ClearUnlocked();
+            }
         }
 
         public void Dispose()
         {
-            _disposed = true;
-            Clear();
+            lock (_gate)
+            {
+                _disposed = true;
+                ClearUnlocked();
+            }
         }
 
-        private void Clear()
+        private void ClearUnlocked()
         {
             _owner = null;
             _session = null;
             _currentCartridgeId = null;
+            _currentSessionId = GameSessionId.None;
+        }
+
+        private static uint AllocateHostScopeId()
+        {
+            int next;
+            do
+            {
+                next = Interlocked.Increment(ref _nextDefaultHostScope);
+            }
+            while (next == 0);
+
+            return unchecked((uint)next);
+        }
+
+        private GameSessionId AllocateSessionIdUnlocked()
+        {
+            int sequence;
+            do
+            {
+                sequence = unchecked(++_nextSessionSequence);
+            }
+            while (sequence == 0);
+
+            ulong combined = ((ulong)_hostScopeId << 32) | unchecked((uint)sequence);
+            return new GameSessionId(combined);
         }
     }
 }

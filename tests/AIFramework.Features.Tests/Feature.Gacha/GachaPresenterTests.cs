@@ -281,7 +281,11 @@ namespace AIFramework.Features.Tests.Gacha
             Bus.RegisterQueryHandler<InventoryQueryRequest, InventorySnapshot>(Inventory);
             Bus.Subscribe<GachaDrawnEvent>(new GachaEventSpy(messages));
 
-            Handler = new GachaHandler(Bus, new SequenceRandomSource(randomValues), GachaFixture.DefaultLoader());
+            Handler = new GachaHandler(
+                Bus,
+                new SequenceRandomSource(randomValues),
+                GachaFixture.DefaultLoader(),
+                new GachaTransactionStub());
             Handler.Register(Bus);
 
             View = new RecordingGachaView();

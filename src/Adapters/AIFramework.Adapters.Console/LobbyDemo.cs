@@ -76,7 +76,7 @@ namespace AIFramework.Adapters.Console
             mail.Register(_bus);
             mail.SeedRedDot(_bus);
 
-            _gacha = new GachaHandler(_bus, new XorShiftRandomSource(20261120), _tables, _inventory.ExecuteBatch);
+            _gacha = new GachaHandler(_bus, new XorShiftRandomSource(20261120), _tables, _inventory);
             _gacha.Register(_bus);
 
             _inventory.Seed(MetaItemIds.Gold, InitialGold);
@@ -123,7 +123,7 @@ namespace AIFramework.Adapters.Console
             // 打三局：任务切片只看到"战斗结束"这个事实，不需要知道打的是什么。
             for (int i = 2; i <= 4; i++)
             {
-                var finished = new GameFinishedEvent(GameplayKernelType.Turn, i, isVictory: true);
+                var finished = new GameFinishedEvent(GameSessionId.None, GameplayCartridgeId.Turn, i, isVictory: true);
                 _bus.Publish(in finished);
             }
 

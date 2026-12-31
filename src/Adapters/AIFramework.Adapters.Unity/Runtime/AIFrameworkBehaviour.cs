@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 using AIFramework.Contracts.Gameplay;
+using AIFramework.Contracts.Meta;
 using AIFramework.Contracts.Numerics;
 using AIFramework.Core.Gameplay;
 using AIFramework.Features.DailySignIn;
@@ -72,7 +73,7 @@ namespace AIFramework.Adapters.Unity
         /// </summary>
         private IGameplaySession? _activeSession;
         private GameplaySessionHost.Lease? _lease;
-        private string _settlementId = string.Empty;
+        private OperationId _settlementOperationId;
 
         /// <summary>当前实时战局布场入口（Contracts 接口，不依赖内核具体类型）；回合制会话时为 <c>null</c>。</summary>
         private IRealtimeSandbox? _activeSandbox;
@@ -86,7 +87,7 @@ namespace AIFramework.Adapters.Unity
         /// 传 0 表示退化为"每帧一步、步长取 deltaTime"（只用于纯表现向的场合）。
         /// </summary>
         [SerializeField]
-        private float _fixedStepSeconds = 1f / 60f;
+        private float _fixedStepSeconds = BattleWorld.DefaultFixedDeltaSeconds;
 
         /// <summary>单帧最多补几步：防止卡顿后一次性追帧把整帧拖死（追上不的部分直接丢弃）。</summary>
         [SerializeField]
@@ -278,10 +279,15 @@ namespace AIFramework.Adapters.Unity
 
             var init = new GameplayInitData(levelId, randomSeed, unitCount);
             _stepAccumulator = 0f;
-            _lease = host.Sessions.BeginOwned(GameplayKernelType.Realtime, in init);
-            _settlementId = "realtime:" + Guid.NewGuid().ToString("N");
+            _lease = host.Sessions.BeginOwned(GameplayCartridgeId.Realtime, in init);
+            _settlementOperationId = new OperationId("realtime:" + Guid.NewGuid().ToString("N"));
             _activeLevelId = levelId;
             _activeSession = _lease.Session;
+            if (_activeSession is IGameplayStepContract stepContract
+                && stepContract.StepMode == GameplayStepMode.Fixed)
+            {
+                _fixedStepSeconds = stepContract.FixedDeltaSeconds;
+            }
 
             // 只按 Contracts 接口拿布场能力：适配层不再依赖 BattleWorld 具体类型。
             _activeSandbox = _activeSession as IRealtimeSandbox;
@@ -472,11 +478,19 @@ namespace AIFramework.Adapters.Unity
             host.Spatial.Clear();
 
             // 一局结束是"事实"，广播给任务/活动/成就类切片；它们不需要知道这是哪个内核。
-            host.SettleRealtime(_activeLevelId, result.IsVictory, null, _settlementId);
+            host.SettleRealtime(
+                result.SessionId,
+                _activeLevelId,
+                result.IsVictory,
+                null,
+                _settlementOperationId);
 
+            int remaining = result.TryGetDetail(out CombatOutcome outcome)
+                ? outcome.RemainingUnits
+                : 0;
             host.Log.Info("[Realtime] 结算：胜负=" + result.IsVictory
                 + "，推演帧数=" + result.StepCount
-                + "，存活单位=" + result.RemainingUnits
+                + "，存活单位=" + remaining
                 + "，反射次数=" + reflected
                 + "，打断次数=" + interrupted);
         }

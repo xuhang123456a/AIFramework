@@ -258,6 +258,102 @@ namespace AIFramework.Core.Tests.Cqe
         }
 
         [Fact]
+        public void UnregisterCommandHandler_RemovesHandlerIsIdempotentAndAllowsReregistration()
+        {
+            CqeBus bus = new CqeBus();
+            CapturingCommandHandler first = new CapturingCommandHandler();
+            CaptureQueryHandler queryHandler = new CaptureQueryHandler();
+            bus.RegisterCommandHandler(first);
+            bus.RegisterQueryHandler(queryHandler);
+            Assert.Equal(1, bus.RegisteredCommandHandlerCount);
+            Assert.Equal(1, bus.RegisteredQueryHandlerCount);
+
+            DamageCommand command = new DamageCommand(3, 9);
+            bus.Send(in command);
+            Assert.Equal(1, first.CallCount);
+
+            // 注销后：计数归零，发送抛未注册异常，处理器不再被调用。
+            bus.UnregisterCommandHandler<DamageCommand>();
+            Assert.Equal(0, bus.RegisteredCommandHandlerCount);
+            Assert.Throws<InvalidOperationException>(() => SendUnregistered(bus, command));
+            Assert.Equal(1, first.CallCount);
+
+            // 重复注销幂等：不抛异常、计数不会变成负数。
+            bus.UnregisterCommandHandler<DamageCommand>();
+            bus.UnregisterCommandHandler<DamageCommand>();
+            Assert.Equal(0, bus.RegisteredCommandHandlerCount);
+            Assert.Throws<InvalidOperationException>(() => SendUnregistered(bus, command));
+
+            // 注销后可重新注册（新处理器生效）。
+            CapturingCommandHandler replacement = new CapturingCommandHandler();
+            bus.RegisterCommandHandler(replacement);
+            Assert.Equal(1, bus.RegisteredCommandHandlerCount);
+            bus.Send(in command);
+            Assert.Equal(1, replacement.CallCount);
+            Assert.Equal(3, replacement.LastAmount);
+            Assert.Equal(9, replacement.LastTargetId);
+            Assert.Equal(1, first.CallCount);
+
+            // 同类型重复注册仍被拒绝。
+            Assert.Throws<InvalidOperationException>(() => bus.RegisterCommandHandler(new CapturingCommandHandler()));
+        }
+
+        [Fact]
+        public void UnregisterQueryHandler_RemovesHandlerIsIdempotentAndAllowsReregistration()
+        {
+            CqeBus bus = new CqeBus();
+            FixedInventoryQueryHandler first = new FixedInventoryQueryHandler(11);
+            CountingCommandHandler commandHandler = new CountingCommandHandler();
+            bus.RegisterQueryHandler(first);
+            bus.RegisterCommandHandler(commandHandler);
+            Assert.Equal(1, bus.RegisteredQueryHandlerCount);
+            Assert.Equal(1, bus.RegisteredCommandHandlerCount);
+
+            InventoryCountQuery query = new InventoryCountQuery(9001);
+            Assert.Equal(11, bus.Query<InventoryCountQuery, int>(in query));
+
+            bus.UnregisterQueryHandler<InventoryCountQuery, int>();
+            Assert.Equal(0, bus.RegisteredQueryHandlerCount);
+            Assert.Throws<InvalidOperationException>(() => QueryUnregistered(bus, query));
+
+            // 重复注销幂等；命令槽位不受影响。
+            bus.UnregisterQueryHandler<InventoryCountQuery, int>();
+            bus.UnregisterQueryHandler<InventoryCountQuery, int>();
+            Assert.Equal(0, bus.RegisteredQueryHandlerCount);
+            Assert.Equal(1, bus.RegisteredCommandHandlerCount);
+            Assert.Throws<InvalidOperationException>(() => QueryUnregistered(bus, query));
+
+            // 重新注册后查询命中新处理器。
+            FixedInventoryQueryHandler replacement = new FixedInventoryQueryHandler(22);
+            bus.RegisterQueryHandler(replacement);
+            Assert.Equal(1, bus.RegisteredQueryHandlerCount);
+            Assert.Equal(22, bus.Query<InventoryCountQuery, int>(in query));
+            Assert.Equal(1, replacement.CallCount);
+            Assert.Equal(1, first.CallCount);
+
+            Assert.Throws<InvalidOperationException>(() => bus.RegisterQueryHandler(new FixedInventoryQueryHandler(33)));
+        }
+
+        [Fact]
+        public void Unregister_NeverRegisteredMessageType_IsSafeNoOp()
+        {
+            CqeBus bus = new CqeBus();
+
+            bus.UnregisterCommandHandler<DamageCommand>();
+            bus.UnregisterQueryHandler<InventoryCountQuery, int>();
+
+            Assert.Equal(0, bus.RegisteredCommandHandlerCount);
+            Assert.Equal(0, bus.RegisteredQueryHandlerCount);
+        }
+
+        // ── 辅助方法（以下为原有用例的辅助） ─────────────────────────────
+
+        private sealed class CaptureQueryHandler : IQueryHandler<InventoryCountQuery, int>
+        {
+            public int Handle(in InventoryCountQuery query) => 0;
+        }
+
+        [Fact]
         public void TwoBuses_RegisteringSameMessageType_AreIsolatedAndSurviveCollection()
         {
             int[] firstCalls = new int[1];

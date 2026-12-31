@@ -27,7 +27,14 @@ namespace AIFramework.Core.Tests.Replay
             Spatial = new MockSpatialQuery();
 
             GameplayInitData init = new GameplayInitData(ReplayHarness.LevelId, seed, 2);
-            World = new BattleWorld(in init, Spatial, Array.Empty<ISkillInteractionPhase>());
+            GameSessionId sessionId = new GameSessionId(ReplayHarness.SessionIdValue);
+            World = new BattleWorld(
+                in init,
+                Spatial,
+                Array.Empty<ISkillInteractionPhase>(),
+                BattleWorld.DefaultFixedDeltaSeconds,
+                sessionId,
+                GameplayCartridgeId.Realtime);
             Spatial.Bind(World);
 
             // 种子 → 布场偏移（0.05 的整数倍，101/202 这类相邻种子即可产生可观测差异）。
@@ -332,12 +339,24 @@ namespace AIFramework.Core.Tests.Replay
         }
     }
 
+    /// <summary>
+    /// 回放头的内核类型码（独立数值协议码：0=回合/离散，1=实时）。
+    /// </summary>
+    internal static class ReplayKernelCodes
+    {
+        internal const int Turn = 0;
+
+        internal const int Realtime = 1;
+    }
+
     /// <summary>录制 / 回放两条驱动链：共用同一帧步长与同一份指纹口径。</summary>
     internal static class ReplayHarness
     {
         internal const float StepSeconds = 1f / 60f;
 
         internal const int LevelId = 7;
+
+        internal const ulong SessionIdValue = 9001UL;
 
         /// <summary>跑录制局：每帧先执行输入脚本，再推进一帧，落一帧指纹。</summary>
         internal static long[] Record(BattleRig rig, ReplayRecorder recorder, int frames)
@@ -349,7 +368,7 @@ namespace AIFramework.Core.Tests.Replay
             {
                 writer.BeginFrame(frame);
                 BattleScript.Apply(rig, frame, writer);
-                rig.World.Step(StepSeconds);
+                rig.World.Step(rig.World.FixedDeltaSeconds);
                 fingerprints[frame] = StateFingerprint.Of(rig.World, rig.World);
             }
 
@@ -364,7 +383,7 @@ namespace AIFramework.Core.Tests.Replay
             for (int frame = 0; frame < frames; frame++)
             {
                 BattleScript.Apply(rig, frame, rig.World);
-                rig.World.Step(StepSeconds);
+                rig.World.Step(rig.World.FixedDeltaSeconds);
                 fingerprints[frame] = StateFingerprint.Of(rig.World, rig.World);
             }
 
@@ -383,7 +402,7 @@ namespace AIFramework.Core.Tests.Replay
                     BattleReplayCodec.Submit(rig.World, in record);
                 }
 
-                rig.World.Step(StepSeconds);
+                rig.World.Step(rig.World.FixedDeltaSeconds);
                 player.AdvanceFrame();
                 fingerprints[frame] = StateFingerprint.Of(rig.World, rig.World);
             }

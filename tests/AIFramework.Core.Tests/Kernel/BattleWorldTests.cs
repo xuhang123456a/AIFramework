@@ -113,13 +113,14 @@ namespace AIFramework.Core.Tests.Kernel
             UnitHandle shooter = world.SpawnUnit(new Vec2(0f, 0f), 0.5f, 99, 100, GameplayTagMask.Empty);
             UnitHandle target = world.SpawnUnit(new Vec2(5f, 0f), 0.5f, 1, 100, GameplayTagMask.Empty);
             ProjectileHandle projectile = world.SpawnProjectile(
-                shooter, new Vec2(4f, 0f), new Vec2(1f, 0f), 3, GameplayTagMask.Empty);
+                shooter, new Vec2(4f, 0f), new Vec2(60f, 0f), 3, GameplayTagMask.Empty);
 
             Assert.True(projectile.IsValid);
             Assert.Equal(1, world.ProjectileCount);
 
-            // dt=1：飞行物从 (4,0) 移到 (5,0) 正中目标；命中伤害 3 同时也是打断力 3 > 霸体 1。
-            world.Step(1f);
+            // 飞行物以 60 米/秒飞行：每帧 1 米，1 帧后从 (4,0) 到 (5,0) 命中目标；
+            // 命中伤害 3 同时也是打断力 3 > 霸体 1。
+            world.Step(StepSeconds);
 
             Assert.Equal(1, world.InterruptedCount);
             Assert.Equal(0, world.ProjectileCount);
@@ -133,9 +134,9 @@ namespace AIFramework.Core.Tests.Kernel
             BattleWorld world = CreateWorld(2, Array.Empty<ISkillInteractionPhase>());
             UnitHandle shooter = world.SpawnUnit(new Vec2(0f, 0f), 0.5f, 99, 100, GameplayTagMask.Empty);
             UnitHandle target = world.SpawnUnit(new Vec2(5f, 0f), 0.5f, 5, 100, GameplayTagMask.Empty);
-            world.SpawnProjectile(shooter, new Vec2(4f, 0f), new Vec2(1f, 0f), 5, GameplayTagMask.Empty);
+            world.SpawnProjectile(shooter, new Vec2(4f, 0f), new Vec2(60f, 0f), 5, GameplayTagMask.Empty);
 
-            world.Step(1f);
+            world.Step(StepSeconds);
 
             // 打断力 == 霸体 不打断，但伤害照常结算。
             Assert.Equal(0, world.InterruptedCount);
@@ -209,8 +210,10 @@ namespace AIFramework.Core.Tests.Kernel
 
             GameplayResult result = world.CollectResult();
             Assert.True(result.IsVictory);
-            Assert.Contains(GameplayTags.EventShieldReflected, result.TriggeredTags);
-            Assert.Empty(result.Loots);
+            Assert.True(result.TryGetDetail(out CombatOutcome outcome));
+            Assert.NotNull(outcome);
+            Assert.Contains(GameplayTags.EventShieldReflected, outcome.TriggeredTags);
+            Assert.Empty(outcome.Loots);
         }
 
         [Fact]
@@ -333,10 +336,12 @@ namespace AIFramework.Core.Tests.Kernel
             GameplayResult result = world.CollectResult();
 
             Assert.True(result.IsVictory);
-            Assert.Equal(GameplayKernelType.Realtime, result.KernelType);
+            Assert.Equal(GameplayCartridgeId.Realtime, result.CartridgeId);
             Assert.Equal(1, result.StepCount);
-            Assert.Equal(1, result.RemainingUnits);
-            Assert.Empty(result.Loots);
+            Assert.True(result.TryGetDetail(out CombatOutcome outcome));
+            Assert.NotNull(outcome);
+            Assert.Equal(1, outcome.RemainingUnits);
+            Assert.Empty(outcome.Loots);
 
             Assert.Throws<InvalidOperationException>(() => world.CollectResult());
         }
@@ -357,8 +362,70 @@ namespace AIFramework.Core.Tests.Kernel
 
             // 主角阵亡 → 判负；场上仍活着的敌人计入 RemainingUnits，但一件战利品都不发。
             Assert.False(result.IsVictory);
-            Assert.Equal(1, result.RemainingUnits);
-            Assert.Empty(result.Loots);
+            Assert.True(result.TryGetDetail(out CombatOutcome outcome));
+            Assert.NotNull(outcome);
+            Assert.Equal(1, outcome.RemainingUnits);
+            Assert.Empty(outcome.Loots);
+        }
+
+        [Fact]
+        public void StepContract_DeclaresFixedModeAndDefaultDelta()
+        {
+            BattleWorld world = CreateWorld(2, Array.Empty<ISkillInteractionPhase>());
+            IGameplayStepContract contract = Assert.IsAssignableFrom<IGameplayStepContract>(world);
+
+            Assert.Equal(GameplayStepMode.Fixed, contract.StepMode);
+            Assert.Equal(BattleWorld.DefaultFixedDeltaSeconds, contract.FixedDeltaSeconds);
+            Assert.Equal(1f / 60f, contract.FixedDeltaSeconds);
+        }
+
+        [Theory]
+        [InlineData(0f)]
+        [InlineData(-1f / 60f)]
+        [InlineData(1f / 30f)]
+        [InlineData(1f)]
+        [InlineData(float.NaN)]
+        public void Step_RejectsNonMatchingOrNonPositiveDelta(float deltaSeconds)
+        {
+            BattleWorld world = CreateWorld(2, Array.Empty<ISkillInteractionPhase>());
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => world.Step(deltaSeconds));
+            Assert.Equal(0, world.FrameId);
+        }
+
+        [Theory]
+        [InlineData(0f)]
+        [InlineData(-1f)]
+        [InlineData(float.PositiveInfinity)]
+        [InlineData(float.NaN)]
+        public void Constructor_RejectsNonPositiveOrNonFiniteFixedDelta(float fixedDeltaSeconds)
+        {
+            GameplayInitData init = new GameplayInitData(1, 1, 1);
+
+            Assert.Throws<ArgumentOutOfRangeException>(
+                () => new BattleWorld(in init, null!, Array.Empty<ISkillInteractionPhase>(), fixedDeltaSeconds));
+        }
+
+        [Fact]
+        public void Constructor_HonorsCustomFixedDeltaAndSessionIdentity()
+        {
+            const float customDelta = 1f / 30f;
+            GameplayInitData init = new GameplayInitData(1, 1, 1);
+            GameSessionId sessionId = new GameSessionId(42UL);
+
+            var world = new BattleWorld(
+                in init,
+                null!,
+                Array.Empty<ISkillInteractionPhase>(),
+                customDelta,
+                sessionId);
+
+            Assert.Equal(customDelta, world.FixedDeltaSeconds);
+            Assert.Equal(sessionId, world.SessionId);
+            Assert.Equal(GameplayCartridgeId.Realtime, world.CartridgeId);
+            Assert.Throws<ArgumentOutOfRangeException>(() => world.Step(BattleWorld.DefaultFixedDeltaSeconds));
+            world.Step(customDelta);
+            Assert.Equal(1, world.FrameId);
         }
 
         // ── 测试内阶段与假总线处理器 ─────────────────────────────────────

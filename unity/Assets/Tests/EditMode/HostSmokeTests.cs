@@ -14,6 +14,7 @@ using AIFramework.Features.Localization;
 using AIFramework.Features.Mail;
 using AIFramework.Features.Quest;
 using AIFramework.Features.Shop;
+using AIFramework.Kernel.Realtime;
 using NUnit.Framework;
 
 namespace AIFramework.Tests.EditMode
@@ -41,8 +42,13 @@ namespace AIFramework.Tests.EditMode
         public void GeneratedCatalog_InstallsBaselineAndCreatesIndependentPhases()
         {
             using AIFrameworkUnityHost host = CreateHost();
-            foreach (string id in new[] { "Turn", "Realtime", "MineSweeper" })
-                Assert.IsTrue(host.Cartridges.IsRegistered(new GameplayCartridgeId(id)), id);
+            foreach (GameplayCartridgeId id in new[]
+                     {
+                         GameplayCartridgeId.Turn,
+                         GameplayCartridgeId.Realtime,
+                         GameplayCartridgeId.MineSweeper
+                     })
+                Assert.IsTrue(host.Cartridges.IsRegistered(id), id.Value);
             Assert.IsTrue(host.Modules.IsInstalled("Feature.Gacha"));
             Assert.IsTrue(host.Modules.IsInstalled("Feature.Shop"));
             var first = UnityKernelFactory.CreateDefaultPhases();
@@ -175,7 +181,11 @@ namespace AIFramework.Tests.EditMode
 
             int progressBefore = snapshot.Quests[0].Progress;
 
-            host.PublishGameFinished(GameplayKernelType.Turn, 1, isVictory: true);
+            host.PublishGameFinished(
+                GameSessionId.None,
+                GameplayCartridgeId.Turn,
+                1,
+                isVictory: true);
 
             var after = new QuestListQueryRequest();
             QuestListSnapshot updated = host.Bus.Query<QuestListQueryRequest, QuestListSnapshot>(in after);
@@ -269,7 +279,7 @@ namespace AIFramework.Tests.EditMode
             using AIFrameworkUnityHost host = CreateHost();
 
             var init = new GameplayInitData(1, 20261120, 2);
-            IGameplaySession session = host.Sessions.Begin(GameplayKernelType.Realtime, in init);
+            IGameplaySession session = host.Sessions.Begin(GameplayCartridgeId.Realtime, in init);
 
             IRealtimeSandbox sandbox = host.Sessions.Current as IRealtimeSandbox;
             Assert.IsNotNull(sandbox, "Realtime 会话未实现 IRealtimeSandbox。");
@@ -282,7 +292,7 @@ namespace AIFramework.Tests.EditMode
             int frames = 0;
             while (!session.IsFinished && frames < 1200)
             {
-                session.Step(1f / 60f);
+                session.Step(BattleWorld.DefaultFixedDeltaSeconds);
                 frames++;
             }
 
@@ -303,7 +313,7 @@ namespace AIFramework.Tests.EditMode
             using AIFrameworkUnityHost host = CreateHost();
 
             var init = new GameplayInitData(1, 20261120, 0);
-            IGameplaySession session = host.Sessions.Begin(new GameplayCartridgeId("MineSweeper"), in init);
+            IGameplaySession session = host.Sessions.Begin(GameplayCartridgeId.MineSweeper, in init);
 
             var view = session as Contracts.Gameplay.Turn.IMineSweeperReadView;
             var input = session as Contracts.Gameplay.Turn.IMineSweeperInput;

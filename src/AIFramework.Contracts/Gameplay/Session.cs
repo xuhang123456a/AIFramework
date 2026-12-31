@@ -1,14 +1,74 @@
 #nullable enable
+using System;
 using System.Collections.Generic;
 using AIFramework.Contracts.Numerics;
 
 namespace AIFramework.Contracts.Gameplay
 {
-    /// <summary>玩法卡带类型。两套内核运行期完全隔离，唯一共享进出门 DTO。</summary>
-    public enum GameplayKernelType
+    /// <summary>一局玩法会话的确定性身份；0 表示未分配。</summary>
+    public readonly struct GameSessionId : IEquatable<GameSessionId>
     {
-        Turn = 0,
-        Realtime = 1
+        public GameSessionId(ulong value)
+        {
+            Value = value;
+        }
+
+        public static GameSessionId None
+        {
+            get { return default; }
+        }
+
+        public ulong Value { get; }
+
+        public bool IsValid
+        {
+            get { return Value != 0UL; }
+        }
+
+        public bool Equals(GameSessionId other)
+        {
+            return Value == other.Value;
+        }
+
+        public override bool Equals(object? obj)
+        {
+            return obj is GameSessionId other && Equals(other);
+        }
+
+        public override int GetHashCode()
+        {
+            return Value.GetHashCode();
+        }
+
+        public override string ToString()
+        {
+            return IsValid ? "session:" + Value : string.Empty;
+        }
+
+        public static bool operator ==(GameSessionId left, GameSessionId right)
+        {
+            return left.Equals(right);
+        }
+
+        public static bool operator !=(GameSessionId left, GameSessionId right)
+        {
+            return !left.Equals(right);
+        }
+    }
+
+    /// <summary>会话步进模式。</summary>
+    public enum GameplayStepMode
+    {
+        Variable = 0,
+        Fixed = 1
+    }
+
+    /// <summary>会话步长契约：固定步内核声明唯一合法步长，可变步内核声明 0。</summary>
+    public interface IGameplayStepContract
+    {
+        GameplayStepMode StepMode { get; }
+
+        float FixedDeltaSeconds { get; }
     }
 
     /// <summary>
@@ -46,34 +106,18 @@ namespace AIFramework.Contracts.Gameplay
         public int Count { get; }
     }
 
-    /// <summary>
-    /// 出门结算报告。不可变 DTO，<b>只允许在 <c>CollectResult()</c> 内构造一次</b>，
-    /// <c>Step()</c> 内禁止构造或刷新它（否则帧内必然产生堆分配）。
-    /// </summary>
-    public sealed class GameplayResult
+    /// <summary>战斗内核输出的通用战斗详情。</summary>
+    public sealed class CombatOutcome
     {
-        public GameplayResult(
-            GameplayKernelType kernelType,
-            bool isVictory,
-            int stepCount,
+        public CombatOutcome(
             int remainingUnits,
-            IReadOnlyList<GameplayTag> triggeredTags,
-            IReadOnlyList<LootItem> loots)
+            IReadOnlyList<GameplayTag>? triggeredTags,
+            IReadOnlyList<LootItem>? loots)
         {
-            KernelType = kernelType;
-            IsVictory = isVictory;
-            StepCount = stepCount;
             RemainingUnits = remainingUnits;
-            TriggeredTags = triggeredTags;
-            Loots = loots;
+            TriggeredTags = triggeredTags ?? Array.Empty<GameplayTag>();
+            Loots = loots ?? Array.Empty<LootItem>();
         }
-
-        public GameplayKernelType KernelType { get; }
-
-        public bool IsVictory { get; }
-
-        /// <summary>推演步数（回合数或逻辑帧数）。</summary>
-        public int StepCount { get; }
 
         public int RemainingUnits { get; }
 
@@ -82,6 +126,51 @@ namespace AIFramework.Contracts.Gameplay
 
         /// <summary>请求发放的战利品清单。</summary>
         public IReadOnlyList<LootItem> Loots { get; }
+    }
+
+    /// <summary>
+    /// 出门结算报告。不可变 DTO，<b>只允许在 <c>CollectResult()</c> 内构造一次</b>，
+    /// <c>Step()</c> 内禁止构造或刷新它（否则帧内必然产生堆分配）。
+    /// </summary>
+    public sealed class GameplayResult
+    {
+        public GameplayResult(
+            GameSessionId sessionId,
+            GameplayCartridgeId cartridgeId,
+            bool isVictory,
+            int stepCount,
+            object? detail = null)
+        {
+            SessionId = sessionId;
+            CartridgeId = cartridgeId;
+            IsVictory = isVictory;
+            StepCount = stepCount;
+            Detail = detail;
+        }
+
+        public GameSessionId SessionId { get; }
+
+        public GameplayCartridgeId CartridgeId { get; }
+
+        public bool IsVictory { get; }
+
+        /// <summary>推演步数（回合数或逻辑帧数）。</summary>
+        public int StepCount { get; }
+
+        public object? Detail { get; }
+
+        public bool TryGetDetail<T>(out T detail)
+            where T : class
+        {
+            if (Detail is T typed)
+            {
+                detail = typed;
+                return true;
+            }
+
+            detail = default!;
+            return false;
+        }
     }
 
     /// <summary>
@@ -100,15 +189,6 @@ namespace AIFramework.Contracts.Gameplay
         /// 成功调用一次即交还会话所有权。
         /// </summary>
         GameplayResult CollectResult();
-    }
-
-    /// <summary>
-    /// 会话工厂。唯一实现方是装配层（Console / Unity 适配壳）；
-    /// <c>Core</c> 与 <c>Features</c> 一律不得实现，因为二者只依赖 Contracts。
-    /// </summary>
-    public interface IGameplayKernelFactory
-    {
-        IGameplaySession Create(GameplayKernelType type, in GameplayInitData init);
     }
 
     /// <summary>

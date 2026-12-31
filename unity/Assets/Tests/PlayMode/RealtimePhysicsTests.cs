@@ -2,6 +2,7 @@ using System.Collections;
 using AIFramework.Adapters.Unity;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Numerics;
+using AIFramework.Kernel.Realtime;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -27,7 +28,7 @@ namespace AIFramework.Tests.PlayMode
             try
             {
                 var init = new GameplayInitData(levelId: 1, randomSeed: 20261120, unitCount: 2);
-                IGameplaySession session = host.Sessions.Begin(GameplayKernelType.Realtime, in init);
+                IGameplaySession session = host.Sessions.Begin(GameplayCartridgeId.Realtime, in init);
 
                 IRealtimeSandbox sandbox = host.Sessions.Current as IRealtimeSandbox;
                 Assert.IsNotNull(sandbox, "Realtime 会话未实现 IRealtimeSandbox。");
@@ -53,10 +54,11 @@ namespace AIFramework.Tests.PlayMode
                 // 等一帧让新碰撞体真正进入物理世界（Unity 在新建 Collider 后需要一次同步）。
                 yield return null;
 
+                float fixedStep = ((IGameplayStepContract)session).FixedDeltaSeconds;
                 int frames = 0;
                 while (!session.IsFinished && frames < 600)
                 {
-                    session.Step(1f / 60f);
+                    session.Step(fixedStep);
                     binder.Sync();
                     frames++;
                     yield return null;
@@ -86,7 +88,7 @@ namespace AIFramework.Tests.PlayMode
             try
             {
                 var init = new GameplayInitData(levelId: 1, randomSeed: 777, unitCount: 1);
-                IGameplaySession session = host.Sessions.Begin(GameplayKernelType.Realtime, in init);
+                IGameplaySession session = host.Sessions.Begin(GameplayCartridgeId.Realtime, in init);
 
                 IRealtimeSandbox sandbox = host.Sessions.Current as IRealtimeSandbox;
                 IUnitWorldReadView units = session as IUnitWorldReadView;
@@ -107,7 +109,7 @@ namespace AIFramework.Tests.PlayMode
                 float startZ = bullet.transform.position.z;
                 for (int i = 0; i < 10; i++)
                 {
-                    session.Step(1f / 60f);
+                    session.Step(BattleWorld.DefaultFixedDeltaSeconds);
                     binder.Sync();
                     yield return null;
                 }

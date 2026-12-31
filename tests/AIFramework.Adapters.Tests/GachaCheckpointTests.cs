@@ -30,10 +30,10 @@ namespace AIFramework.Adapters.Tests
                 CqeBus firstBus = new CqeBus();
                 InventoryHandler firstInventory = Open(checkpoint, firstBus);
                 ZeroRandomSource firstRandom = new ZeroRandomSource();
-                GachaHandler first = new GachaHandler(firstBus, firstRandom, loader, firstInventory.ExecuteBatch);
+                GachaHandler first = new GachaHandler(firstBus, firstRandom, loader, firstInventory);
                 first.Register(firstBus);
 
-                Assert.True(first.TryDraw(1, "gacha:restart-1"));
+                Assert.True(first.TryDraw(1, new OperationId("gacha:restart-1")));
                 Assert.Equal(900, firstInventory.GetCount(MetaItemIds.Gold));
                 Assert.Equal(1, firstInventory.GetCount(20001));
                 Assert.Equal(1, firstRandom.CallCount);
@@ -45,17 +45,17 @@ namespace AIFramework.Adapters.Tests
                 secondBus.Subscribe<ItemGrantedEvent>(spy);
                 secondBus.Subscribe<GachaDrawnEvent>(spy);
                 ZeroRandomSource secondRandom = new ZeroRandomSource();
-                GachaHandler second = new GachaHandler(secondBus, secondRandom, loader, secondInventory.ExecuteBatch);
+                GachaHandler second = new GachaHandler(secondBus, secondRandom, loader, secondInventory);
                 second.Register(secondBus);
 
-                Assert.False(second.TryDraw(1, "gacha:restart-1"));
+                Assert.False(second.TryDraw(1, new OperationId("gacha:restart-1")));
                 Assert.Equal(900, secondInventory.GetCount(MetaItemIds.Gold));
                 Assert.Equal(1, secondInventory.GetCount(20001));
                 Assert.Equal(0, secondRandom.CallCount);
                 Assert.Null(second.LastResult);
                 Assert.Equal(0, spy.Count);
 
-                Assert.True(second.TryDraw(1, "gacha:restart-2"));
+                Assert.True(second.TryDraw(1, new OperationId("gacha:restart-2")));
                 Assert.Equal(800, secondInventory.GetCount(MetaItemIds.Gold));
                 Assert.Equal(2, secondInventory.GetCount(20001));
                 Assert.Equal(1, secondRandom.CallCount);

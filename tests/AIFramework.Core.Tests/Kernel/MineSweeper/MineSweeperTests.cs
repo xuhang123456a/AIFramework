@@ -765,8 +765,30 @@ namespace AIFramework.Core.Tests.Kernel
 
             GameplayResult result = world.CollectResult();
             Assert.True(result.IsVictory);
-            Assert.Equal(GameplayKernelType.Turn, result.KernelType);
-            Assert.NotEmpty(result.Loots);
+            Assert.Equal(GameplayCartridgeId.MineSweeper, result.CartridgeId);
+
+            // 扫雷不产出战斗详情：Detail 必须为 null，不能伪造 CombatOutcome 字段。
+            Assert.Null(result.Detail);
+            Assert.False(result.TryGetDetail(out CombatOutcome _));
+        }
+
+        [Fact]
+        public void MineSweeper_ImplementsVariableStepContract_AndDoesNotFabricateCombatOutcome()
+        {
+            MineSweeperWorld world = MakeWorld(seed: 66);
+            IGameplayStepContract contract = Assert.IsAssignableFrom<IGameplayStepContract>(world);
+            Assert.Equal(GameplayStepMode.Variable, contract.StepMode);
+            Assert.Equal(0f, contract.FixedDeltaSeconds);
+
+            world.TryReveal(world.Rows / 2, world.Cols / 2);
+            ClearBoardLikePerfectPlayer(world);
+
+            GameplayResult result = world.CollectResult();
+            Assert.True(result.IsVictory);
+            Assert.Equal(GameplayStepMode.Variable, contract.StepMode);
+            Assert.Null(result.Detail);
+            Assert.False(result.TryGetDetail(out CombatOutcome outcome));
+            Assert.Null(outcome);
         }
 
         [Fact]
@@ -1277,7 +1299,8 @@ namespace AIFramework.Core.Tests.Kernel
 
             GameplayResult result = world.CollectResult();
             Assert.False(result.IsVictory);
-            Assert.Empty(result.Loots);
+            Assert.Null(result.Detail);
+            Assert.False(result.TryGetDetail(out CombatOutcome _));
 
             world.Reset();
             Assert.False(timed.IsTimedOut);

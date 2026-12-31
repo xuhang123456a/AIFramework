@@ -303,7 +303,7 @@ namespace AIFramework.Adapters.Unity
         {
             _modules.Register(new OptionalFeatureModule<GachaHandler>(
                 "Feature.Gacha",
-                ctx => { var h = new GachaHandler(ctx.Bus, _random, ctx.Tables, _inventory.ExecuteBatch); h.Register(ctx.Bus); return h; },
+                ctx => { var h = new GachaHandler(ctx.Bus, _random, ctx.Tables, _inventory); h.Register(ctx.Bus); return h; },
                 h => _gacha = h,
                 _ => _gacha = null));
         }

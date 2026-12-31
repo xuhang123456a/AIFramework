@@ -7,7 +7,7 @@ using AIFramework.Contracts.Numerics;
 namespace AIFramework.Kernel.Realtime
 {
     /// <summary>
-    /// 强实时固定帧战斗沙盒（<see cref="GameplayKernelType.Realtime"/>）。
+    /// 强实时固定帧战斗沙盒。
     /// <para>
     /// <see cref="Step(float)"/> 严格按固定 6 阶段推进，每帧顺序写死：
     /// 1 输入采集 → 2 Buff 步进 → 3 技能时间轴 → 4 空间碰撞与伤害仲裁 →
@@ -21,8 +21,15 @@ namespace AIFramework.Kernel.Realtime
     /// </para>
     /// </summary>
     public sealed partial class BattleWorld
-        : IGameplaySession, IRealtimeSandbox, IUnitWorldReadView, IProjectileWorldReadView, IIntentWriter
+        : IGameplaySession,
+          IGameplayStepContract,
+          IRealtimeSandbox,
+          IUnitWorldReadView,
+          IProjectileWorldReadView,
+          IIntentWriter
     {
+        public const float DefaultFixedDeltaSeconds = 1f / 60f;
+
         /// <summary>单位槽位下限容量（构造期一次分配）。</summary>
         private const int MinUnitCapacity = 64;
 
@@ -73,6 +80,10 @@ namespace AIFramework.Kernel.Realtime
         private readonly ISkillInteractionPhase[] _phases;
 
         private readonly ISpatialQuery _spatial;
+
+        private readonly float _fixedDeltaSeconds;
+        private readonly GameSessionId _sessionId;
+        private readonly GameplayCartridgeId _cartridgeId;
 
         /// <summary>控制意图缓冲（构造期一次分配）。</summary>
         private IntentBuffer<ControlIntent> _controlIntents;
@@ -136,8 +147,19 @@ namespace AIFramework.Kernel.Realtime
         public BattleWorld(
             in GameplayInitData init,
             ISpatialQuery? spatial,
-            IReadOnlyList<ISkillInteractionPhase> phases)
+            IReadOnlyList<ISkillInteractionPhase> phases,
+            float fixedDeltaSeconds = DefaultFixedDeltaSeconds,
+            GameSessionId sessionId = default,
+            GameplayCartridgeId cartridgeId = default)
         {
+            if (fixedDeltaSeconds <= 0f || float.IsNaN(fixedDeltaSeconds) || float.IsInfinity(fixedDeltaSeconds))
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(fixedDeltaSeconds),
+                    fixedDeltaSeconds,
+                    "固定步长必须为有限正数。");
+            }
+
             int unitCapacity = ResolveUnitCapacity(init.UnitCount);
             int projectileCapacity = unitCapacity * 2;
 
@@ -146,6 +168,9 @@ namespace AIFramework.Kernel.Realtime
             _skillCount = phases?.Count ?? 0;
             _phases = CreatePhases(phases, unitCapacity);
             _spatial = spatial != null ? spatial : (ISpatialQuery)new LinearSpatialQuery(this);
+            _fixedDeltaSeconds = fixedDeltaSeconds;
+            _sessionId = sessionId;
+            _cartridgeId = cartridgeId.IsValid ? cartridgeId : GameplayCartridgeId.Realtime;
 
             _controlIntents = new IntentBuffer<ControlIntent>(ControlIntentCapacity);
             _moveIntents = new IntentBuffer<MoveIntent>(MoveIntentCapacity);
@@ -175,6 +200,26 @@ namespace AIFramework.Kernel.Realtime
         public int FrameId
         {
             get { return _frameId; }
+        }
+
+        public GameplayStepMode StepMode
+        {
+            get { return GameplayStepMode.Fixed; }
+        }
+
+        public float FixedDeltaSeconds
+        {
+            get { return _fixedDeltaSeconds; }
+        }
+
+        public GameSessionId SessionId
+        {
+            get { return _sessionId; }
+        }
+
+        public GameplayCartridgeId CartridgeId
+        {
+            get { return _cartridgeId; }
         }
 
         /// <summary>已占用单位槽位数（含已阵亡但仍占位的单位）。</summary>
@@ -294,21 +339,31 @@ namespace AIFramework.Kernel.Realtime
 
         /// <summary>
         /// 推进一个逻辑帧，严格按 6 阶段固定顺序执行。
-        /// 已结束的会话再调用为空操作（不推进 <see cref="FrameId"/>）。
+        /// <paramref name="deltaSeconds"/> 必须严格等于 <see cref="FixedDeltaSeconds"/>，
+        /// 否则抛 <see cref="ArgumentOutOfRangeException"/>；已结束的会话以合法步长调用为空操作。
         /// </summary>
         public void Step(float deltaSeconds)
         {
+            if (deltaSeconds <= 0f
+                || float.IsNaN(deltaSeconds)
+                || float.IsInfinity(deltaSeconds)
+                || deltaSeconds != _fixedDeltaSeconds)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(deltaSeconds),
+                    deltaSeconds,
+                    "实时内核只接受固定步长 " + _fixedDeltaSeconds + " 秒。");
+            }
+
             if (IsFinished)
             {
                 return;
             }
 
-            float stepSeconds = deltaSeconds > 0f ? deltaSeconds : 0f;
-
             StageInputCollect();
             StageBuffTick();
             StageSkillTimeline();
-            StageCollisionAndDamage(stepSeconds);
+            StageCollisionAndDamage(_fixedDeltaSeconds);
             StageMovementArbitration();
             StageCleanupAndSnapshot();
         }
@@ -390,13 +445,11 @@ namespace AIFramework.Kernel.Realtime
 
             IReadOnlyList<GameplayTag> triggeredTags = BuildTriggeredTagArray();
 
-            return new GameplayResult(
-                GameplayKernelType.Realtime,
-                isVictory,
-                _frameId,
+            CombatOutcome outcome = new CombatOutcome(
                 aliveUnits,
                 triggeredTags,
                 Array.Empty<LootItem>());
+            return new GameplayResult(_sessionId, _cartridgeId, isVictory, _frameId, outcome);
         }
 
         /// <summary>把触发标签表按实际条数落成出门口 DTO 需要的数组（仅在 CollectResult 内调用）。</summary>

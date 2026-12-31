@@ -116,13 +116,13 @@ namespace AIFramework.Features.Tests.Gacha
             Assert.Equal(GachaFixture.RareItemId, grants[3].ItemId);
             Assert.True(events[3].IsRare);
 
-            // 1 条扣费 + 10 条发货 + 10 条事件，且严格按"每抽 Grant → Event"交错。
+            // 1 条扣费 + 10 条发货 + 10 条事件：发货在事务命令阶段完成，抽中事件在提交后统一广播。
             Assert.Equal(21, harness.Messages.Count);
             Assert.IsType<ConsumeItemCommand>(harness.Messages[0]);
             for (int i = 0; i < 10; i++)
             {
-                Assert.IsType<GrantItemCommand>(harness.Messages[1 + (i * 2)]);
-                Assert.IsType<GachaDrawnEvent>(harness.Messages[2 + (i * 2)]);
+                Assert.IsType<GrantItemCommand>(harness.Messages[1 + i]);
+                Assert.IsType<GachaDrawnEvent>(harness.Messages[11 + i]);
             }
         }
 
@@ -385,7 +385,7 @@ namespace AIFramework.Features.Tests.Gacha
             InvalidOperationException fromHandler = Assert.Throws<InvalidOperationException>(
                 () =>
                 {
-                    new GachaHandler(new CqeBus(), new SequenceRandomSource(), loader);
+                    new GachaHandler(new CqeBus(), new SequenceRandomSource(), loader, new GachaTransactionStub());
                 });
             Assert.Contains(GachaLoaderStub.TableName, fromHandler.Message);
 
@@ -414,7 +414,7 @@ namespace AIFramework.Features.Tests.Gacha
             Assert.Throws<InvalidDataException>(
                 () =>
                 {
-                    new GachaHandler(new CqeBus(), new SequenceRandomSource(), loader);
+                    new GachaHandler(new CqeBus(), new SequenceRandomSource(), loader, new GachaTransactionStub());
                 });
         }
 
@@ -612,29 +612,79 @@ namespace AIFramework.Features.Tests.Gacha
         {
             GachaLoaderStub loader = GachaFixture.DefaultLoader();
             SequenceRandomSource random = new SequenceRandomSource();
+            GachaTransactionStub transaction = new GachaTransactionStub();
 
             Assert.Throws<ArgumentNullException>(
                 () =>
                 {
-                    new GachaHandler(null!, random, loader);
+                    new GachaHandler(null!, random, loader, transaction);
                 });
             Assert.Throws<ArgumentNullException>(
                 () =>
                 {
-                    new GachaHandler(new CqeBus(), null!, loader);
+                    new GachaHandler(new CqeBus(), null!, loader, transaction);
                 });
             Assert.Throws<ArgumentNullException>(
                 () =>
                 {
-                    new GachaHandler(new CqeBus(), random, null!);
+                    new GachaHandler(new CqeBus(), random, null!, transaction);
+                });
+            Assert.Throws<ArgumentNullException>(
+                () =>
+                {
+                    new GachaHandler(new CqeBus(), random, loader, null!);
                 });
 
-            GachaHandler handler = new GachaHandler(new CqeBus(), random, loader);
+            GachaHandler handler = new GachaHandler(new CqeBus(), random, loader, transaction);
             Assert.Throws<ArgumentNullException>(
                 () =>
                 {
                     handler.Register(null!);
                 });
+        }
+
+        // ---------- 事务幂等 ----------
+
+        [Fact]
+        public void DrawCommand_WithSameOperationId_DoesNotDrawTwice()
+        {
+            SequenceRandomSource random = new SequenceRandomSource(0);
+            GachaHarness harness = GachaHarness.Create(GachaFixture.DefaultLoader(), random, 500);
+            OperationId operationId = new OperationId("gacha:cmd-1");
+
+            harness.Bus.Send(new DrawGachaCommand(1, operationId));
+
+            Assert.Equal(400, harness.Inventory.GetCount(MetaItemIds.Gold));
+            Assert.Equal(1, harness.Inventory.GetCount(GachaFixture.CommonItemId));
+            Assert.Equal(3, harness.Messages.Count);
+            Assert.Equal(1, random.CallCount);
+            Assert.Equal(1, harness.Handler.PityCounter);
+
+            harness.Bus.Send(new DrawGachaCommand(1, operationId));
+
+            Assert.Equal(400, harness.Inventory.GetCount(MetaItemIds.Gold));
+            Assert.Equal(1, harness.Inventory.GetCount(GachaFixture.CommonItemId));
+            Assert.Equal(3, harness.Messages.Count);
+            Assert.Equal(1, random.CallCount);
+            Assert.Equal(1, harness.Handler.PityCounter);
+        }
+
+        [Fact]
+        public void DrawCommand_WithDifferentOrUndefinedOperationId_DrawsEachTime()
+        {
+            SequenceRandomSource random = new SequenceRandomSource(0, 0, 0, 0);
+            GachaHarness harness = GachaHarness.Create(GachaFixture.DefaultLoader(), random, 1000);
+
+            harness.Bus.Send(new DrawGachaCommand(1, new OperationId("gacha:cmd-a")));
+            harness.Bus.Send(new DrawGachaCommand(1, new OperationId("gacha:cmd-b")));
+            harness.Bus.Send(new DrawGachaCommand(1));
+            harness.Bus.Send(new DrawGachaCommand(1));
+
+            Assert.Equal(600, harness.Inventory.GetCount(MetaItemIds.Gold));
+            Assert.Equal(4, harness.Inventory.GetCount(GachaFixture.CommonItemId));
+            Assert.Equal(12, harness.Messages.Count);
+            Assert.Equal(4, random.CallCount);
+            Assert.Equal(4, harness.Handler.PityCounter);
         }
 
         private static GachaResult RequireResult(GachaHandler handler)

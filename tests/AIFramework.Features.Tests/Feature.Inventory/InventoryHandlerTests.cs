@@ -51,7 +51,7 @@ namespace AIFramework.Features.Tests.Inventory
         }
 
         [Fact]
-        public void ExecuteBatch_EmptyCommitWithOperationId_IsPersistedAndReplayIsNoOp()
+        public void Execute_EmptyCommitWithOperationId_IsPersistedAndReplayIsNoOp()
         {
             int persistCalls = 0;
             int committed = 0;
@@ -64,8 +64,9 @@ namespace AIFramework.Features.Tests.Inventory
                     savedReceipts = receipts;
                 });
 
-            Assert.True(handler.ExecuteBatch("settle:1", () => { }, () => committed++));
-            Assert.False(handler.ExecuteBatch("settle:1", () => throw new Exception("重复执行"), () => committed++));
+            OperationId operationId = new OperationId("settle:1");
+            Assert.True(handler.Execute(operationId, () => { }, () => committed++));
+            Assert.False(handler.Execute(operationId, () => throw new Exception("重复执行"), () => committed++));
 
             Assert.Equal(1, persistCalls);
             Assert.Equal(1, committed);
@@ -73,11 +74,12 @@ namespace AIFramework.Features.Tests.Inventory
         }
 
         [Fact]
-        public void ExecuteBatch_PersistenceFailure_CanRetrySameOperationId()
+        public void Execute_PersistenceFailure_CanRetrySameOperationId()
         {
             bool failPersist = true;
             int persistCalls = 0;
             int committed = 0;
+            OperationId operationId = new OperationId("buy:1");
             var harness = new Harness();
             harness.Handler.RestoreOnce(new[] { new InventoryEntrySnapshot(Gold, 100) }, Array.Empty<string>(),
                 (_, _) =>
@@ -86,20 +88,98 @@ namespace AIFramework.Features.Tests.Inventory
                     if (failPersist) throw new System.IO.IOException("disk full");
                 });
 
-            Assert.Throws<System.IO.IOException>(() => harness.Handler.ExecuteBatch(
-                "buy:1", () => harness.Handler.Handle(new ConsumeItemCommand(Gold, 40, ReasonTagId)), () => committed++));
+            Assert.Throws<System.IO.IOException>(() => harness.Handler.Execute(
+                operationId, () => harness.Handler.Handle(new ConsumeItemCommand(Gold, 40, ReasonTagId)), () => committed++));
             Assert.Equal(100, harness.Handler.GetCount(Gold));
             Assert.Empty(harness.Consumed.Events);
             Assert.Equal(0, committed);
 
             failPersist = false;
-            Assert.True(harness.Handler.ExecuteBatch(
-                "buy:1", () => harness.Handler.Handle(new ConsumeItemCommand(Gold, 40, ReasonTagId)), () => committed++));
+            Assert.True(harness.Handler.Execute(
+                operationId, () => harness.Handler.Handle(new ConsumeItemCommand(Gold, 40, ReasonTagId)), () => committed++));
 
             Assert.Equal(60, harness.Handler.GetCount(Gold));
             Assert.Single(harness.Consumed.Events);
             Assert.Equal(1, committed);
             Assert.Equal(2, persistCalls);
+        }
+
+        [Fact]
+        public void Execute_WithNoneOperationId_RunsEveryBatchWithoutPersistingReceipt()
+        {
+            int persistCalls = 0;
+            int committed = 0;
+            string[]? savedReceipts = null;
+            var handler = new InventoryHandler();
+            handler.RestoreOnce(new[] { new InventoryEntrySnapshot(Gold, 100) }, Array.Empty<string>(),
+                (_, receipts) =>
+                {
+                    persistCalls++;
+                    savedReceipts = receipts;
+                });
+
+            Assert.True(handler.Execute(
+                OperationId.None,
+                () => handler.Handle(new ConsumeItemCommand(Gold, 10, ReasonTagId)),
+                () => committed++));
+            Assert.True(handler.Execute(
+                OperationId.None,
+                () => handler.Handle(new ConsumeItemCommand(Gold, 10, ReasonTagId)),
+                () => committed++));
+
+            Assert.Equal(80, handler.GetCount(Gold));
+            Assert.Equal(2, committed);
+            Assert.Equal(2, persistCalls);
+            Assert.Empty(savedReceipts!);
+        }
+
+        [Fact]
+        public void Execute_WithDifferentOperationIds_ExecutesIndependently()
+        {
+            int persistCalls = 0;
+            string[][] savedReceipts = new string[2][];
+            int receiptIndex = 0;
+            var handler = new InventoryHandler();
+            handler.RestoreOnce(new[] { new InventoryEntrySnapshot(Gold, 100) }, Array.Empty<string>(),
+                (_, receipts) =>
+                {
+                    savedReceipts[receiptIndex++] = receipts;
+                    persistCalls++;
+                });
+
+            Assert.True(handler.Execute(
+                new OperationId("buy:1"),
+                () => handler.Handle(new ConsumeItemCommand(Gold, 10, ReasonTagId)),
+                () => { }));
+            Assert.True(handler.Execute(
+                new OperationId("buy:2"),
+                () => handler.Handle(new ConsumeItemCommand(Gold, 20, ReasonTagId)),
+                () => { }));
+
+            Assert.Equal(70, handler.GetCount(Gold));
+            Assert.Equal(2, persistCalls);
+            Assert.Equal(new[] { "buy:1" }, savedReceipts[0]);
+            Assert.Equal(new[] { "buy:1", "buy:2" }, savedReceipts[1]);
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData("   ")]
+        public void OperationId_BlankValue_ThrowsArgumentException(string value)
+        {
+            ArgumentException error = Assert.Throws<ArgumentException>(() => new OperationId(value));
+            Assert.Equal("value", error.ParamName);
+        }
+
+        [Fact]
+        public void OperationId_NoneAndDefinedExposeExpectedState()
+        {
+            Assert.False(OperationId.None.IsDefined);
+            Assert.Null(OperationId.None.Value);
+
+            OperationId defined = new OperationId("settle:1");
+            Assert.True(defined.IsDefined);
+            Assert.Equal("settle:1", defined.Value);
         }
 
         [Fact]

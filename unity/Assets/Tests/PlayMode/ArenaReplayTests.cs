@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
@@ -8,6 +9,7 @@ using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Meta;
 using AIFramework.Core.Replay;
 using AIFramework.Features.Arena;
+using AIFramework.Kernel.Realtime;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -177,7 +179,7 @@ namespace AIFramework.Tests.PlayMode
 
             var sessions = AIFrameworkApp.EnsureHost().Sessions;
             var init = new GameplayInitData(1, 7, 2);
-            using var next = sessions.BeginOwned(GameplayKernelType.Turn, in init);
+            using var next = sessions.BeginOwned(GameplayCartridgeId.Turn, in init);
             yield return UnloadTestScene();
             Assert.IsTrue(next.IsCurrent);
 
@@ -215,13 +217,35 @@ namespace AIFramework.Tests.PlayMode
                 if (timeout)
                 {
                     Assert.AreEqual(10, controller.TotalWaves, "应使用随包波次表，不能回退到内置三波。");
-                    // 使用场景现有的步长配置重开。帧数达到预算前，飞行物不会命中。
+                    // 保持严格的 BattleWorld 固定步长契约，通过拉长波次间隔超过帧预算触发真实超时判负，
+                    // 且实战与回放共用同一份波次脚本。
                     const BindingFlags privateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
-                    typeof(ArenaController).GetField("fixedStepSeconds", privateInstance).SetValue(controller, 0.000001f);
+                    FieldInfo tableField = typeof(ArenaController).GetField("_tableWaves", privateInstance);
+                    Array rawWaves = (Array)tableField.GetValue(controller);
+                    Assert.IsNotNull(rawWaves, "应加载波次表。");
+                    Type rowType = rawWaves.GetType().GetElementType();
+                    ConstructorInfo rowCtor = rowType.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)[0];
+                    Array delayedWaves = Array.CreateInstance(rowType, rawWaves.Length);
+                    for (int i = 0; i < rawWaves.Length; i++)
+                    {
+                        object row = rawWaves.GetValue(i);
+                        object delayed = rowCtor.Invoke(new[]
+                        {
+                            rowType.GetProperty("WaveIndex", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).GetValue(row),
+                            rowType.GetProperty("EnemyCount", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).GetValue(row),
+                            rowType.GetProperty("EnemyHp", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).GetValue(row),
+                            rowType.GetProperty("EnemySpeedPermille", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).GetValue(row),
+                            (object)100000,
+                            rowType.GetProperty("RewardGold", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).GetValue(row),
+                            rowType.GetProperty("BossFlag", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).GetValue(row)
+                        });
+                        delayedWaves.SetValue(delayed, i);
+                    }
+                    tableField.SetValue(controller, delayedWaves);
                     typeof(ArenaController).GetMethod("StartArena", privateInstance).Invoke(controller, null);
 
                     int budget = ArenaRules.FrameBudget(controller.TotalWaves);
-                    for (int i = 0; i < budget && controller.CurrentWave > 0; i++)
+                    for (int i = 0; i < budget + 10 && controller.CurrentWave > 0; i++)
                     {
                         yield return null;
                     }

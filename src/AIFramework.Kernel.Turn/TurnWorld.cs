@@ -6,7 +6,7 @@ using AIFramework.Contracts.Gameplay;
 namespace AIFramework.Kernel.Turn
 {
     /// <summary>
-    /// 回合 / 状态流玩法沙盒（<see cref="GameplayKernelType.Turn"/>）。
+    /// 回合 / 状态流玩法沙盒。
     /// <para>
     /// 推演模型：外部把 <see cref="TurnAction"/> 投入预分配环形队列；每次 <see cref="Step(float)"/>
     /// 出队一个动作，对目标敌人造成 1 点伤害；队列空则打首个存活敌人。
@@ -16,7 +16,7 @@ namespace AIFramework.Kernel.Turn
     /// 不申请任何托管堆内存；堆数组只在 <see cref="CollectResult"/> 里按结算结果分配。
     /// </para>
     /// </summary>
-    public sealed class TurnWorld : IGameplaySession
+    public sealed class TurnWorld : IGameplaySession, IGameplayStepContract
     {
         /// <summary>回合动作环形队列的定长容量：满则丢弃新动作并计一次溢出。</summary>
         private const int ActionQueueCapacity = 64;
@@ -31,6 +31,8 @@ namespace AIFramework.Kernel.Turn
         private readonly TurnAction[] _actions;
 
         private readonly int _maxSteps;
+        private readonly GameSessionId _sessionId;
+        private readonly GameplayCartridgeId _cartridgeId;
 
         /// <summary>环形队列头下标。</summary>
         private int _queueHead;
@@ -44,7 +46,10 @@ namespace AIFramework.Kernel.Turn
 
         private bool _resultCollected;
 
-        public TurnWorld(in GameplayInitData init)
+        public TurnWorld(
+            in GameplayInitData init,
+            GameSessionId sessionId = default,
+            GameplayCartridgeId cartridgeId = default)
         {
             int enemyCount = init.UnitCount > 0 ? init.UnitCount : 0;
 
@@ -57,6 +62,8 @@ namespace AIFramework.Kernel.Turn
             // MaxSteps = UnitCount * 3，至少 1（UnitCount <= 0 时同样兜底为 1，保证会话必然可结束）。
             long requestedSteps = (long)enemyCount * 3L;
             _maxSteps = requestedSteps > 1L ? (int)requestedSteps : 1;
+            _sessionId = sessionId;
+            _cartridgeId = cartridgeId.IsValid ? cartridgeId : GameplayCartridgeId.Turn;
 
             _actions = new TurnAction[ActionQueueCapacity];
             _queueHead = 0;
@@ -70,6 +77,26 @@ namespace AIFramework.Kernel.Turn
         public int MaxSteps
         {
             get { return _maxSteps; }
+        }
+
+        public GameplayStepMode StepMode
+        {
+            get { return GameplayStepMode.Variable; }
+        }
+
+        public float FixedDeltaSeconds
+        {
+            get { return 0f; }
+        }
+
+        public GameSessionId SessionId
+        {
+            get { return _sessionId; }
+        }
+
+        public GameplayCartridgeId CartridgeId
+        {
+            get { return _cartridgeId; }
         }
 
         /// <summary>当前存活敌人数（HP &gt; 0）。</summary>
@@ -198,13 +225,8 @@ namespace AIFramework.Kernel.Turn
                 ? new LootItem[] { new LootItem(1001, 1) }
                 : Array.Empty<LootItem>();
 
-            return new GameplayResult(
-                GameplayKernelType.Turn,
-                isVictory,
-                _processedSteps,
-                alive,
-                Array.Empty<GameplayTag>(),
-                loots);
+            CombatOutcome outcome = new CombatOutcome(alive, Array.Empty<GameplayTag>(), loots);
+            return new GameplayResult(_sessionId, _cartridgeId, isVictory, _processedSteps, outcome);
         }
 
         /// <summary>取首个 HP &gt; 0 的敌人下标；无存活敌人返回 -1。</summary>

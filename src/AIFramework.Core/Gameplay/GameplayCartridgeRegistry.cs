@@ -6,10 +6,9 @@ using AIFramework.Contracts.Gameplay;
 namespace AIFramework.Core.Gameplay
 {
     /// <summary>
-    /// 开放式玩法卡带注册表：同时实现 <see cref="IGameplayCartridgeRegistry"/> 与
-    /// <see cref="IGameplayKernelFactory"/>，使新增玩法只需外部注册，不必修改枚举与工厂分支。
+    /// 开放式玩法卡带注册表：新增玩法只需外部注册，不必修改核心宿主。
     /// </summary>
-    public sealed class GameplayCartridgeRegistry : IGameplayCartridgeRegistry, IGameplayKernelFactory
+    public sealed class GameplayCartridgeRegistry : IGameplayCartridgeRegistry
     {
         private readonly Dictionary<GameplayCartridgeId, GameplaySessionCreator> _creators =
             new Dictionary<GameplayCartridgeId, GameplaySessionCreator>();
@@ -102,13 +101,6 @@ namespace AIFramework.Core.Gameplay
             }
 
             throw new InvalidOperationException("未注册玩法卡带：" + request.CartridgeId.Value + "。");
-        }
-
-        /// <inheritdoc />
-        public IGameplaySession Create(GameplayKernelType type, in GameplayInitData init)
-        {
-            var request = new GameplaySessionRequest(GameplayCartridgeId.FromKernelType(type), in init);
-            return Create(in request);
         }
     }
 }

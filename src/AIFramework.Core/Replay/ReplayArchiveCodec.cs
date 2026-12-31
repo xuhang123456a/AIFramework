@@ -121,7 +121,7 @@ namespace AIFramework.Core.Replay
     {
         /// <summary>构造。</summary>
         /// <param name="slotKey">存储逻辑键。</param>
-        /// <param name="kernelType">内核类型码（取值见 <c>GameplayKernelType</c>）。</param>
+        /// <param name="kernelType">内核类型码（0=回合/离散，1=实时）。</param>
         /// <param name="levelId">关卡编号。</param>
         /// <param name="randomSeed">本局随机种子。</param>
         /// <param name="frameCount">录像帧数。</param>

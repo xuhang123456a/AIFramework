@@ -471,7 +471,7 @@ namespace AIFramework.Features.Tests.Quest
 
             internal void FinishGame()
             {
-                Bus.Publish(new GameFinishedEvent(GameplayKernelType.Turn, LevelId, true));
+                Bus.Publish(new GameFinishedEvent(GameSessionId.None, GameplayCartridgeId.Turn, LevelId, true));
             }
 
             internal List<T> MessagesOf<T>()

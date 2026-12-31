@@ -24,7 +24,7 @@
 
 ## 4. 行为规则
 
-1. `GameFinishedEvent` → **所有未领取任务**进度 +1，封顶 `targetCount`；进度真变化时先 `Publish(QuestProgressedEvent)`、再 `Send(RedDotDeltaCommand(+1))`。
+1. `GameFinishedEvent` 的有效 `SessionId` 在有界 FIFO 窗口（最近 1024 局）内已消费时直接忽略；首次或 `GameSessionId.None` → **所有未领取任务**进度 +1，封顶 `targetCount`。进度真变化时先 `Publish(QuestProgressedEvent)`、再 `Send(RedDotDeltaCommand(+1))`。
 2. `ClaimQuestRewardCommand` 合法路径顺序固定：`GrantItemCommand` → `QuestClaimedEvent` → `RedDotDeltaCommand(-1)` → `Claimed = true`。
 3. 未知 questId / 未完成（`progress < target`）/ 已领取 → **静默拒绝**：不发任何指令、不发事件、状态不变（命令通道不抛异常）。
 4. `GetState(questId)` 未知 ID → `ArgumentOutOfRangeException`：那是调用方编程错误，不是业务拒绝。

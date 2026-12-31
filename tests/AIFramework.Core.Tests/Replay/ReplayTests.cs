@@ -137,13 +137,13 @@ namespace AIFramework.Core.Tests.Replay
             ReplayRecorder recorder = new ReplayRecorder();
 
             ReplayHeader header = recorder.BuildHeader(
-                (int)GameplayKernelType.Realtime,
+                ReplayKernelCodes.Realtime,
                 42,
                 20241118,
                 3,
                 120);
 
-            Assert.Equal((int)GameplayKernelType.Realtime, header.KernelType);
+            Assert.Equal(ReplayKernelCodes.Realtime, header.KernelType);
             Assert.Equal(42, header.LevelId);
             Assert.Equal(20241118, header.RandomSeed);
             Assert.Equal(3, header.UnitCount);
@@ -452,22 +452,25 @@ namespace AIFramework.Core.Tests.Replay
             Assert.Equal(recordedFrames, replayed.World.FrameId);
             GameplayResult actual = replayed.World.CollectResult();
 
-            Assert.Equal(expected.KernelType, actual.KernelType);
+            Assert.Equal(expected.SessionId, actual.SessionId);
+            Assert.Equal(expected.CartridgeId, actual.CartridgeId);
             Assert.Equal(expected.IsVictory, actual.IsVictory);
             Assert.Equal(expected.StepCount, actual.StepCount);
-            Assert.Equal(expected.RemainingUnits, actual.RemainingUnits);
-            Assert.Equal(expected.Loots.Count, actual.Loots.Count);
-            Assert.Equal(expected.TriggeredTags.Count, actual.TriggeredTags.Count);
+            Assert.True(expected.TryGetDetail(out CombatOutcome expectedOutcome));
+            Assert.True(actual.TryGetDetail(out CombatOutcome actualOutcome));
+            Assert.Equal(expectedOutcome.RemainingUnits, actualOutcome.RemainingUnits);
+            Assert.Equal(expectedOutcome.Loots.Count, actualOutcome.Loots.Count);
+            Assert.Equal(expectedOutcome.TriggeredTags.Count, actualOutcome.TriggeredTags.Count);
 
-            for (int i = 0; i < expected.Loots.Count; i++)
+            for (int i = 0; i < expectedOutcome.Loots.Count; i++)
             {
-                Assert.Equal(expected.Loots[i].ItemId, actual.Loots[i].ItemId);
-                Assert.Equal(expected.Loots[i].Count, actual.Loots[i].Count);
+                Assert.Equal(expectedOutcome.Loots[i].ItemId, actualOutcome.Loots[i].ItemId);
+                Assert.Equal(expectedOutcome.Loots[i].Count, actualOutcome.Loots[i].Count);
             }
 
-            for (int i = 0; i < expected.TriggeredTags.Count; i++)
+            for (int i = 0; i < expectedOutcome.TriggeredTags.Count; i++)
             {
-                Assert.Equal(expected.TriggeredTags[i].Id, actual.TriggeredTags[i].Id);
+                Assert.Equal(expectedOutcome.TriggeredTags[i].Id, actualOutcome.TriggeredTags[i].Id);
             }
         }
     }

@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using AIFramework.Contracts.Cqe;
 using AIFramework.Contracts.Meta;
 using AIFramework.Contracts.Ports;
@@ -24,9 +25,14 @@ namespace AIFramework.Features.Quest
         /// <summary>任务发奖原因标签（因果日志追溯用）。</summary>
         private const int ClaimRewardReasonTagId = 6201;
 
+        /// <summary>已消费有效会话 ID 的有界去重窗口上限（FIFO 淘汰最早条目，防止内存无限增长）。</summary>
+        public const int MaxTrackedSessionIds = 1024;
+
         private readonly ICqeBus _bus;
         private readonly QuestTables _tables;
         private readonly QuestState[] _states;
+        private readonly HashSet<ulong> _consumedSessionIds = new HashSet<ulong>();
+        private readonly Queue<ulong> _consumedSessionOrder = new Queue<ulong>();
 
         /// <summary>加载子表并初始化全部任务状态（进度 0、未领取）。构造里不注册总线。</summary>
         /// <exception cref="ArgumentNullException"><paramref name="bus"/> 或 <paramref name="loader"/> 为 <c>null</c>。</exception>
@@ -80,7 +86,22 @@ namespace AIFramework.Features.Quest
         /// </summary>
         public void Handle(in GameFinishedEvent evt)
         {
-            // Phase 1 任务只按"局数"推进：kernelType / levelId / isVictory 均不参与过滤，
+            if (evt.SessionId.IsValid)
+            {
+                if (!_consumedSessionIds.Add(evt.SessionId.Value))
+                {
+                    return;
+                }
+
+                _consumedSessionOrder.Enqueue(evt.SessionId.Value);
+                while (_consumedSessionOrder.Count > MaxTrackedSessionIds)
+                {
+                    ulong evicted = _consumedSessionOrder.Dequeue();
+                    _consumedSessionIds.Remove(evicted);
+                }
+            }
+
+            // Phase 1 任务只按"局数"推进：cartridgeId / levelId / isVictory 均不参与过滤，
             // 需要按关卡或胜负区分时扩展子表列，而不是在这里加 if。
             for (int i = 0; i < _states.Length; i++)
             {
