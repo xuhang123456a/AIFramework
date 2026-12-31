@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
@@ -10,13 +11,16 @@ namespace AIFramework.Boot.AOT
     /// <summary>
     /// 极薄 AOT 启动控制器（挂在唯一内置场景 <c>BootScene.unity</c> 上）：
     /// 零引用任何 <c>AIFramework.*</c> 热更或业务程序集；
-    /// 启动后按顺序完成 YooAsset 资源包更新 → HybridCLR 热更 DLL 加载 → 反射进入热更入口 <c>HotUpdateEntry</c>。
+    /// 启动后按顺序完成健康账本冷启动裁决 → YooAsset 资源包更新（隔离/主备站/离线回退）
+    /// → HybridCLR 热更 DLL 两阶段加载 → 反射进入热更入口 <c>HotUpdateEntry</c>。
     /// </summary>
     [DisallowMultipleComponent]
     public sealed class BootController : MonoBehaviour
     {
         public const string DefaultNextScene = "LobbyScene";
         private const string LogPrefix = "[AIFramework/Boot] ";
+        private const string HealthDirArg = "-aifw-health-dir";
+        private const string NoHotUpdateArg = "-aifw-no-hot-update";
 
         [SerializeField] private string nextScene = DefaultNextScene;
         [SerializeField] private bool autoLoad = true;
@@ -49,6 +53,13 @@ namespace AIFramework.Boot.AOT
             }
 
             _bootCts = new CancellationTokenSource();
+            bool keepAlive = Application.isPlaying;
+            if (keepAlive)
+            {
+                // Single 场景切换会卸载 BootScene；提升为 DontDestroyOnLoad 确保完成 commitHealthy 与释放启动锁后再销毁。
+                DontDestroyOnLoad(gameObject);
+            }
+
             try
             {
                 await RunBootSequenceAsync(_bootCts.Token);
@@ -60,6 +71,13 @@ namespace AIFramework.Boot.AOT
             catch (Exception exception)
             {
                 Debug.LogError(LogPrefix + "启动流程失败：" + (exception.InnerException ?? exception));
+            }
+            finally
+            {
+                if (keepAlive && this != null && gameObject != null)
+                {
+                    Destroy(gameObject);
+                }
             }
         }
 
@@ -75,55 +93,283 @@ namespace AIFramework.Boot.AOT
 
         private async Task RunBootSequenceAsync(CancellationToken cancellationToken)
         {
-            ResourcePackage package;
+            string resolvedPackageName = string.IsNullOrWhiteSpace(packageName)
+                ? HotUpdatePackage.DefaultPackageName
+                : packageName.Trim();
+
+            // ---- 冷启动第一步：在任何 YooAsset 网络请求之前完成健康账本裁决 ----
+            string healthDirectory = ReadArgValue(Environment.GetCommandLineArgs(), HealthDirArg)
+                ?? Path.Combine(Application.persistentDataPath, "aifw-boot", "v1", "health");
+            var store = new BootHealthStore(healthDirectory);
+            IDisposable bootLock;
+            try
+            {
+                bootLock = store.AcquireBootLock();
+            }
+            catch (Exception lockError) when (lockError is IOException || lockError is UnauthorizedAccessException)
+            {
+                Debug.LogError(LogPrefix + "无法获取启动锁，终止本次启动：" + lockError.Message);
+                return;
+            }
+
+            try
+            {
+                await RunBootSequenceCoreAsync(resolvedPackageName, store, cancellationToken);
+            }
+            finally
+            {
+                bootLock.Dispose();
+            }
+        }
+
+        private async Task RunBootSequenceCoreAsync(
+            string resolvedPackageName,
+            BootHealthStore store,
+            CancellationToken cancellationToken)
+        {
+#if ENABLE_IL2CPP && !UNITY_EDITOR
+            // 只读本地 StreamingAssets/HotUpdate（不触碰网络），取得真实 Target / MotherId / AotDigest / BuiltinVersion。
+            LoadedHotUpdateBundle? motherAnchor = null;
+            string anchorError = string.Empty;
+            try
+            {
+                motherAnchor = await HotUpdatePackage.ReadAndVerifyMotherAnchorAsync(
+                    HybridClrAssemblyLoader.ReadStreamingAssetsBytesAsync, cancellationToken);
+            }
+            catch (Exception e) when (!(e is OperationCanceledException))
+            {
+                anchorError = e.Message;
+                Debug.LogError(LogPrefix + "读取母包锚点失败：" + e.Message);
+            }
+
+            if (motherAnchor == null)
+            {
+                await FailStopAsync("母包锚点无效，无法建立启动健康裁决：" + anchorError);
+                return;
+            }
+
+            string target = motherAnchor.Manifest.Target;
+            string motherId = motherAnchor.Manifest.MotherId;
+            string aotDigest = motherAnchor.Manifest.AotDigest;
+#else
+            LoadedHotUpdateBundle? motherAnchor = null;
+            string target = Application.platform == RuntimePlatform.Android
+                ? HotUpdateTarget.AndroidArm64
+                : HotUpdateTarget.Windows64;
+            string motherId = target + "-editor-simulate";
+            string aotDigest = "editor-simulate";
+#endif
+            BootHealthLoadResult loadResult = store.Load();
+            BootColdStartDecision decision = BootHealthGuard.BeginColdStart(
+                loadResult.Ledger, loadResult.Corrupted, motherId, target);
+            BootHealthLedger ledger = decision.Ledger;
+            bool preserveCorruptFiles = decision.PreserveCorruptFiles;
+
+            if (loadResult.Corrupted || loadResult.RecoveredFromBackup)
+            {
+                Debug.LogWarning(LogPrefix + "健康账本异常（corrupted=" + loadResult.Corrupted
+                    + ", recoveredFromBackup=" + loadResult.RecoveredFromBackup + "）："
+                    + (loadResult.ErrorMessage ?? "<none>"));
+            }
+
+            if (decision.LedgerChanged && !preserveCorruptFiles)
+            {
+                try
+                {
+                    store.Save(ledger);
+                }
+                catch (Exception saveError) when (saveError is IOException || saveError is UnauthorizedAccessException)
+                {
+                    Debug.LogError(LogPrefix + "冷启动裁决落盘失败：" + saveError.Message);
+                }
+            }
+
+            Debug.Log(LogPrefix + "冷启动裁决 reason=" + decision.Reason
+                + ", forceBuiltinOnly=" + decision.ForceBuiltinOnly
+                + ", ledgerChanged=" + decision.LedgerChanged
+                + (string.IsNullOrEmpty(decision.QuarantinedVersion)
+                    ? string.Empty
+                    : ", quarantinedVersion=" + decision.QuarantinedVersion)
+                + ", quarantined=" + ledger.Quarantined.Count
+                + ", corrupted=" + loadResult.Corrupted);
+
             YooAssetBootConfig config = BuildBootConfig();
+            if (decision.ForceBuiltinOnly && YooAssetPatchPipeline.ResolvePlayMode(config) == EPlayMode.HostPlayMode)
+            {
+                // 强制内置：完全不请求远程版本、不连主备站。
+                Debug.LogWarning(LogPrefix + "冷启动裁决要求只运行内置资源（" + decision.Reason
+                    + "），跳过远端 YooAsset 更新（OfflinePlayMode）。");
+                config.PlayMode = BootPlayMode.Offline;
+            }
+
             Debug.Log(LogPrefix + "[YooAsset] 启动配置 PlayMode=" + config.PlayMode
                 + ", Package=" + config.PackageName
                 + (string.IsNullOrWhiteSpace(config.HostServerUrl) ? string.Empty : ", Host=" + config.HostServerUrl));
 
+            Func<string, bool> isVersionAllowed = version =>
+                !BootHealthGuard.IsVersionQuarantined(ledger, motherId, target, version);
+
+            YooAssetUpdateResult updateResult = await RunYooAssetUpdateAsync(
+                config, resolvedPackageName, isVersionAllowed, decision.Reason, cancellationToken);
+
+            var context = new HotUpdateActivationContext
+            {
+                ForceBuiltinOnly = decision.ForceBuiltinOnly,
+                IsRemoteUpdate = updateResult.IsRemote,
+                RemotePackageVersion = updateResult.PackageVersion,
+                PreloadedMotherAnchor = motherAnchor,
+                OnProbe = line => Debug.Log(LogPrefix + line),
+                OnPreloadFailed = failedIdentity =>
+                {
+                    ledger = BootHealthGuard.RecordPreloadFailure(ledger, failedIdentity);
+                    Debug.LogWarning(LogPrefix + "PRELOAD_FAILED version=" + failedIdentity.PackageVersion
+                        + " quarantined=" + ledger.Quarantined.Count
+                        + ", remoteUpdatesDisabled=" + ledger.RemoteUpdatesDisabled);
+                    if (!preserveCorruptFiles)
+                    {
+                        try
+                        {
+                            store.Save(ledger);
+                        }
+                        catch (Exception saveError) when (saveError is IOException || saveError is UnauthorizedAccessException)
+                        {
+                            Debug.LogError(LogPrefix + "预校验失败隔离落盘失败：" + saveError.Message);
+                        }
+                    }
+                },
+                OnBeginActivation = (identity, attemptId) =>
+                {
+                    ledger = BootHealthGuard.BeginActivation(ledger, identity, attemptId);
+                    store.Save(ledger);
+                    Debug.Log(LogPrefix + "ACTIVATION_PENDING version=" + identity.PackageVersion
+                        + " attemptId=" + attemptId);
+                },
+                OnCommitHealthy = (isBuiltin, identity, attemptId) =>
+                {
+                    BootCommitResult commit = BootHealthGuard.CommitHealthy(ledger, attemptId, isBuiltin, identity);
+                    if (commit.Committed)
+                    {
+                        ledger = commit.Ledger;
+                        if (!preserveCorruptFiles)
+                        {
+                            // 落盘失败必须向上抛出，让启动器判定本次激活失败（不吞异常）。
+                            store.Save(ledger);
+                        }
+                    }
+
+                    Debug.Log(LogPrefix + "PROBE_READY target=" + identity.Target
+                        + " motherId=" + identity.MotherId
+                        + " aotDigest=" + aotDigest
+                        + " mode=" + (isBuiltin ? "Builtin" : "Remote")
+                        + " version=" + identity.PackageVersion
+                        + " forcedBuiltin=" + decision.ForceBuiltinOnly
+                        + " reason=" + decision.Reason
+                        + " quarantined=" + ledger.Quarantined.Count
+                        + " corrupted=" + loadResult.Corrupted);
+                }
+            };
+
             try
             {
-                try
-                {
-                    package = await YooAssetPatchPipeline.InitializeAndUpdateAsync(
-                        config,
-                        stage => Debug.Log(LogPrefix + "[YooAsset] " + stage),
-                        (cur, total, curBytes, totalBytes) => Debug.Log(
-                            LogPrefix + "[YooAsset] 下载进度 " + cur + "/" + total + " (" + curBytes + "/" + totalBytes + " B)"),
-                        cancellationToken);
-                }
-                catch (Exception e) when (!(e is OperationCanceledException)
-                    && YooAssetPatchPipeline.ResolvePlayMode(config) == EPlayMode.HostPlayMode
-                    && !string.IsNullOrWhiteSpace(config.FallbackHostServerUrl)
-                    && config.FallbackHostServerUrl != config.HostServerUrl)
-                {
-                    Debug.LogWarning(LogPrefix + "主站更新失败，重试备用站：" + e.Message);
-                    package = await YooAssetPatchPipeline.RestartAsync(config.PackageName,
-                        stage => Debug.Log(LogPrefix + "[YooAsset] " + stage), cancellationToken,
-                        config.FallbackHostServerUrl);
-                }
+                await HybridClrAssemblyLoader.LoadAndStartAsync(
+                    updateResult.Package,
+                    resolvedPackageName,
+                    nextScene,
+                    true,
+                    context,
+                    cancellationToken);
             }
-            catch (Exception exception) when (!(exception is OperationCanceledException)
-                && YooAssetPatchPipeline.ResolvePlayMode(config) == EPlayMode.HostPlayMode)
+            catch (HotUpdateActivationException activationError)
             {
-                // 纯母包只有 BootScene。丢弃远端清单后必须重新挂载内置场景包。
-                Debug.LogWarning(LogPrefix + "远端更新失败，切回内置资源包：" + exception.Message);
-                package = await YooAssetPatchPipeline.RestartAsync(
-                    config.PackageName, stage => Debug.Log(LogPrefix + "[YooAsset] " + stage), cancellationToken);
+                Debug.LogError(LogPrefix + "ACTIVATION_FAILED " + activationError.Message);
+                await FailStopAsync(activationError.Message);
+            }
+        }
+
+        /// <summary>
+        /// 远端 YooAsset 更新：主站 →（仅非隔离类失败且备用站不同）备用站 → 内置离线包。
+        /// 命中 <see cref="QuarantinedPatchException"/> 时直接切内置，不试备用站、不下载任何字节。
+        /// </summary>
+        private static async Task<YooAssetUpdateResult> RunYooAssetUpdateAsync(
+            YooAssetBootConfig config,
+            string resolvedPackageName,
+            Func<string, bool> isVersionAllowed,
+            string coldStartReason,
+            CancellationToken cancellationToken)
+        {
+            Action<string> stage = s => Debug.Log(LogPrefix + "[YooAsset] " + s);
+            Action<int, int, long, long> progress = (cur, total, curBytes, totalBytes) => Debug.Log(
+                LogPrefix + "[YooAsset] 下载进度 " + cur + "/" + total + " (" + curBytes + "/" + totalBytes + " B)");
+
+            EPlayMode mode = YooAssetPatchPipeline.ResolvePlayMode(config);
+            try
+            {
+                return await YooAssetPatchPipeline.InitializeAndUpdateAsync(
+                    config, stage, progress, isVersionAllowed, cancellationToken);
+            }
+            catch (QuarantinedPatchException quarantined)
+            {
+                Debug.LogWarning(LogPrefix + "QUARANTINED_SKIP version=" + quarantined.PackageVersion
+                    + " reason=" + coldStartReason);
+            }
+            catch (Exception primaryError) when (!(primaryError is OperationCanceledException)
+                && mode == EPlayMode.HostPlayMode)
+            {
+                bool fallbackDistinct = !string.IsNullOrWhiteSpace(config.FallbackHostServerUrl)
+                    && !string.Equals(
+                        config.FallbackHostServerUrl.Trim().TrimEnd('/'),
+                        config.HostServerUrl.Trim().TrimEnd('/'),
+                        StringComparison.Ordinal);
+                if (!fallbackDistinct)
+                {
+                    Debug.LogWarning(LogPrefix + "主站更新失败（未配置独立备用站），切回内置资源包：" + primaryError.Message);
+                }
+                else
+                {
+                    Debug.LogWarning(LogPrefix + "主站更新失败，重试备用站：" + primaryError.Message);
+                    try
+                    {
+                        return await YooAssetPatchPipeline.RestartAsync(
+                            resolvedPackageName, stage, cancellationToken, config.FallbackHostServerUrl, isVersionAllowed);
+                    }
+                    catch (QuarantinedPatchException quarantined)
+                    {
+                        Debug.LogWarning(LogPrefix + "QUARANTINED_SKIP version=" + quarantined.PackageVersion
+                            + " reason=" + coldStartReason);
+                    }
+                    catch (Exception backupError) when (!(backupError is OperationCanceledException))
+                    {
+                        Debug.LogWarning(LogPrefix + "备用站更新失败，切回内置资源包：" + backupError.Message);
+                    }
+                }
             }
 
-            await HybridClrAssemblyLoader.LoadAndStartAsync(
-                package,
-                string.IsNullOrWhiteSpace(packageName) ? HotUpdatePackage.DefaultPackageName : packageName,
-                nextScene,
-                true,
-                cancellationToken);
+            // 纯母包只有 BootScene。丢弃远端清单后必须重新挂载内置场景包。
+            try
+            {
+                return await YooAssetPatchPipeline.RestartAsync(resolvedPackageName, stage, cancellationToken);
+            }
+            catch (Exception offlineError) when (!(offlineError is OperationCanceledException))
+            {
+                Debug.LogError(LogPrefix + "内置资源包初始化失败：" + offlineError.Message);
+                throw;
+            }
+        }
+
+        private async Task FailStopAsync(string reason)
+        {
+            Debug.LogError(LogPrefix + "BOOT_ABORT " + reason);
+            await Task.CompletedTask;
+#if !UNITY_EDITOR
+            // 真机 / 构建 Player：以非零退出码结束进程，下次冷启动由健康账本裁决回退内置。
+            Application.Quit(1);
+#endif
         }
 
         private YooAssetBootConfig BuildBootConfig()
         {
             string[] args = Environment.GetCommandLineArgs();
-            if (Array.IndexOf(args, "-aifw-no-hot-update") >= 0)
+            if (Array.IndexOf(args, NoHotUpdateArg) >= 0)
             {
                 return new YooAssetBootConfig { PlayMode = BootPlayMode.Offline, PackageName = packageName };
             }

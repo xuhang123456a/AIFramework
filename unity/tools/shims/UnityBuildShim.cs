@@ -49,6 +49,17 @@ namespace UnityEditor
     {
         public static BuildTarget activeBuildTarget;
         public static bool development;
+        /// <summary>是否产出 Android App Bundle（AAB）而非 APK（形状桩）。</summary>
+        public static bool buildAppBundle;
+    }
+
+    /// <summary>Android 目标 ABI 位（形状桩，与 UnityEditor.AndroidArchitecture 同名同值）。</summary>
+    [Flags]
+    public enum AndroidArchitecture
+    {
+        None = 0,
+        ARMv7 = 1,
+        ARM64 = 2,
     }
 }
 
@@ -84,5 +95,6 @@ namespace UnityEditor.Build
     public readonly struct NamedBuildTarget
     {
         public static NamedBuildTarget Standalone => default;
+        public static NamedBuildTarget Android => default;
     }
 }

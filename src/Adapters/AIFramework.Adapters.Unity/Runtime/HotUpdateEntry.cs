@@ -41,10 +41,16 @@ namespace AIFramework.Adapters.Unity
         }
 
         /// <summary>热更域主入口：装配运行时全局组件并进入首个热更业务场景。</summary>
+        /// <param name="commitHealthy">
+        /// 启动健康提交回调（纯 BCL 委托，由 AOT 启动壳包装后传入）：
+        /// 仅在 <see cref="SelfCheck"/> 通过且首个业务场景加载成功后调用一次；
+        /// 回调抛出的异常不做吞并，直接向上抛出，以便启动器判定本次激活失败。
+        /// </param>
         public static async Task StartAsync(
             string packageName,
             string nextScene,
             bool useYooAsset,
+            Action? commitHealthy = null,
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -68,6 +74,9 @@ namespace AIFramework.Adapters.Unity
             bool loaded = await host.SceneLoader.LoadAsync(target, cancellationToken: cancellationToken);
             if (!loaded)
                 throw new InvalidOperationException("无法进入首个业务场景：" + target);
+
+            // 只有走到这里（自检通过 + 首场景已加载）才提交健康；提交失败必须向上抛出。
+            commitHealthy?.Invoke();
 
             Debug.Log("[HotUpdate] 启动完成 " + Describe() + " → " + target
                 + "（YooAsset=" + useYooAsset + ", SceneLoaded=" + loaded + "）");

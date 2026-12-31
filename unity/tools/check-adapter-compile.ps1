@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     在没有 Unity 的机器上，按真实程序集拓扑对 AOT / 热更 / 编辑器三层做"形状级"编译校验。
 
@@ -49,6 +49,7 @@ try {
 
     $shimsProj = Join-Path $tempRoot 'UnityShims.csproj'
     $bootProj = Join-Path $tempRoot 'AIFramework.Boot.AOT.csproj'
+    $bootIl2CppProj = Join-Path $tempRoot 'AIFramework.Boot.AOT.Il2Cpp.csproj'
     $adapterProj = Join-Path $tempRoot 'AIFramework.Adapters.Unity.csproj'
     $editorProj = Join-Path $tempRoot 'AIFramework.Demo.Editor.csproj'
 
@@ -76,6 +77,21 @@ $commonProps
     Set-Content -LiteralPath $bootProj -Encoding utf8NoBOM -Value @"
 <Project Sdk="Microsoft.NET.Sdk">
 $commonProps
+  <ItemGroup>
+    <Compile Include="$bootGlob" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="$shimsProj" />
+  </ItemGroup>
+</Project>
+"@
+
+    Set-Content -LiteralPath $bootIl2CppProj -Encoding utf8NoBOM -Value @"
+<Project Sdk="Microsoft.NET.Sdk">
+$commonProps
+  <PropertyGroup>
+    <DefineConstants>ENABLE_IL2CPP</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <Compile Include="$bootGlob" />
   </ItemGroup>
@@ -125,6 +141,12 @@ $commonProps
     dotnet build $editorProj -v q --nologo
     if ($LASTEXITCODE -ne 0) {
         throw "适配层形状级编译失败，退出码 $LASTEXITCODE"
+    }
+
+    Write-Host '校验 AIFramework.Boot.AOT (ENABLE_IL2CPP 分支) 形状编译…'
+    dotnet build $bootIl2CppProj -v q --nologo
+    if ($LASTEXITCODE -ne 0) {
+        throw "Boot.AOT IL2CPP 分支形状级编译失败，退出码 $LASTEXITCODE"
     }
 
     # 形状桩把 UnityEngine / TMPro 都当成本地符号，因此"形状编译通过"并不能证明

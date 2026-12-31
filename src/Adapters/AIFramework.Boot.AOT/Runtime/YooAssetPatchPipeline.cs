@@ -37,10 +37,16 @@ namespace AIFramework.Boot.AOT
             }
         }
 
-        public static async Task<ResourcePackage> InitializeAndUpdateAsync(
+        /// <summary>
+        /// Initialize → RequestPackageVersion →（隔离检查）→ UpdatePackageManifest → Download。
+        /// <paramref name="isVersionAllowed"/> 仅在 <see cref="EPlayMode.HostPlayMode"/> 下、版本解析成功后、
+        /// 更新清单与下载之前调用一次；返回 false 时抛 <see cref="QuarantinedPatchException"/>，不下载任何字节。
+        /// </summary>
+        public static async Task<YooAssetUpdateResult> InitializeAndUpdateAsync(
             YooAssetBootConfig config,
             Action<string>? onStage = null,
             Action<int, int, long, long>? onDownloadProgress = null,
+            Func<string, bool>? isVersionAllowed = null,
             CancellationToken cancellationToken = default)
         {
             if (config == null)
@@ -90,9 +96,17 @@ namespace AIFramework.Boot.AOT
                 throw new InvalidOperationException("请求资源包版本失败：" + versionOp.Error);
             }
 
+            string? packageVersion = versionOp.PackageVersion;
+            if (mode == EPlayMode.HostPlayMode && isVersionAllowed != null && !isVersionAllowed(packageVersion))
+            {
+                // 必须发生在 UpdatePackageManifestAsync 与 CreateResourceDownloader 之前：
+                // 被隔离的版本连清单都不得更新，更不得下载任何字节。
+                throw new QuarantinedPatchException(packageVersion);
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
             onStage?.Invoke("Updating package manifest (" + versionOp.PackageVersion + ")");
-            UpdatePackageManifestOperation manifestOp = package.UpdatePackageManifestAsync(versionOp.PackageVersion);
+            UpdatePackageManifestOperation manifestOp = package.UpdatePackageManifestAsync(packageVersion);
             await manifestOp.Task;
             if (manifestOp.Status != EOperationStatus.Succeed)
             {
@@ -127,14 +141,23 @@ namespace AIFramework.Boot.AOT
                 }
             }
 
-            return package;
+            return new YooAssetUpdateResult(package, packageVersion, mode == EPlayMode.HostPlayMode);
         }
 
-        internal static async Task<ResourcePackage> RestartAsync(
-            string packageName, Action<string> onStage, CancellationToken cancellationToken, string? backupHost = null)
+        /// <summary>
+        /// 销毁现有资源包并按指定站点（<paramref name="backupHost"/> 为 null 时切回内置离线包）重新初始化与更新。
+        /// 与 <see cref="InitializeAndUpdateAsync"/> 一样支持版本隔离检查。
+        /// </summary>
+        internal static async Task<YooAssetUpdateResult> RestartAsync(
+            string packageName,
+            Action<string>? onStage,
+            CancellationToken cancellationToken,
+            string? backupHost = null,
+            Func<string, bool>? isVersionAllowed = null)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            ResourcePackage? existing = YooAssets.TryGetPackage(packageName.Trim());
+            string normalizedPackageName = packageName.Trim();
+            ResourcePackage? existing = YooAssets.TryGetPackage(normalizedPackageName);
             if (existing != null)
             {
                 var destroy = existing.DestroyAsync();
@@ -149,10 +172,10 @@ namespace AIFramework.Boot.AOT
                 new YooAssetBootConfig
                 {
                     PlayMode = backupHost == null ? BootPlayMode.Offline : BootPlayMode.Host,
-                    PackageName = packageName,
+                    PackageName = normalizedPackageName,
                     HostServerUrl = backupHost ?? string.Empty
                 },
-                onStage, cancellationToken: cancellationToken);
+                onStage, isVersionAllowed: isVersionAllowed, cancellationToken: cancellationToken);
         }
 
         private static InitializeParameters CreateInitializeParameters(

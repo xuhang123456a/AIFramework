@@ -825,6 +825,12 @@ namespace UnityEngine
         /// </para>
         /// </summary>
         public static int targetFrameRate;
+
+        /// <summary>退出 Player（形状桩）：真实 Unity 里会结束当前播放进程。</summary>
+        public static void Quit() { }
+
+        /// <summary>带退出码退出 Player（形状桩）：真实 Unity 里 <c>exitCode</c> 作为进程返回码。</summary>
+        public static void Quit(int exitCode) { }
     }
 
     public enum QueryTriggerInteraction
@@ -1125,6 +1131,25 @@ namespace UnityEngine
         public static int outputSampleRate
         {
             get { return 48000; }
+        }
+    }
+
+    /// <summary>UnityEngine.JsonUtility 形状桩。</summary>
+    public static class JsonUtility
+    {
+        public static string ToJson(object obj)
+        {
+            return "{}";
+        }
+
+        public static string ToJson(object obj, bool prettyPrint)
+        {
+            return "{}";
+        }
+
+        public static T FromJson<T>(string json)
+        {
+            return default!;
         }
     }
 }

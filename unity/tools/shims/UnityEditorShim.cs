@@ -65,11 +65,17 @@ namespace UnityEditor
     {
         Unknown = 0,
         Standalone = 1,
+        Android = 7,
     }
 
     /// <summary>项目设置（形状桩）。</summary>
     public static class PlayerSettings
     {
+        public static class Android
+        {
+            public static AndroidArchitecture targetArchitectures;
+        }
+
         public static ScriptingImplementation GetScriptingBackend(UnityEditor.Build.NamedBuildTarget target)
         {
             return ScriptingImplementation.Mono2x;

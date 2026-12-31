@@ -174,9 +174,10 @@ namespace AIFramework.Adapters.Unity.Assets
                     await handle.Task;
                     if (cancellationToken.IsCancellationRequested)
                     {
+                        // LoadSceneMode.Single 已经替换了唯一场景，不能对最后一个场景调用 UnloadAsync。
                         if (handle.Status == EOperationStatus.Succeed)
                         {
-                            await handle.UnloadAsync().Task;
+                            TrackSingleSceneHandle(sceneName, handle);
                         }
 
                         cancellationToken.ThrowIfCancellationRequested();

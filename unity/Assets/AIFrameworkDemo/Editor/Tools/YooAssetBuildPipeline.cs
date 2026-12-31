@@ -221,9 +221,28 @@ namespace AIFramework.Demo.Editor
         private static void StageTables()
         {
             const string source = "Assets/StreamingAssets/AIFrameworkDemo";
+            // 构建期间 BuildPlayer 会临时移走裸 .bin（避免随 StreamingAssets 原样进包），
+            // 此时直接复用已暂存的 TextAsset 副本；若从未暂存过再报错。
+            if (!Directory.Exists(source))
+            {
+                if (Directory.Exists(TableFolder) && Directory.GetFiles(TableFolder, "*.bin.bytes").Length > 0)
+                {
+                    return;
+                }
+
+                throw new InvalidOperationException("未找到 Luban 表目录，请先运行 tools/export-tables.ps1。");
+            }
+
             string[] files = Directory.GetFiles(source, "*.bin");
             if (files.Length == 0)
+            {
+                if (Directory.Exists(TableFolder) && Directory.GetFiles(TableFolder, "*.bin.bytes").Length > 0)
+                {
+                    return;
+                }
+
                 throw new InvalidOperationException("未找到 Luban 表，请先运行 tools/export-tables.ps1。");
+            }
             EnsureFolder(TableFolder);
             var expected = new HashSet<string>(StringComparer.Ordinal);
             bool changed = false;
@@ -289,8 +308,11 @@ namespace AIFramework.Demo.Editor
         {
             try
             {
-                bool ok = BuildAllPackages(ResolvePackageVersion());
-                Debug.Log(ok ? "[YooAsset] 全部资源包构建完成" : "[YooAsset] 有资源包构建失败");
+                BuildTarget target = ResolveBuildTarget();
+                bool ok = BuildAllPackages(target, ResolvePackageVersion());
+                Debug.Log(ok
+                    ? "[YooAsset] 全部资源包构建完成 target=" + target
+                    : "[YooAsset] 有资源包构建失败 target=" + target);
                 return ok ? 0 : 2;
             }
             catch (Exception exception)
@@ -300,17 +322,30 @@ namespace AIFramework.Demo.Editor
             }
         }
 
-        [MenuItem("AIFramework/资源/构建全部资源包", priority = 60)]
-        public static void BuildFromMenu()
+        [MenuItem("AIFramework/资源/构建全部资源包 (Windows64)", priority = 60)]
+        public static void BuildFromMenuWindows()
         {
-            bool ok = BuildAllPackages(ResolvePackageVersion());
+            BuildFromMenu(BuildTarget.StandaloneWindows64);
+        }
+
+        [MenuItem("AIFramework/资源/构建全部资源包 (Android)", priority = 61)]
+        public static void BuildFromMenuAndroid()
+        {
+            BuildFromMenu(BuildTarget.Android);
+        }
+
+        private static void BuildFromMenu(BuildTarget target)
+        {
+            bool ok = BuildAllPackages(target, ResolvePackageVersion());
             EditorUtility.DisplayDialog(
                 "YooAsset",
-                ok ? "全部资源包构建完成，已拷入 StreamingAssets。" : "有资源包构建失败，详见 Console。",
+                ok
+                    ? "全部资源包构建完成（" + target + "），已拷入 StreamingAssets。"
+                    : "有资源包构建失败（" + target + "），详见 Console。",
                 "好");
         }
 
-        [MenuItem("AIFramework/资源/重置默认收集规则", priority = 61)]
+        [MenuItem("AIFramework/资源/重置默认收集规则", priority = 62)]
         public static void ResetCollectorSettingFromMenu()
         {
             CreateOrUpdateCollectorSetting();
@@ -321,11 +356,59 @@ namespace AIFramework.Demo.Editor
         }
 
         /// <summary>
+        /// 解析构建目标平台：显式参数 → 环境变量 <c>AIFW_BUILD_TARGET</c>。
+        /// 只接受 <c>Windows64</c>/<c>Win64</c>/<c>StandaloneWindows64</c> → <see cref="BuildTarget.StandaloneWindows64"/>，
+        /// 以及 <c>Android</c>/<c>AndroidArm64</c> → <see cref="BuildTarget.Android"/>；
+        /// 缺失或未知值直接抛 <see cref="ArgumentException"/>，绝不回退到编辑器当前活动平台。
+        /// </summary>
+        public static BuildTarget ResolveBuildTarget(string? explicitTarget = null)
+        {
+            string? raw = !string.IsNullOrWhiteSpace(explicitTarget)
+                ? explicitTarget
+                : Environment.GetEnvironmentVariable("AIFW_BUILD_TARGET");
+            string value = (raw ?? string.Empty).Trim();
+
+            if (value.Length == 0)
+            {
+                throw new ArgumentException(
+                    "缺少构建目标平台：请传显式参数 target，或设置环境变量 AIFW_BUILD_TARGET（Windows64 / Android）。",
+                    nameof(explicitTarget));
+            }
+
+            switch (value.ToLowerInvariant())
+            {
+                case "windows64":
+                case "win64":
+                case "standalonewindows64":
+                    return BuildTarget.StandaloneWindows64;
+                case "android":
+                case "androidarm64":
+                    return BuildTarget.Android;
+                default:
+                    throw new ArgumentException(
+                        "未知的构建目标平台 '" + value + "'：仅支持 Windows64（Win64 / StandaloneWindows64）或 Android（AndroidArm64）。",
+                        nameof(explicitTarget));
+            }
+        }
+
+        /// <summary>校验并归一化显式构建目标，只允许 Windows64 与 Android。</summary>
+        public static BuildTarget NormalizeBuildTarget(BuildTarget buildTarget)
+        {
+            if (buildTarget != BuildTarget.StandaloneWindows64 && buildTarget != BuildTarget.Android)
+            {
+                throw new NotSupportedException("不支持的构建目标平台：" + buildTarget + "（仅支持 StandaloneWindows64 与 Android）。");
+            }
+
+            return buildTarget;
+        }
+
+        /// <summary>
         /// 构建全部资源包；<paramref name="copyToStreamingAssets"/> 为 <c>true</c> 时同步拷进 <c>StreamingAssets</c>（首包内容随包发布），
         /// 增量热更补丁构建传 <c>false</c> 以免污染母包 <c>StreamingAssets</c>。
         /// </summary>
-        public static bool BuildAllPackages(string? packageVersion = null, bool copyToStreamingAssets = true)
+        public static bool BuildAllPackages(BuildTarget buildTarget, string? packageVersion = null, bool copyToStreamingAssets = true)
         {
+            NormalizeBuildTarget(buildTarget);
             AssetBundleCollectorSetting setting = EnsureCollectorSetting();
             string resolvedVersion = ResolvePackageVersion(packageVersion);
 
@@ -339,7 +422,7 @@ namespace AIFramework.Demo.Editor
                     continue;
                 }
 
-                allOk &= BuildOnePackage(package.PackageName, resolvedVersion, copyToStreamingAssets);
+                allOk &= BuildOnePackage(buildTarget, package.PackageName, resolvedVersion, copyToStreamingAssets);
             }
 
             return allOk;
@@ -424,9 +507,10 @@ namespace AIFramework.Demo.Editor
         }
 #endif
 
-        /// <summary>构建单个包。返回是否成功。</summary>
-        public static bool BuildOnePackage(string packageName, string packageVersion, bool copyToStreamingAssets = true)
+        /// <summary>构建单个包（显式目标平台）。返回是否成功。</summary>
+        public static bool BuildOnePackage(BuildTarget buildTarget, string packageName, string packageVersion, bool copyToStreamingAssets = true)
         {
+            NormalizeBuildTarget(buildTarget);
             string resolvedVersion = ResolvePackageVersion(packageVersion);
             // 版本号参与输出目录清理，只允许单级版本标识。
             if (!System.Text.RegularExpressions.Regex.IsMatch(resolvedVersion, @"\A[a-zA-Z0-9][a-zA-Z0-9._+-]*\z")
@@ -441,7 +525,7 @@ namespace AIFramework.Demo.Editor
                 BuildinFileRoot = AssetBundleBuilderHelper.GetStreamingAssetsRoot(),
                 BuildPipeline = EBuildPipeline.ScriptableBuildPipeline.ToString(),
                 BuildBundleType = (int)EBuildBundleType.AssetBundle,
-                BuildTarget = EditorUserBuildSettings.activeBuildTarget,
+                BuildTarget = buildTarget,
                 PackageName = packageName,
                 PackageVersion = resolvedVersion,
                 EnableSharePackRule = true,
@@ -462,7 +546,7 @@ namespace AIFramework.Demo.Editor
             // 而同一版本号重跑是极常见的动作（改了代码再出一版）。先清掉本次目标目录。
             string packageOutput = Path.Combine(
                 buildParameters.BuildOutputRoot,
-                UnityEditor.EditorUserBuildSettings.activeBuildTarget.ToString(),
+                buildTarget.ToString(),
                 packageName,
                 buildParameters.PackageVersion);
             if (Directory.Exists(packageOutput))
@@ -483,7 +567,7 @@ namespace AIFramework.Demo.Editor
 #endif
             // 首包文件由 YooAsset 自己按 BuildinFileCopyOption 拷进 StreamingAssets，
             // 这里不再手工拷贝：手抄一遍会与它的目录布局（BuildinCatalog.bytes + 哈希 bundle）冲突。
-            Debug.Log("[YooAsset] 构建成功 " + packageName + " → " + result.OutputPackageDirectory);
+            Debug.Log("[YooAsset] 构建成功 " + packageName + " target=" + buildTarget + " → " + result.OutputPackageDirectory);
             return true;
         }
     }

@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Text.RegularExpressions;
-using AIFramework.Adapters.Unity;
 using AIFramework.Boot.AOT;
 using UnityEditor;
 using UnityEditor.Build;
@@ -13,7 +12,7 @@ using UnityEngine;
 namespace AIFramework.Demo.Editor
 {
     /// <summary>
-    /// HybridCLR 的一键安装/自检入口。
+    /// HybridCLR 的一键安装/自检入口，以及显式多平台（Windows64 / AndroidArm64）的母包与补丁导出入口。
     /// <para>
     /// <b>为什么用反射而不是直接引用 HybridCLR.Editor</b>：本工程在"没装 HybridCLR"的状态下也必须能编译
     /// （纯逻辑闸门与形状校验都跑在这台机器上）。如果直接 <c>using HybridCLR.Installer;</c>，
@@ -24,12 +23,24 @@ namespace AIFramework.Demo.Editor
     /// v9 起 HybridCLR 采用**工程内** il2cpp（<c>Library/HybridCLR/LocalIl2CppData-&lt;Platform&gt;</c>），
     /// 不再改写 Unity 安装目录，因此装/卸都是可逆的工程级操作。
     /// </para>
+    /// <para>
+    /// 所有平台差异都经 <see cref="ToHotUpdateTarget"/> / <see cref="ToNamedBuildTarget"/> 显式映射；
+    /// 脚本内不再写死 Windows64 或 <c>NamedBuildTarget.Standalone</c>，也不在补丁编译路径里读取
+    /// 编辑器当前活动平台（<c>EditorUserBuildSettings.activeBuildTarget</c>）。
+    /// </para>
     /// </summary>
     public static class HybridClrBootstrap
     {
         private const string PackageName = "com.code-philosophy.hybridclr";
         private const string PackageVersion = "v9.1.0";
         private const string InstallerTypeName = "HybridCLR.Installer.InstallerController";
+
+        private const string BuildDirectoryName = "Build";
+        private const string MotherProfilePrefix = "MotherProfile-";
+        private const string HotUpdatePatchPrefix = "HotUpdatePatch-";
+        private const string HotUpdateBytesDirectoryName = "HotUpdateBytes";
+        private const string MotherIdEnvName = "AIFW_MOTHER_ID";
+        private const string AotDigestEnvName = "AIFW_AOT_DIGEST";
 
         [MenuItem("AIFramework/HybridCLR/安装并自检", priority = 50)]
         public static void InstallAndVerifyFromMenu()
@@ -56,7 +67,7 @@ namespace AIFramework.Demo.Editor
         public static void ConfigureHotUpdateFromMenu()
         {
             ConfigureHotUpdateAssembly();
-            Debug.Log("[HybridCLR] 已保存热更程序集配置。生成元数据请使用 Windows IL2CPP 出包入口。");
+            Debug.Log("[HybridCLR] 已保存热更程序集配置。生成元数据请使用 Windows64 / Android IL2CPP 母包出包入口。");
         }
 
         /// <summary>更新 HybridCLR 实际读取的 ProjectSettings 单例。</summary>
@@ -109,11 +120,67 @@ namespace AIFramework.Demo.Editor
             return previous;
         }
 
-        internal static void GenerateWindowsPlayerFiles()
+        // ------------------------------------------------------------------ 平台映射
+
+        /// <summary>把 Unity 构建目标映射为 HotUpdatePackage 协议中的平台标识。</summary>
+        public static string ToHotUpdateTarget(BuildTarget target)
         {
-            if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.StandaloneWindows64)
+            switch (target)
             {
-                throw new InvalidOperationException("HybridCLR 构建要求当前构建目标为 Windows x64（batchmode 使用 -buildTarget Win64）。");
+                case BuildTarget.StandaloneWindows64:
+                    return HotUpdateTarget.Windows64;
+                case BuildTarget.Android:
+                    return HotUpdateTarget.AndroidArm64;
+                default:
+                    throw new NotSupportedException("不支持的 HybridCLR 构建目标：" + target + "（仅支持 StandaloneWindows64 与 Android）。");
+            }
+        }
+
+        /// <summary>把 Unity 构建目标映射为 PlayerSettings 使用的 NamedBuildTarget。</summary>
+        public static NamedBuildTarget ToNamedBuildTarget(BuildTarget target)
+        {
+            switch (target)
+            {
+                case BuildTarget.StandaloneWindows64:
+                    return NamedBuildTarget.Standalone;
+                case BuildTarget.Android:
+                    return NamedBuildTarget.Android;
+                default:
+                    throw new NotSupportedException("不支持的 HybridCLR 构建目标：" + target + "（仅支持 StandaloneWindows64 与 Android）。");
+            }
+        }
+
+        private static string GetUnityBuildTargetFlag(BuildTarget target)
+        {
+            switch (target)
+            {
+                case BuildTarget.StandaloneWindows64:
+                    return "Win64";
+                case BuildTarget.Android:
+                    return "Android";
+                default:
+                    return target.ToString();
+            }
+        }
+
+        // ------------------------------------------------------------------ 母包前置生成
+
+        /// <summary>
+        /// 在指定目标上生成 HybridCLR 全部前置产物（编译热更 DLL、生成 AOT 裁剪元数据与补充元数据）。
+        /// <para>
+        /// HybridCLR 的 <c>PrebuildCommand.GenerateAll</c> 固定读取编辑器当前活动平台，因此这里先校验
+        /// <c>EditorUserBuildSettings.activeBuildTarget</c> 与目标一致，不一致直接报错，避免静默产出错误平台的产物。
+        /// </para>
+        /// </summary>
+        public static void GeneratePlayerFiles(BuildTarget target)
+        {
+            ToHotUpdateTarget(target);
+            if (EditorUserBuildSettings.activeBuildTarget != target)
+            {
+                throw new InvalidOperationException(
+                    "HybridCLR 生成要求当前活动构建目标为 " + target
+                    + "（当前为 " + EditorUserBuildSettings.activeBuildTarget
+                    + "）。batchmode 请传 -buildTarget " + GetUnityBuildTargetFlag(target) + "。");
             }
 
             if (!IsInstalled() && InstallAndVerify() != 0)
@@ -124,33 +191,385 @@ namespace AIFramework.Demo.Editor
             InvokeCommand("HybridCLR.Commands.PrebuildCommand", "GenerateAll", Type.EmptyTypes, Array.Empty<object>());
         }
 
-        [MenuItem("AIFramework/HybridCLR/导出 Windows 本地补丁", priority = 53)]
+        // ------------------------------------------------------------------ 母包锚点与档案
+
+        /// <summary>
+        /// 为母包生成锚点清单（v2）：写入 6 个热更 DLL、全部 AOT 补充元数据与 <c>hotupdate-manifest.json</c>，
+        /// 并绑定母包 ID 与 AOT 摘要。返回写出的清单。
+        /// </summary>
+        public static HotUpdateBundleManifest WriteMotherAnchorBundle(BuildTarget target, string destination, string version)
+        {
+            string hotUpdateTarget = ToHotUpdateTarget(target);
+            string resolvedVersion = YooAssetBuildPipeline.ResolvePackageVersion(version);
+            List<HotUpdateAssemblyPayload> payloads = ReadHotUpdatePayloads(target);
+            List<AotAssemblyPayload> aotPayloads = ReadAotPayloads(target);
+            string? explicitMotherId = Environment.GetEnvironmentVariable(MotherIdEnvName);
+            if (string.IsNullOrWhiteSpace(explicitMotherId))
+            {
+                explicitMotherId = null;
+            }
+
+            ResetHotUpdateBytesDirectory(destination);
+            HotUpdateBundleManifest manifest = HotUpdatePackage.WriteMotherAnchor(
+                destination,
+                hotUpdateTarget,
+                resolvedVersion,
+                aotPayloads,
+                payloads,
+                explicitMotherId);
+            Debug.Log("[HybridCLR] 母包锚点已写入 target=" + manifest.Target
+                + " motherId=" + manifest.MotherId
+                + " aotDigest=" + manifest.AotDigest
+                + " version=" + manifest.Version
+                + " → " + Path.GetFullPath(destination));
+            return manifest;
+        }
+
+        /// <summary>母包档案路径：<c>Build/MotherProfile-&lt;HotUpdateTarget&gt;.json</c>（后续补丁构建读取并绑定母包）。</summary>
+        public static string GetMotherProfilePath(BuildTarget target)
+        {
+            return Path.Combine(GetBuildDirectory(), MotherProfilePrefix + ToHotUpdateTarget(target) + ".json");
+        }
+
+        /// <summary>把母包档案写入 <c>Build/MotherProfile-&lt;HotUpdateTarget&gt;.json</c>。</summary>
+        public static string SaveMotherProfile(BuildTarget target, HotUpdateBundleManifest manifest)
+        {
+            string path = GetMotherProfilePath(target);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var profile = new MotherProfile
+            {
+                target = manifest.Target,
+                motherId = manifest.MotherId,
+                aotDigest = manifest.AotDigest,
+                version = manifest.Version
+            };
+            File.WriteAllText(path, JsonUtility.ToJson(profile, true));
+            Debug.Log("[HybridCLR] 母包档案已保存 → " + Path.GetFullPath(path));
+            return path;
+        }
+
+        /// <summary>读取母包档案；不存在返回 <c>null</c>。</summary>
+        internal static MotherProfile? ReadMotherProfile(BuildTarget target)
+        {
+            string path = GetMotherProfilePath(target);
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            return JsonUtility.FromJson<MotherProfile>(File.ReadAllText(path));
+        }
+
+        /// <summary>母包档案数据（JSON 序列化用）。</summary>
+        [Serializable]
+        public sealed class MotherProfile
+        {
+            public string target = string.Empty;
+            public string motherId = string.Empty;
+            public string aotDigest = string.Empty;
+            public string version = string.Empty;
+        }
+
+        /// <summary>把母包锚点（清单 + 6 个 DLL + AOT 字节）写入 <c>Assets/HotUpdateBytes</c> 并刷新资源库。</summary>
+        public static HotUpdateBundleManifest SyncMotherHotUpdateBytesToAssets(BuildTarget target, string version)
+        {
+            string hotUpdateTarget = ToHotUpdateTarget(target);
+            string resolvedVersion = YooAssetBuildPipeline.ResolvePackageVersion(version);
+            List<HotUpdateAssemblyPayload> payloads = ReadHotUpdatePayloads(target);
+            List<AotAssemblyPayload> aotPayloads = ReadAotPayloads(target);
+            string? explicitMotherId = Environment.GetEnvironmentVariable(MotherIdEnvName);
+            if (string.IsNullOrWhiteSpace(explicitMotherId))
+            {
+                explicitMotherId = null;
+            }
+
+            string targetDir = Path.Combine(Application.dataPath, HotUpdateBytesDirectoryName);
+            ResetHotUpdateBytesDirectory(targetDir);
+            HotUpdateBundleManifest manifest = HotUpdatePackage.WriteMotherAnchor(
+                targetDir,
+                hotUpdateTarget,
+                resolvedVersion,
+                aotPayloads,
+                payloads,
+                explicitMotherId);
+            AssetDatabase.Refresh();
+            Debug.Log("[HybridCLR] 已同步母包热更字节至 Assets/HotUpdateBytes target=" + manifest.Target
+                + " motherId=" + manifest.MotherId + " version=" + manifest.Version);
+            return manifest;
+        }
+
+        // ------------------------------------------------------------------ 补丁导出
+
+        [MenuItem("AIFramework/HybridCLR/导出 Windows64 本地补丁", priority = 53)]
         public static void ExportWindowsPatch()
         {
+            HotUpdateBundleManifest manifest = ExportPatch(BuildTarget.StandaloneWindows64);
+            Debug.Log("[HybridCLR] 本地补丁已导出 target=" + manifest.Target + " motherId=" + manifest.MotherId
+                + " version=" + manifest.Version + " → " + Path.GetFullPath(GetPatchDirectory(BuildTarget.StandaloneWindows64)));
+        }
+
+        [MenuItem("AIFramework/HybridCLR/导出 Android 本地补丁", priority = 54)]
+        public static void ExportAndroidPatch()
+        {
+            HotUpdateBundleManifest manifest = ExportPatch(BuildTarget.Android);
+            Debug.Log("[HybridCLR] 本地补丁已导出 target=" + manifest.Target + " motherId=" + manifest.MotherId
+                + " version=" + manifest.Version + " → " + Path.GetFullPath(GetPatchDirectory(BuildTarget.Android)));
+        }
+
+        [MenuItem("AIFramework/HybridCLR/导出 Windows64 YooAsset 热更补丁包", priority = 55)]
+        public static void ExportWindowsYooPatch()
+        {
+            HotUpdateBundleManifest manifest = ExportYooAssetHotUpdatePatch(BuildTarget.StandaloneWindows64);
+            Debug.Log("[HybridCLR] YooAsset 热更补丁包导出完成 target=" + manifest.Target
+                + " v" + manifest.Version + " motherId=" + manifest.MotherId);
+        }
+
+        [MenuItem("AIFramework/HybridCLR/导出 Android YooAsset 热更补丁包", priority = 56)]
+        public static void ExportAndroidYooPatch()
+        {
+            HotUpdateBundleManifest manifest = ExportYooAssetHotUpdatePatch(BuildTarget.Android);
+            Debug.Log("[HybridCLR] YooAsset 热更补丁包导出完成 target=" + manifest.Target
+                + " v" + manifest.Version + " motherId=" + manifest.MotherId);
+        }
+
+        /// <summary>batchmode 无参入口：按 <c>AIFW_BUILD_TARGET</c> 路由到 Windows64 / Android 的 YooAsset 补丁导出。</summary>
+        public static void ExportYooAssetHotUpdatePatch()
+        {
+            BuildTarget target = YooAssetBuildPipeline.ResolveBuildTarget();
+            HotUpdateBundleManifest manifest = ExportYooAssetHotUpdatePatch(target);
+            Debug.Log("[HybridCLR] YooAsset 热更补丁包导出完成 target=" + manifest.Target
+                + " v" + manifest.Version + " motherId=" + manifest.MotherId);
+        }
+
+        /// <summary>补丁输出目录：<c>Build/HotUpdatePatch-&lt;HotUpdateTarget&gt;</c>。</summary>
+        public static string GetPatchDirectory(BuildTarget target)
+        {
+            return Path.Combine(GetBuildDirectory(), HotUpdatePatchPrefix + ToHotUpdateTarget(target));
+        }
+
+        /// <summary>
+        /// 导出目标平台的本地补丁：读取母包档案（或环境变量 <c>AIFW_MOTHER_ID</c> + <c>AIFW_AOT_DIGEST</c>），
+        /// 按目标平台编译 6 个热更 DLL、校验 AOT 兼容性，并写出 v2 补丁清单（不含母包 AOT 元数据）。
+        /// </summary>
+        public static HotUpdateBundleManifest ExportPatch(BuildTarget target, string? packageVersion = null)
+        {
+            string hotUpdateTarget = ToHotUpdateTarget(target);
+            NamedBuildTarget namedTarget = ToNamedBuildTarget(target);
+            string resolvedVersion = YooAssetBuildPipeline.ResolvePackageVersion(packageVersion);
+            string motherId;
+            string aotDigest = string.Empty;
+
+            MotherProfile? profile = ReadMotherProfile(target);
+            if (profile != null)
+            {
+                if (!string.IsNullOrWhiteSpace(profile.target)
+                    && !string.Equals(profile.target.Trim(), hotUpdateTarget, StringComparison.Ordinal))
+                {
+                    throw new InvalidDataException(
+                        "母包档案目标平台不匹配：期望 '" + hotUpdateTarget + "'，实际 '" + profile.target + "'。");
+                }
+
+                if (!string.IsNullOrWhiteSpace(profile.version)
+                    && string.Equals(profile.version.Trim(), resolvedVersion, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        "热更补丁版本号不能与母包内置版本相同（'" + resolvedVersion + "'），请分配新版本号（-PackageVersion / AIFW_PACKAGE_VERSION）。");
+                }
+
+                motherId = profile.motherId;
+            }
+            else
+            {
+                motherId = (Environment.GetEnvironmentVariable(MotherIdEnvName) ?? string.Empty).Trim();
+            }
+
+            if (string.IsNullOrWhiteSpace(motherId))
+            {
+                throw new InvalidOperationException(
+                    "找不到目标平台 " + hotUpdateTarget + " 的母包档案：" + GetMotherProfilePath(target)
+                    + "。请先构建该目标平台的 IL2CPP 母包，或设置环境变量 AIFW_MOTHER_ID。");
+            }
+
+            aotDigest = (profile?.aotDigest ?? string.Empty).Trim();
+            if (aotDigest.Length == 0)
+            {
+                aotDigest = (Environment.GetEnvironmentVariable(AotDigestEnvName) ?? string.Empty).Trim();
+            }
+
+            if (aotDigest.Length == 0)
+            {
+                throw new InvalidOperationException(
+                    "找不到目标平台 " + hotUpdateTarget + " 的 AOT 摘要：母包档案缺少 aotDigest 且未设置环境变量 "
+                    + AotDigestEnvName + "。请先构建该目标平台的 IL2CPP 母包。");
+            }
+
             ConfigureHotUpdateAssembly();
-            ScriptingImplementation previous = PlayerSettings.GetScriptingBackend(NamedBuildTarget.Standalone);
+            ScriptingImplementation previous = PlayerSettings.GetScriptingBackend(namedTarget);
             try
             {
-                PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone, ScriptingImplementation.IL2CPP);
+                PlayerSettings.SetScriptingBackend(namedTarget, ScriptingImplementation.IL2CPP);
                 InvokeCommand("HybridCLR.Commands.CompileDllCommand", "CompileDll",
-                    new[] { typeof(BuildTarget), typeof(bool) }, new object[] { BuildTarget.StandaloneWindows64, false });
+                    new[] { typeof(BuildTarget), typeof(bool) }, new object[] { target, false });
             }
             finally
             {
-                PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone, previous);
+                PlayerSettings.SetScriptingBackend(namedTarget, previous);
             }
-            VerifyPatchAgainstPlayer();
-            string destination = Path.Combine(Application.dataPath, "../Build/HotUpdatePatch");
-            WriteWindowsBundle(destination, includeAotMetadata: File.Exists(GetAotReferencesPath()));
-            Debug.Log("[HybridCLR] 本地补丁已导出 " + Path.GetFullPath(destination));
+
+            VerifyPatchAgainstPlayer(target);
+
+            List<HotUpdateAssemblyPayload> payloads = ReadHotUpdatePayloads(target);
+            string patchDir = GetPatchDirectory(target);
+            ResetHotUpdateBytesDirectory(patchDir);
+            HotUpdateBundleManifest manifest = HotUpdatePackage.WritePatchBundle(
+                patchDir,
+                hotUpdateTarget,
+                motherId,
+                resolvedVersion,
+                aotDigest,
+                payloads);
+            Debug.Log("[HybridCLR] 补丁已写入 target=" + manifest.Target + " motherId=" + manifest.MotherId
+                + " version=" + manifest.Version + " → " + Path.GetFullPath(patchDir));
+            return manifest;
         }
 
-        private static void VerifyPatchAgainstPlayer()
+        /// <summary>
+        /// 导出完整的 YooAsset + HybridCLR 远端热更补丁包（不覆盖 <c>StreamingAssets</c>）：
+        /// 1. 按目标平台重新编译 6 个热更 DLL 并写出 v2 补丁清单；
+        /// 2. 同步补丁（仅 6 个 DLL + 清单，不含母包 AOT）到 <c>Assets/HotUpdateBytes</c>；
+        /// 3. 按目标平台与 <c>AIFW_PACKAGE_VERSION</c> 产出可直接挂 HTTP 的 YooAsset 补丁包。
+        /// </summary>
+        public static HotUpdateBundleManifest ExportYooAssetHotUpdatePatch(BuildTarget target, string? packageVersion = null)
         {
-            string stripped = GetTargetDirectory("GetAssembliesPostIl2CppStripDir");
+            ToHotUpdateTarget(target);
+            string resolvedVersion = YooAssetBuildPipeline.ResolvePackageVersion(packageVersion);
+            HotUpdateBundleManifest manifest = ExportPatch(target, resolvedVersion);
+            SyncPatchToHotUpdateBytes(manifest);
+
+            if (!YooAssetBuildPipeline.BuildAllPackages(target, resolvedVersion, copyToStreamingAssets: false))
+            {
+                throw new InvalidOperationException(
+                    "YooAsset 热更补丁包构建失败 target=" + target + "，版本号=" + resolvedVersion);
+            }
+
+            return manifest;
+        }
+
+        /// <summary>把补丁目录（6 个 DLL + 清单，不含 AOT）同步到 <c>Assets/HotUpdateBytes</c>。</summary>
+        private static void SyncPatchToHotUpdateBytes(HotUpdateBundleManifest manifest)
+        {
+            string patchDir = GetPatchDirectory(ToBuildTarget(manifest.Target));
+            string targetDir = Path.Combine(Application.dataPath, HotUpdateBytesDirectoryName);
+            ResetHotUpdateBytesDirectory(targetDir);
+
+            string manifestSource = Path.Combine(patchDir, HotUpdatePackage.ManifestFileName);
+            if (!File.Exists(manifestSource))
+            {
+                throw new FileNotFoundException("补丁目录缺少清单：" + manifestSource, manifestSource);
+            }
+
+            File.Copy(manifestSource, Path.Combine(targetDir, HotUpdatePackage.ManifestFileName), overwrite: true);
+            for (int i = 0; i < manifest.HotUpdateAssemblies.Count; i++)
+            {
+                string fileName = manifest.HotUpdateAssemblies[i].FileName;
+                string source = Path.Combine(patchDir, fileName);
+                if (!File.Exists(source))
+                {
+                    throw new FileNotFoundException("补丁目录缺少热更程序集：" + source, source);
+                }
+
+                File.Copy(source, Path.Combine(targetDir, fileName), overwrite: true);
+            }
+
+            AssetDatabase.Refresh();
+            Debug.Log("[HybridCLR] 已同步补丁热更字节至 Assets/HotUpdateBytes target=" + manifest.Target
+                + " version=" + manifest.Version);
+        }
+
+        private static BuildTarget ToBuildTarget(string hotUpdateTarget)
+        {
+            if (string.Equals(hotUpdateTarget, HotUpdateTarget.Windows64, StringComparison.Ordinal))
+            {
+                return BuildTarget.StandaloneWindows64;
+            }
+
+            if (string.Equals(hotUpdateTarget, HotUpdateTarget.AndroidArm64, StringComparison.Ordinal))
+            {
+                return BuildTarget.Android;
+            }
+
+            throw new NotSupportedException("未知的 HotUpdateTarget：" + hotUpdateTarget);
+        }
+
+        // ------------------------------------------------------------------ 字节读取与校验
+
+        private static List<HotUpdateAssemblyPayload> ReadHotUpdatePayloads(BuildTarget target)
+        {
+            string sourceDir = GetTargetDirectory("GetHotUpdateDllsOutputDirByTarget", target);
+            var payloads = new List<HotUpdateAssemblyPayload>(HotUpdatePackage.HotUpdateAssemblies.Length);
+            for (int i = 0; i < HotUpdatePackage.HotUpdateAssemblies.Length; i++)
+            {
+                string assemblyName = HotUpdatePackage.HotUpdateAssemblies[i];
+                string dllPath = Path.Combine(sourceDir, assemblyName + ".dll");
+                if (!File.Exists(dllPath))
+                {
+                    throw new FileNotFoundException(
+                        "找不到已编译的热更程序集（" + target + "）：" + dllPath + "。请先执行 GeneratePlayerFiles。",
+                        dllPath);
+                }
+
+                payloads.Add(new HotUpdateAssemblyPayload(assemblyName, File.ReadAllBytes(dllPath)));
+            }
+
+            return payloads;
+        }
+
+        private static List<AotAssemblyPayload> ReadAotPayloads(BuildTarget target)
+        {
+            string aotReferencesPath = GetAotReferencesPath();
+            if (!File.Exists(aotReferencesPath))
+            {
+                throw new FileNotFoundException(
+                    "找不到 HybridCLR 生成的 AOT 引用清单：" + aotReferencesPath + "。请先执行 GeneratePlayerFiles。",
+                    aotReferencesPath);
+            }
+
+            string source = File.ReadAllText(aotReferencesPath);
+            Match list = Regex.Match(source, @"PatchedAOTAssemblyList\s*=\s*new List<string>\s*\{([^}]*)\};");
+            if (!list.Success)
+            {
+                throw new InvalidDataException("无法读取 HybridCLR 生成的 AOT 程序集清单：" + aotReferencesPath);
+            }
+
+            string aotSourceDir = GetTargetDirectory("GetAssembliesPostIl2CppStripDir", target);
+            var aotPayloads = new List<AotAssemblyPayload>();
+            foreach (Match match in Regex.Matches(list.Groups[1].Value, @"""([A-Za-z0-9_.-]+\.dll)"""))
+            {
+                string fileName = match.Groups[1].Value;
+                string dllPath = Path.Combine(aotSourceDir, fileName);
+                if (!File.Exists(dllPath))
+                {
+                    throw new FileNotFoundException(
+                        "找不到裁剪后的 AOT 元数据程序集（" + target + "）：" + dllPath, dllPath);
+                }
+
+                aotPayloads.Add(new AotAssemblyPayload(fileName, File.ReadAllBytes(dllPath)));
+            }
+
+            if (aotPayloads.Count == 0)
+            {
+                throw new InvalidDataException("AOT 程序集清单为空：" + aotReferencesPath);
+            }
+
+            return aotPayloads;
+        }
+
+        private static void VerifyPatchAgainstPlayer(BuildTarget target)
+        {
+            string stripped = GetTargetDirectory("GetAssembliesPostIl2CppStripDir", target);
             if (!File.Exists(Path.Combine(stripped, "mscorlib.dll")))
             {
-                Debug.LogWarning("[HybridCLR] 未找到 Windows 母包裁剪程序集，无法检查补丁兼容性：" + stripped);
+                Debug.LogWarning("[HybridCLR] 未找到 " + target + " 母包裁剪程序集，无法检查补丁兼容性：" + stripped);
                 return;
             }
 
@@ -166,7 +585,7 @@ namespace AIFramework.Demo.Editor
             }
             MethodInfo check = checkerType.GetMethod("Check", new[] { typeof(string) })
                 ?? throw new MissingMethodException(typeName, "Check");
-            string source = GetTargetDirectory("GetHotUpdateDllsOutputDirByTarget");
+            string source = GetTargetDirectory("GetHotUpdateDllsOutputDirByTarget", target);
             foreach (string name in HotUpdatePackage.HotUpdateAssemblies)
             {
                 string path = Path.Combine(source, name + ".dll");
@@ -177,7 +596,7 @@ namespace AIFramework.Demo.Editor
                         + "。请检查 Missing Type/Method/Field 日志，调整补丁或重打母包。");
                 }
             }
-            Debug.Log("[HybridCLR] 6 个热更程序集通过 AOT 元数据检查：" + stripped);
+            Debug.Log("[HybridCLR] 6 个热更程序集通过 AOT 元数据检查 target=" + target + "：" + stripped);
         }
 
         private static void ReadMetadataTypes(string path, bool references, HashSet<string> available)
@@ -206,53 +625,6 @@ namespace AIFramework.Demo.Editor
             }
         }
 
-        [MenuItem("AIFramework/HybridCLR/同步热更 DLL 到 YooAsset 目录", priority = 54)]
-        public static void SyncHotUpdateDllsToYooAssetAssets()
-        {
-            string patchDir = Path.Combine(Application.dataPath, "../Build/HotUpdatePatch");
-            if (!File.Exists(Path.Combine(patchDir, HotUpdatePackage.ManifestFileName)))
-            {
-                ExportWindowsPatch();
-            }
-
-            string targetDir = Path.Combine(Application.dataPath, "HotUpdateBytes");
-            ResetHotUpdateBytesDirectory(targetDir);
-            CopyDirectoryBytes(patchDir, targetDir);
-            AssetDatabase.Refresh();
-            Debug.Log("[HybridCLR] 已同步热更清单与 DLL 字节至 Assets/HotUpdateBytes。");
-        }
-
-        /// <summary>
-        /// 导出完整的 YooAsset + HybridCLR 远端热更补丁包（不覆盖 <c>StreamingAssets</c>）：
-        /// 1. 重新编译 6 个热更 DLL；
-        /// 2. 同步热更字节到 <c>Assets/HotUpdateBytes</c>；
-        /// 3. 按 <c>AIFW_PACKAGE_VERSION</c>（默认 <see cref="HotUpdateEntry.Version"/>）产出可直接挂 HTTP 的 YooAsset 补丁包。
-        /// </summary>
-        [MenuItem("AIFramework/HybridCLR/导出 YooAsset 热更补丁包", priority = 55)]
-        public static void ExportYooAssetHotUpdatePatch()
-        {
-            ExportWindowsPatch();
-            SyncHotUpdateDllsToYooAssetAssets();
-
-            string version = YooAssetBuildPipeline.ResolvePackageVersion();
-            if (!YooAssetBuildPipeline.BuildAllPackages(version, copyToStreamingAssets: false))
-            {
-                throw new InvalidOperationException("YooAsset 热更补丁包构建失败，版本号=" + version);
-            }
-
-            Debug.Log("[HybridCLR] YooAsset 热更补丁包导出完成 v" + version);
-        }
-
-        /// <summary>在 IL2CPP 出包前直接把已编译的热更 DLL 与 AOT 补充元数据写入 <c>Assets/HotUpdateBytes</c> 供 YooAsset 打进主包。</summary>
-        internal static void SyncHotUpdateBytesToAssets(bool includeAotMetadata = true)
-        {
-            string targetDir = Path.Combine(Application.dataPath, "HotUpdateBytes");
-            ResetHotUpdateBytesDirectory(targetDir);
-            WriteWindowsBundle(targetDir, includeAotMetadata);
-            AssetDatabase.Refresh();
-            Debug.Log("[HybridCLR] 已直接同步本次构建的热更字节至 Assets/HotUpdateBytes。");
-        }
-
         private static void ResetHotUpdateBytesDirectory(string targetDir)
         {
             if (Directory.Exists(targetDir))
@@ -263,44 +635,10 @@ namespace AIFramework.Demo.Editor
             Directory.CreateDirectory(targetDir);
         }
 
-        internal static void WriteWindowsBundle(string destination, bool includeAotMetadata = true)
+        private static string GetBuildDirectory()
         {
-            string sourceDir = GetTargetDirectory("GetHotUpdateDllsOutputDirByTarget");
-            var payloads = new List<HotUpdateAssemblyPayload>(HotUpdatePackage.HotUpdateAssemblies.Length);
-            for (int i = 0; i < HotUpdatePackage.HotUpdateAssemblies.Length; i++)
-            {
-                string assemblyName = HotUpdatePackage.HotUpdateAssemblies[i];
-                string dllPath = Path.Combine(sourceDir, assemblyName + ".dll");
-                if (!File.Exists(dllPath))
-                {
-                    throw new FileNotFoundException("找不到已编译的热更程序集：" + dllPath, dllPath);
-                }
-
-                payloads.Add(new HotUpdateAssemblyPayload(assemblyName, File.ReadAllBytes(dllPath)));
-            }
-
-            var aotAssemblies = new List<string>();
-            if (includeAotMetadata)
-            {
-                string source = File.ReadAllText(GetAotReferencesPath());
-                Match list = Regex.Match(source, @"PatchedAOTAssemblyList\s*=\s*new List<string>\s*\{([^}]*)\};");
-                if (!list.Success)
-                {
-                    throw new InvalidDataException("无法读取 HybridCLR 生成的 AOT 程序集清单。");
-                }
-
-                string metadata = Path.Combine(destination, HotUpdatePackage.AotDirectoryName);
-                Directory.CreateDirectory(metadata);
-                string aotSourceDir = GetTargetDirectory("GetAssembliesPostIl2CppStripDir");
-                foreach (Match match in Regex.Matches(list.Groups[1].Value, @"""([A-Za-z0-9_.-]+\.dll)"""))
-                {
-                    string name = match.Groups[1].Value;
-                    File.Copy(Path.Combine(aotSourceDir, name), Path.Combine(metadata, name + ".bytes"), overwrite: true);
-                    aotAssemblies.Add(name);
-                }
-            }
-
-            HotUpdatePackage.WriteBundle(destination, HotUpdateEntry.Version, aotAssemblies, payloads);
+            string projectRoot = Directory.GetParent(Application.dataPath)!.FullName;
+            return Path.Combine(projectRoot, BuildDirectoryName);
         }
 
         private static string GetAotReferencesPath()
@@ -310,35 +648,10 @@ namespace AIFramework.Demo.Editor
             return Path.Combine(Application.dataPath, references);
         }
 
-        private static void CopyDirectoryBytes(string sourceDir, string destinationDir)
-        {
-            Directory.CreateDirectory(destinationDir);
-            string[] files = Directory.GetFiles(sourceDir);
-            for (int i = 0; i < files.Length; i++)
-            {
-                string file = files[i];
-                string name = Path.GetFileName(file);
-                File.Copy(file, Path.Combine(destinationDir, name), overwrite: true);
-            }
-
-            string aotSrc = Path.Combine(sourceDir, HotUpdatePackage.AotDirectoryName);
-            if (Directory.Exists(aotSrc))
-            {
-                string aotDst = Path.Combine(destinationDir, HotUpdatePackage.AotDirectoryName);
-                Directory.CreateDirectory(aotDst);
-                string[] aotFiles = Directory.GetFiles(aotSrc);
-                for (int i = 0; i < aotFiles.Length; i++)
-                {
-                    string file = aotFiles[i];
-                    File.Copy(file, Path.Combine(aotDst, Path.GetFileName(file)), overwrite: true);
-                }
-            }
-        }
-
-        private static string GetTargetDirectory(string method)
+        private static string GetTargetDirectory(string method, BuildTarget target)
         {
             return (string)InvokeCommand("HybridCLR.SettingsUtil", method, new[] { typeof(BuildTarget) },
-                new object[] { BuildTarget.StandaloneWindows64 })!;
+                new object[] { target })!;
         }
 
         private static object GetSettings()

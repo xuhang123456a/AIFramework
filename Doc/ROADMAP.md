@@ -1,8 +1,8 @@
 # 框架研发路线图
 
-**下一批为 `06B`。** 路线分为**轨 1（框架底座必做轨）**和**轨 2（产品触发轨）**。底座冻结前不批量实现玩法或内容切片；研发期发现公共契约或宿主边界问题**直接重构，不做双轨兼容**。这里的候选方案不自动授予修改公共契约的权限，修改 `Contracts` 前仍须按 [AGENTS.md](../AGENTS.md) 评审确认。
+**下一批为 `07A`。** 路线分为**轨 1（框架底座必做轨）**和**轨 2（产品触发轨）**。底座冻结前不批量实现玩法或内容切片；研发期发现公共契约或宿主边界问题**直接重构，不做双轨兼容**。这里的候选方案不自动授予修改公共契约的权限，修改 `Contracts` 前仍须按 [AGENTS.md](../AGENTS.md) 评审确认。
 
-## 已落地的基础（01～06A）
+## 已落地的基础（01～06B）
 
 | 批次 | 当前结果 | 证据 |
 | --- | --- | --- |
@@ -14,6 +14,7 @@
 | 04B | 会话 `Lease` 所有权、独立回放物理场景与 20 次 PlayMode 资源基线回归 | [会话测试](../tests/AIFramework.Core.Tests/Gameplay/GameplaySessionHostTests.cs)、[PlayMode 验收](../unity/Assets/Tests/PlayMode/ArenaReplayTests.cs) |
 | 05 / 05B | 背包检查点唯一写入、竞技场波次与奖励归属、扫雷纯逻辑结算、抽卡批量事务与跨重启幂等 | [InventoryCheckpoint](../src/AIFramework.Core/Save/InventoryCheckpoint.cs)、[事务测试](../tests/AIFramework.Features.Tests/Feature.Gacha/GachaTransactionTests.cs)、[存储测试](../tests/AIFramework.Adapters.Tests/StorageTests.cs) |
 | 06A | `06A-1`、`06A-2`、`06A-3` 全部落地：AI 友好守卫收口、公共契约去战斗绑定、通用宿主与 Demo 组合根拆分、资源运行时上下文与作用域账本 | [架构守卫](../tests/AIFramework.ArchTests/TopologyTests.cs)、[通用宿主](../src/Adapters/AIFramework.Adapters.Unity/Runtime/AIFrameworkUnityHost.cs)、[Demo 组合根](../src/Adapters/AIFramework.Adapters.Unity/Runtime/Demo/AIFrameworkDemoCompositionRoot.cs)、[资源上下文](../src/Adapters/AIFramework.Adapters.Unity/Runtime/Assets/UnityAssetRuntimeContext.cs) |
+| 06B | `06B-1` 与 `06B-2` 全部落地：极薄并行/故障注入/1-10-100 扩展实证、防变砖两阶段启动协议 v2、Windows64/Android 显式多平台构建、10 组 Windows64 真实 IL2CPP Player 故障矩阵与真实 Android ARM64 IL2CPP APK/补丁校验 | [扩展实证脚本](../tools/verify-06b-scale.ps1)、[防变砖守卫](../src/Adapters/AIFramework.Boot.AOT/Runtime/BootHealthGuard.cs)、[多平台构建](../unity/tools/build-player.ps1)、[补丁矩阵脚本](../tools/verify-06b-patch-matrix.ps1) |
 
 Tag `unity-stable-baseline`（`3fc6c8d`）保留历史 Windows 热更新对照；早期 Windows 验证阶段曾用原母包验证过本地 HTTP `0.2.3` 补丁、六个热更程序集加载与内置包回退，仅代表当时 Windows 验证环境。
 
@@ -33,13 +34,13 @@ Tag `unity-stable-baseline`（`3fc6c8d`）保留历史 Windows 热更新对照�
 - **退出证据**：最小无 Demo 场景启动测试通过；重构后全部纯逻辑、架构、EditMode/PlayMode 测试零错误零警告；上述守卫均有正反例测试锁定。
 - **可推翻条件**：若契约评审确认某项重构会引发过高非预期返工，经开发者确认后拆分为 `06A-1`（宿主/守卫）与 `06A-2`（Contracts 重构）。
 
-### 06B 扩展成本实测与热更故障矩阵
+### 06B 扩展成本实测与热更故障矩阵（已落地）
 
 - **进入条件**：`06A` 守卫与边界落地，局部 `verify-slice` 恢复快速反馈。
 - **核心任务**：
   1. **最小无内容夹具与并行实证（`06B-1` 已落地）**：已在隔离副本脚本 [verify-06b-scale.ps1](../tools/verify-06b-scale.ps1) 中完成 3 组极薄契约夹具（技能 `Bench_SkillDash`、持续会话 `Bench_ContinuousBuild`、多阶段状态机 `Bench_MultiStage`，零 `Contracts` 改动，每片 4 个必要手写文件：实现/测试/`CONTRACT.md`/注册 JSON），实证手写文件 0 重叠、正向与反向合并生成两端 `Builtins.g.cs` 逐字节一致；12 项故障注入与配置驱动回归全部命中拦截。
   2. **1 / 10 / 100 切片扩展成本测量（`06B-1` 已落地）**：在隔离副本实测 `N=1/10/100`（总切片 19/28/118，以 `N=10` 为基线）：优化 `Boundaries.cs` 预解析复用、`slice-inspect.ps1` 输入指纹缓存与 `verify-slice.ps1` 条件 `--no-restore` 后，`N=100` 的 `SliceTool.dll check` 从 `18.90s` 降至 `7.79s`（100/10 比 `1.21×`），`verify-slice` 10 次热增量中位数从 `29.21s` 降至 `12.22s`（相对 `N=10` 的 `11.40s` 仅 `1.07×`，低于 `1.5×` 参考线），热增量编译稳定在 `5.3s～8.1s`、单切片过滤测试稳定在 `2.8s～3.2s`，改本切片注册 JSON 均未触发 `Full` 扩圈。结论：单 `AIFramework.Features` 程序集可支撑百级切片，**不拆分业务程序集、不改动 6 段 AOT 热更清单**；常数耗时主要来自 `.NET`/VSTest 进程启动与 MSBuild 调度。
-  3. **热更事务化启动与补丁故障矩阵自动化（`06B-2` 进行中）**：落地“全部字节预校验 → 版本/平台/裁剪元数据匹配 → 试启动健康标记 → 失败隔离并在下次启动自动回退内置副本”的协议；将 [补丁验证矩阵](06_测试与验收规范.md) 自动化，覆盖主备站、截断、不兼容母包、代码启动失败、下载中断残留和重启恢复，记录母包哈希、裁剪元数据哈希、平台、版本与探针输出。
+  3. **热更事务化启动与补丁故障矩阵自动化（`06B-2` 已落地）**：落地 [BootHealthGuard](../src/Adapters/AIFramework.Boot.AOT/Runtime/BootHealthGuard.cs)、[BootHealthStore](../src/Adapters/AIFramework.Boot.AOT/Runtime/BootHealthStore.cs) 与 [HotUpdatePackage](../src/Adapters/AIFramework.Boot.AOT/Runtime/HotUpdatePackage.cs) 协议 v2，并消除 `YooAssetBuildPipeline`/`HybridClrBootstrap`/`BuildPlayer` 对 `activeBuildTarget` 的隐式依赖；经 [verify-06b-patch-matrix.ps1](../tools/verify-06b-patch-matrix.ps1) 实测通过 10 项真实 Windows64 IL2CPP Player 场景（离线、远端 `0.2.1`、主站 503 切备用站、30% 截断、404/篡改清单回退、激活崩溃 `Pending` 留存 → 下次冷启动 0 HTTP 请求强制内置隔离 → 再次启动跳过下载 → `0.2.2` 解除停更），并完成真实 Android ARM64 IL2CPP + HybridCLR + YooAsset 母包 APK（`mother-androidarm64-8d95d2f1674a`，0 裸 `.bin` 表）与 Android 补丁 `0.2.1` 构建及 ZIP 清单验收。本次改动涉及 `Boot.AOT` 协议与入口签名，已同步重打母包。
 - **退出证据**：扩展成本实测报告、故障注入记录、自动化补丁矩阵运行报告全部落盘可复核。
 - **可推翻条件**：若实测证明单程序集在 100 切片下编译/增量超标，则立项调整程序集切分并同步评估 AOT 热更清单影响。
 

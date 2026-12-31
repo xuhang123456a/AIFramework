@@ -1,22 +1,41 @@
-<#
+﻿<#
 .SYNOPSIS
-    在副本工程中构建 Windows Player 或导出热更补丁。
+    在副本工程中按显式目标平台构建 Player（Windows64 / Android），或导出对应平台的热更补丁。
+
+.DESCRIPTION
+    目标平台必须由 -Target 显式指定（默认 Windows64），不依赖编辑器当前活动平台：
+      - Windows64：-buildTarget Win64，产物 Build/Windows（Mono）或 Build/Windows-IL2CPP（-Il2Cpp）。
+      - Android：-buildTarget Android，仅支持 IL2CPP 母包，产物 Build/Android-IL2CPP/AIFramework.apk。
+
+    母包构建成功后把 mother-meta.json 与 MotherProfile-<HotUpdateTarget>.json 同步到
+    unity/Build/Mother/<Target>/，方便后续同母包补丁构建与故障矩阵复用；
+    -PatchOnly / -YooPatch 必须能找到对应目标平台的母包档案（副本 Build/ 或仓库副本可复用）。
+    远端补丁输出至 unity/Build/YooPatch/<Target>/DefaultPackage，按平台隔离、互不覆盖。
 
 .EXAMPLE
-    pwsh unity/tools/build-player.ps1 -Il2Cpp -MotherOnly
+    pwsh unity/tools/build-player.ps1 -Target Windows64
 
 .EXAMPLE
-    pwsh unity/tools/build-player.ps1 -PatchOnly
+    pwsh unity/tools/build-player.ps1 -Target Windows64 -Il2Cpp
 
 .EXAMPLE
-    pwsh unity/tools/build-player.ps1 -YooPatch -PackageVersion 0.2.1
+    pwsh unity/tools/build-player.ps1 -Target Android -Il2Cpp
+
+.EXAMPLE
+    pwsh unity/tools/build-player.ps1 -Target Windows64 -PatchOnly
+
+.EXAMPLE
+    pwsh unity/tools/build-player.ps1 -Target Android -YooPatch -PackageVersion 0.2.1
 #>
 [CmdletBinding()]
 param(
     [string]$UnityPath = 'C:\Program Files\Unity\Hub\Editor\6000.3.21f1\Editor\Unity.exe',
     [string]$WorkDir = (Join-Path ([IO.Path]::GetTempPath()) 'aifw-scene-gen'),
+    # 显式目标平台，绝不读取编辑器当前活动平台。
+    [ValidateSet('Windows64', 'Android')]
+    [string]$Target = 'Windows64',
     [switch]$Il2Cpp,
-    # 兼容已有调用。Windows 构建默认只内置 BootScene。
+    # 兼容已有调用。构建默认只内置 BootScene。
     [switch]$MotherOnly,
     [switch]$PatchOnly,
     [switch]$YooPatch,
@@ -60,6 +79,36 @@ $modeCount = @($Il2Cpp.IsPresent, $PatchOnly.IsPresent, $YooPatch.IsPresent) | W
 if ($modeCount -gt 1) {
     throw '-Il2Cpp、-PatchOnly 与 -YooPatch 只能指定一个。'
 }
+if ($Target -eq 'Android' -and -not ($Il2Cpp -or $PatchOnly -or $YooPatch)) {
+    throw 'Android 目标只支持 IL2CPP：请同时指定 -Il2Cpp（母包）、-PatchOnly 或 -YooPatch。'
+}
+
+# 显式平台映射表：Unity -buildTarget、环境变量、入口方法、产物与 Bundle 目录全部从这里派生。
+$targetMap = @{
+    Windows64 = @{
+        UnityBuildTarget = 'Win64'
+        HotUpdateTarget  = 'Windows64'
+        BuildTargetDir   = 'StandaloneWindows64'
+        MonoEntry        = 'AIFramework.Demo.Editor.BuildPlayer.BuildWindows'
+        Il2CppEntry      = 'AIFramework.Demo.Editor.BuildPlayer.BuildWindowsIl2Cpp'
+        MonoOutput       = 'Build/Windows/AIFramework.exe'
+        Il2CppOutput     = 'Build/Windows-IL2CPP/AIFramework.exe'
+        PatchEntry       = 'AIFramework.Demo.Editor.HybridClrBootstrap.ExportWindowsPatch'
+        YooPatchEntry    = 'AIFramework.Demo.Editor.HybridClrBootstrap.ExportWindowsYooPatch'
+    }
+    Android = @{
+        UnityBuildTarget = 'Android'
+        HotUpdateTarget  = 'AndroidArm64'
+        BuildTargetDir   = 'Android'
+        MonoEntry        = ''
+        Il2CppEntry      = 'AIFramework.Demo.Editor.BuildPlayer.BuildAndroidIl2Cpp'
+        MonoOutput       = ''
+        Il2CppOutput     = 'Build/Android-IL2CPP/AIFramework.apk'
+        PatchEntry       = 'AIFramework.Demo.Editor.HybridClrBootstrap.ExportAndroidPatch'
+        YooPatchEntry    = 'AIFramework.Demo.Editor.HybridClrBootstrap.ExportAndroidYooPatch'
+    }
+}
+$targetInfo = $targetMap[$Target]
 
 function Assert-LocalDirectory([string]$path) {
     if (Test-Path -LiteralPath $path) {
@@ -68,6 +117,10 @@ function Assert-LocalDirectory([string]$path) {
             throw "构建副本路径不是普通目录：$path"
         }
     }
+}
+
+function Get-FileSha256([string]$path) {
+    return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
 $WorkDir = [IO.Path]::GetFullPath($WorkDir).TrimEnd('\', '/')
@@ -100,43 +153,89 @@ foreach ($relative in @('src', 'unity/Assets', 'unity/Packages', 'unity/ProjectS
 }
 
 $isPatchMode = $PatchOnly -or $YooPatch
+$isIl2CppBuild = -not $isPatchMode -and ($Il2Cpp -or $Target -eq 'Android')
+
+if ($isPatchMode) {
+    # 补丁必须绑定对应平台母包的档案：优先复用副本 Build/ 下的现有档案，否则从仓库 Mother/<Target>/ 复制。
+    $profileName = "MotherProfile-$($targetInfo.HotUpdateTarget).json"
+    $workProfile = Join-Path $workProject "Build/$profileName"
+    $repoMotherDir = Join-Path $repoRoot "unity/Build/Mother/$Target"
+    $repoProfile = Join-Path $repoMotherDir $profileName
+    $repoMeta = Join-Path $repoMotherDir 'mother-meta.json'
+    if (-not (Test-Path -LiteralPath $workProfile -PathType Leaf)) {
+        if (-not (Test-Path -LiteralPath $repoProfile -PathType Leaf)) {
+            throw "找不到 $Target 母包档案 $profileName（副本 Build/ 与仓库 unity/Build/Mother/$Target/ 均不存在）。请先执行 -Target $Target -Il2Cpp 构建母包。"
+        }
+        New-Item -ItemType Directory -Path (Join-Path $workProject 'Build') -Force | Out-Null
+        Copy-Item -LiteralPath $repoProfile -Destination $workProfile -Force
+        Write-Host "已复用仓库母包档案：$repoProfile"
+    }
+
+    if ((Test-Path -LiteralPath $repoMeta -PathType Leaf) -and (Test-Path -LiteralPath $workProfile -PathType Leaf)) {
+        $meta = Get-Content -LiteralPath $repoMeta -Raw | ConvertFrom-Json
+        $profile = Get-Content -LiteralPath $workProfile -Raw | ConvertFrom-Json
+        if ($meta.motherId -ne $profile.motherId -or $meta.aotDigest -ne $profile.aotDigest) {
+            throw "$Target 母包档案与 mother-meta.json 不一致（motherId/aotDigest 不匹配）：$repoMotherDir"
+        }
+    }
+}
+
 if ($YooPatch) {
-    $entry = 'AIFramework.Demo.Editor.HybridClrBootstrap.ExportYooAssetHotUpdatePatch'
-    $output = Join-Path $workProject 'Build/HotUpdatePatch/hotupdate-manifest.json'
-    $logPath = Join-Path $WorkDir 'build-yoo-patch.log'
-    $expectedLog = 'YooAsset 热更补丁包导出完成'
+    $entry = $targetInfo.YooPatchEntry
+    $output = Join-Path $workProject "Build/HotUpdatePatch-$($targetInfo.HotUpdateTarget)/hotupdate-manifest.json"
+    $logPath = Join-Path $WorkDir "build-yoo-patch-$Target.log"
+    $expectedLog = "YooAsset 热更补丁包导出完成 target=$($targetInfo.HotUpdateTarget) "
 } elseif ($PatchOnly) {
-    $entry = 'AIFramework.Demo.Editor.HybridClrBootstrap.ExportWindowsPatch'
-    $output = Join-Path $workProject 'Build/HotUpdatePatch/hotupdate-manifest.json'
-    $logPath = Join-Path $WorkDir 'build-hot-update-patch.log'
-    $expectedLog = '本地补丁已导出'
-} elseif ($Il2Cpp -or $env:AIFW_IL2CPP -eq '1') {
-    $entry = 'AIFramework.Demo.Editor.BuildPlayer.BuildWindowsIl2Cpp'
-    $output = Join-Path $workProject 'Build/Windows-IL2CPP/AIFramework.exe'
-    $logPath = Join-Path $WorkDir 'build-player-il2cpp.log'
-    $expectedLog = '[Build] 出包成功'
+    $entry = $targetInfo.PatchEntry
+    $output = Join-Path $workProject "Build/HotUpdatePatch-$($targetInfo.HotUpdateTarget)/hotupdate-manifest.json"
+    $logPath = Join-Path $WorkDir "build-hot-update-patch-$Target.log"
+    $expectedLog = "本地补丁已导出 target=$($targetInfo.HotUpdateTarget) "
+} elseif ($isIl2CppBuild) {
+    $entry = $targetInfo.Il2CppEntry
+    $output = Join-Path $workProject $targetInfo.Il2CppOutput
+    $logPath = Join-Path $WorkDir "build-player-il2cpp-$Target.log"
+    $expectedLog = "出包成功 target=$($targetInfo.HotUpdateTarget) "
 } else {
-    $entry = 'AIFramework.Demo.Editor.BuildPlayer.BuildWindows'
-    $output = Join-Path $workProject 'Build/Windows/AIFramework.exe'
-    $logPath = Join-Path $WorkDir 'build-player.log'
+    $entry = $targetInfo.MonoEntry
+    $output = Join-Path $workProject $targetInfo.MonoOutput
+    $logPath = Join-Path $WorkDir "build-player-$Target.log"
     $expectedLog = '[Build] 出包成功'
 }
 
 if (Test-Path -LiteralPath $logPath) { Remove-Item -LiteralPath $logPath -Force }
-$arguments = @('-batchmode', '-nographics', '-quit', '-buildTarget', 'Win64',
+$arguments = @('-batchmode', '-nographics', '-quit', '-buildTarget', $targetInfo.UnityBuildTarget,
     '-projectPath', ('"{0}"' -f $workProject), '-executeMethod', $entry, '-logFile', ('"{0}"' -f $logPath))
 
 $prevVersion = $env:AIFW_PACKAGE_VERSION
+$prevBuildTarget = $env:AIFW_BUILD_TARGET
+$prevJavaToolOptions = $env:JAVA_TOOL_OPTIONS
 try {
+    $env:AIFW_BUILD_TARGET = $Target
     if (-not [string]::IsNullOrWhiteSpace($PackageVersion)) {
         $env:AIFW_PACKAGE_VERSION = $PackageVersion.Trim()
     }
+    if ($Target -eq 'Android' -and ($env:JAVA_TOOL_OPTIONS -notmatch 'https?\.proxyHost')) {
+        try {
+            $inet = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction Stop
+            if ($inet.ProxyEnable -eq 1 -and -not [string]::IsNullOrWhiteSpace($inet.ProxyServer) -and $inet.ProxyServer -match '^([^:=;]+):(\d+)$') {
+                $proxyHost = $Matches[1]
+                $proxyPort = $Matches[2]
+                $proxyOpts = "-Dhttp.proxyHost=$proxyHost -Dhttp.proxyPort=$proxyPort -Dhttps.proxyHost=$proxyHost -Dhttps.proxyPort=$proxyPort"
+                $env:JAVA_TOOL_OPTIONS = if ([string]::IsNullOrWhiteSpace($prevJavaToolOptions)) { $proxyOpts } else { "$prevJavaToolOptions $proxyOpts" }
+                Write-Host "检测到 Windows 系统代理，已为 Android Gradle JVM 注入 JAVA_TOOL_OPTIONS（${proxyHost}:${proxyPort}）。"
+            }
+        } catch {
+            # 无代理设置或读取失败时忽略，沿用直连。
+        }
+    }
 
-    Write-Host "在副本工程执行 $entry，日志 $logPath"
+    Write-Host "在副本工程执行 $entry（target=$Target，Unity -buildTarget $($targetInfo.UnityBuildTarget)），日志 $logPath"
     $editor = Start-Process -FilePath $UnityPath -ArgumentList $arguments -WindowStyle Hidden -PassThru
     $editor.WaitForExit()
 } finally {
     $env:AIFW_PACKAGE_VERSION = $prevVersion
+    $env:AIFW_BUILD_TARGET = $prevBuildTarget
+    $env:JAVA_TOOL_OPTIONS = $prevJavaToolOptions
 }
 
 $hasLog = Test-Path -LiteralPath $logPath -PathType Leaf
@@ -147,17 +246,46 @@ if ($editor.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $output -PathType Le
             Select-Object -Last 20 | ForEach-Object { Write-Host $_.Line }
     }
 
-    throw "Unity 构建失败（进程退出码 $($editor.ExitCode)）。日志 $logPath"
+    throw "Unity 构建失败（target=$Target，进程退出码 $($editor.ExitCode)）。日志 $logPath"
 }
 
 if ($isPatchMode -and (Select-String -LiteralPath $logPath -SimpleMatch '无法检查补丁兼容性' -Quiet)) {
-    Write-Warning '未找到 Windows 母包裁剪程序集。本次未验证 AOT 兼容性，请使用目标母包的构建副本导出发布补丁。'
+    Write-Warning "未找到 $Target 母包裁剪程序集。本次未验证 AOT 兼容性，请使用目标母包的构建副本导出发布补丁。"
+}
+
+if (-not $isPatchMode -and $isIl2CppBuild) {
+    # 母包构建完成：把 mother-meta.json 与 MotherProfile-<HotUpdateTarget>.json 同步到仓库 Mother/<Target>/。
+    $metaSource = Join-Path (Split-Path -Parent $output) 'mother-meta.json'
+    $profileSource = Join-Path $workProject "Build/MotherProfile-$($targetInfo.HotUpdateTarget).json"
+    if (-not (Test-Path -LiteralPath $metaSource -PathType Leaf)) {
+        throw "母包元数据缺失：$metaSource"
+    }
+    if (-not (Test-Path -LiteralPath $profileSource -PathType Leaf)) {
+        throw "母包档案缺失：$profileSource"
+    }
+
+    $motherOut = Join-Path $repoRoot "unity/Build/Mother/$Target"
+    New-Item -ItemType Directory -Path $motherOut -Force | Out-Null
+    Copy-Item -LiteralPath $metaSource -Destination (Join-Path $motherOut 'mother-meta.json') -Force
+    Copy-Item -LiteralPath $profileSource -Destination (Join-Path $motherOut "MotherProfile-$($targetInfo.HotUpdateTarget).json") -Force
+
+    $meta = Get-Content -LiteralPath $metaSource -Raw | ConvertFrom-Json
+    $profile = Get-Content -LiteralPath $profileSource -Raw | ConvertFrom-Json
+    $artifactSha = Get-FileSha256 -path $output
+    if ($meta.artifactSha256 -cne $artifactSha) {
+        throw "母包成品 SHA-256 与 mother-meta.json 不符（$artifactSha ≠ $($meta.artifactSha256)）：$output"
+    }
+    if ($meta.motherId -cne $profile.motherId -or $meta.aotDigest -cne $profile.aotDigest) {
+        throw "mother-meta.json 与 MotherProfile-$($targetInfo.HotUpdateTarget).json 不一致：motherId/aotDigest 不匹配。"
+    }
+
+    Write-Host "母包档案已同步：$motherOut（motherId=$($meta.motherId) aotDigest=$($meta.aotDigest) version=$($meta.version)）"
 }
 
 if ($YooPatch) {
-    $bundlesRoot = Join-Path $workProject 'Bundles/StandaloneWindows64/DefaultPackage'
-    $result = Select-String -LiteralPath $logPath -Pattern 'YooAsset 热更补丁包导出完成 v(\S+)' | Select-Object -Last 1
-    if (!$result) { throw '未找到本次 YooAsset 构建版本。' }
+    $bundlesRoot = Join-Path $workProject "Bundles/$($targetInfo.BuildTargetDir)/DefaultPackage"
+    $result = Select-String -LiteralPath $logPath -Pattern "YooAsset 热更补丁包导出完成 target=$($targetInfo.HotUpdateTarget) v(\S+)" | Select-Object -Last 1
+    if (!$result) { throw "未找到本次 YooAsset 构建版本（target=$($targetInfo.HotUpdateTarget)）。" }
     $version = $result.Matches[0].Groups[1].Value
     if ($version -notmatch '^[a-zA-Z0-9][a-zA-Z0-9._+-]*$') { throw "无效的构建版本：$version" }
     $packageDir = Join-Path $bundlesRoot $version
@@ -171,7 +299,7 @@ if ($YooPatch) {
     if ((Get-Content -LiteralPath (Join-Path $packageDir 'DefaultPackage.version') -Raw).Trim() -cne $version) {
         throw "补丁版本文件与构建版本不符：$version"
     }
-    $patchOut = Join-Path $repoRoot 'unity/Build/YooPatch/DefaultPackage'
+    $patchOut = Join-Path $repoRoot "unity/Build/YooPatch/$Target/DefaultPackage"
     Assert-LocalDirectory $patchOut
     New-Item -ItemType Directory -Path $patchOut -Force | Out-Null
     & robocopy $packageDir $patchOut /MIR /XJ /NFL /NDL /NJH /NJS /NP | Out-Null
@@ -179,11 +307,12 @@ if ($YooPatch) {
         throw "复制 YooAsset 热更补丁失败（robocopy 退出码 $LASTEXITCODE）：$packageDir"
     }
     $global:LASTEXITCODE = 0
-    Write-Host "YooAsset 远端热更补丁已输出：$patchOut（版本 $version）"
+    Write-Host "YooAsset 远端热更补丁已输出：$patchOut（target=$Target，版本 $version）"
 }
 
-# IL2CPP 副本的规则包含仅在构建期间存在的 HotUpdateBytes，不得写回源工程。
-if (-not $isPatchMode -and !$Il2Cpp -and $env:AIFW_IL2CPP -ne '1') {
+# 仅 Windows64 的 Mono 冒烟包回写收集规则；IL2CPP / 补丁副本的规则包含仅在构建期间存在的
+# HotUpdateBytes 或补丁字节，绝不写回源仓库；也绝不回写 Assets/HotUpdateBytes 与 Assets/StreamingAssets/HotUpdate。
+if (-not $isPatchMode -and -not $isIl2CppBuild -and $Target -eq 'Windows64') {
     $settingDir = Join-Path $workProject 'Assets/AIFrameworkDemo'
     $settingTarget = Join-Path $repoRoot 'unity/Assets/AIFrameworkDemo'
     New-Item -ItemType Directory -Path $settingTarget -Force | Out-Null
@@ -199,4 +328,4 @@ if (-not $isPatchMode -and !$Il2Cpp -and $env:AIFW_IL2CPP -ne '1') {
     Write-Host "收集规则已回写仓库（二进制资源包不入库）。"
 }
 
-Write-Host "构建成功 $output"
+Write-Host "构建成功 target=$Target $output"

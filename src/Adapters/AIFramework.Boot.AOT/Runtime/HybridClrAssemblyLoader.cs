@@ -2,7 +2,6 @@
 using System;
 using System.IO;
 using System.Reflection;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using HybridCLR;
@@ -13,61 +12,314 @@ using YooAsset;
 namespace AIFramework.Boot.AOT
 {
     /// <summary>
-    /// HybridCLR 热更程序集加载与反射启动器：
-    /// 1. 优先读命令行 <c>-aifw-hot-update-dir</c> 本地调试补丁；
-    /// 2. 校验 YooAsset 热更包。校验失败时重启内置资源包，并读取母包的热更启动副本。
-    /// 3. 注入全部裁剪后 AOT 元数据，再按拓扑序加载 6 个热更 DLL；
-    /// 4. 最后反射调用 <c>AIFramework.Adapters.Unity.HotUpdateEntry.StartAsync</c> 移交控制权。
+    /// 热更激活已在不可逆边界（第一次注入 AOT 元数据之后）失败。
+    /// 调用方不得清除已落盘的 <c>Pending</c>，也不得在同一进程内重试加载其他程序集；
+    /// 下次冷启动时 <see cref="BootHealthGuard.BeginColdStart"/> 会据此隔离该补丁并回退内置副本。
+    /// </summary>
+    public sealed class HotUpdateActivationException : Exception
+    {
+        public HotUpdateActivationException(string message, Exception innerException)
+            : base(message, innerException)
+        {
+        }
+    }
+
+    /// <summary>
+    /// 一次冷启动内由 <see cref="BootController"/> 传给 <see cref="HybridClrAssemblyLoader"/> 的激活上下文：
+    /// 预校验失败隔离、激活前原子落盘 Pending、健康提交与结构化探针日志。
+    /// </summary>
+    public sealed class HotUpdateActivationContext
+    {
+        /// <summary>
+        /// 是否强制只运行内置包（冷启动裁决为 <c>ForceBuiltinOnly</c>、或命令行 <c>-aifw-no-hot-update</c>）。
+        /// 为 true 时只使用母包锚点，不做远端下载与激活记账。
+        /// </summary>
+        public bool ForceBuiltinOnly { get; set; }
+
+        /// <summary>子进程调试覆盖：无本地调试补丁时直接使用母包锚点（不回落 YooAsset）。</summary>
+        public bool ForceMotherAnchor { get; set; }
+
+        /// <summary>本次 YooAsset 更新是否来自远端（HostPlayMode），仅在为 true 时尝试从 YooAsset 加载远端候选热更包。</summary>
+        public bool IsRemoteUpdate { get; set; }
+
+        /// <summary>远端 YooAsset 协商得到的资源包版本号（用于候选补丁版本一致性校验与预校验失败隔离）。</summary>
+        public string? RemotePackageVersion { get; set; }
+
+        /// <summary>主流程已读取并校验过的母包锚点；为 null 时加载器按需从 <c>StreamingAssets/HotUpdate/</c> 读取。</summary>
+        public LoadedHotUpdateBundle? PreloadedMotherAnchor { get; set; }
+
+        /// <summary>本地调试补丁目录（等价于命令行 <c>-aifw-hot-update-dir</c>）。</summary>
+        public string? OverrideDirectory { get; set; }
+
+        /// <summary>结构化探针日志回显（默认写到 <see cref="Debug.Log"/>）。</summary>
+        public Action<string>? OnProbe { get; set; }
+
+        /// <summary>远端候选预校验失败（尚未注入任何 AOT 元数据、尚未加载任何程序集）时调用，用于隔离该版本。</summary>
+        public Action<BootPatchIdentity>? OnPreloadFailed { get; set; }
+
+        /// <summary>远端补丁即将开始不可逆激活时调用（必须先完成 Pending 原子落盘）。内置启动不调用。</summary>
+        public Action<BootPatchIdentity, string>? OnBeginActivation { get; set; }
+
+        /// <summary>热更入口报告健康时调用；<c>isBuiltin</c> 为是否内置启动，<c>attemptId</c> 为本次激活尝试 ID。</summary>
+        public Action<bool, BootPatchIdentity, string?>? OnCommitHealthy { get; set; }
+    }
+
+    /// <summary>
+    /// HybridCLR 热更程序集两阶段加载与反射启动器（严格先全量预校验，再不可逆注入与加载）：
+    /// 1. 从 <c>StreamingAssets/HotUpdate/</c> 读取并校验母包锚点（全部 AOT 元数据 + 6 个内置热更 DLL）；
+    /// 2. 非强制内置时：优先本地调试补丁，否则（远端模式）从 YooAsset 预校验候选补丁。
+    ///    远端候选预校验失败时此时尚未注入任何 AOT 元数据，隔离该版本并切回内置资源包与母包锚点；
+    /// 3. 远端激活前先原子落盘 Pending，再逐个注入母包锚点的 AOT 元数据，按拓扑序加载 6 个热更 DLL；
+    /// 4. 反射调用 <c>AIFramework.Adapters.Unity.HotUpdateEntry.StartAsync</c>（5 个参数）移交控制权，
+    ///    健康提交通过 <c>commitHealthy</c> 回调回传。
     /// </summary>
     public static class HybridClrAssemblyLoader
     {
-        public static async Task LoadAndStartAsync(
+        public const string NoHotUpdateArg = "-aifw-no-hot-update";
+        public const string HotUpdateDirArg = "-aifw-hot-update-dir";
+        public const string SimulateActivationCrashArg = "-aifw-simulate-activation-crash";
+
+        public static Task LoadAndStartAsync(
             ResourcePackage? package,
             string packageName,
             string nextScene,
             bool useYooAsset,
+            HotUpdateActivationContext? context = null,
             CancellationToken cancellationToken = default)
+        {
+            return LoadAndStartCoreAsync(
+                package,
+                packageName,
+                nextScene,
+                useYooAsset,
+                context ?? new HotUpdateActivationContext(),
+                cancellationToken);
+        }
+
+        private static async Task LoadAndStartCoreAsync(
+            ResourcePackage? package,
+            string packageName,
+            string nextScene,
+            bool useYooAsset,
+            HotUpdateActivationContext context,
+            CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            string resolvedPackageName = string.IsNullOrWhiteSpace(packageName)
+                ? HotUpdatePackage.DefaultPackageName
+                : packageName.Trim();
+            string resolvedNextScene = string.IsNullOrWhiteSpace(nextScene) ? "LobbyScene" : nextScene.Trim();
+
 #if ENABLE_IL2CPP && !UNITY_EDITOR
             string[] arguments = Environment.GetCommandLineArgs();
-            bool bundledOnly = Array.IndexOf(arguments, "-aifw-no-hot-update") >= 0;
-            LoadedHotUpdateBundle? bundle = null;
-            string? local = bundledOnly ? null : ResolveOverrideDirectory(arguments);
-            if (local != null)
+            bool forceBuiltinOnly = context.ForceBuiltinOnly || Array.IndexOf(arguments, NoHotUpdateArg) >= 0;
+            bool simulateActivationCrash = Array.IndexOf(arguments, SimulateActivationCrashArg) >= 0;
+            string? overrideDirectory = ResolveOverrideDirectory(arguments) ?? context.OverrideDirectory;
+
+            // ---- 阶段一：只读校验，不注入任何 AOT 元数据、不加载任何程序集 ----
+            LoadedHotUpdateBundle motherAnchor = context.PreloadedMotherAnchor
+                ?? await HotUpdatePackage.ReadAndVerifyMotherAnchorAsync(ReadStreamingAssetsBytesAsync, cancellationToken);
+            BootPatchIdentity builtinIdentity = new BootPatchIdentity(
+                motherAnchor.Manifest.Target,
+                motherAnchor.Manifest.MotherId,
+                motherAnchor.Manifest.Version,
+                motherAnchor.Manifest.BundleDigest);
+
+            LoadedHotUpdateBundle? remoteCandidate = null;
+            if (!forceBuiltinOnly && !context.ForceMotherAnchor)
             {
-                try
+                string? local = string.IsNullOrWhiteSpace(overrideDirectory) ? null : overrideDirectory;
+                if (local != null)
                 {
-                    bundle = HotUpdatePackage.ReadBundle(local);
-                    Debug.Log("[HybridCLR] 本地补丁校验通过：" + local);
+                    try
+                    {
+                        LoadedHotUpdateBundle localBundle = HotUpdatePackage.ReadBundle(local!, readAotPayloads: false);
+                        HotUpdatePackage.ValidateCandidateAgainstMother(
+                            motherAnchor.Manifest,
+                            localBundle.Manifest,
+                            localBundle.Manifest.Version);
+                        remoteCandidate = localBundle;
+                        Debug.Log("[HybridCLR] 本地调试补丁校验通过：" + local + " (v" + remoteCandidate.Manifest.Version + ")");
+                    }
+                    catch (Exception e) when (!(e is OperationCanceledException))
+                    {
+                        Debug.LogWarning("[HybridCLR] 本地调试补丁无效，改用内置母包锚点：" + e.Message);
+                    }
                 }
-                catch (Exception e) when (e is IOException || e is InvalidDataException || e is UnauthorizedAccessException)
+                else if (useYooAsset && context.IsRemoteUpdate && package != null && package.PackageValid)
                 {
-                    Debug.LogWarning("[HybridCLR] 本地补丁无效，回退到资源包：" + e.Message);
+                    string expectedVersion = string.IsNullOrWhiteSpace(context.RemotePackageVersion)
+                        ? motherAnchor.Manifest.Version
+                        : context.RemotePackageVersion!.Trim();
+                    try
+                    {
+                        remoteCandidate = await HotUpdatePackage.ReadAndVerifyCandidateAsync(
+                            motherAnchor.Manifest,
+                            expectedVersion,
+                            (relativePath, ct) => ReadYooAssetBytesAsync(package, relativePath, ct),
+                            cancellationToken);
+                        Debug.Log("[HybridCLR] YooAsset 候选补丁预校验通过：v" + remoteCandidate.Manifest.Version);
+                    }
+                    catch (Exception e) when (!(e is OperationCanceledException))
+                    {
+                        // 此时尚未注入任何 AOT 元数据、尚未 Assembly.Load：可安全隔离该远端版本并切回内置资源包。
+                        BootPatchIdentity failedIdentity = new BootPatchIdentity(
+                            motherAnchor.Manifest.Target,
+                            motherAnchor.Manifest.MotherId,
+                            expectedVersion,
+                            "preload-failed:" + e.GetType().Name);
+                        if (context.OnPreloadFailed != null)
+                        {
+                            try
+                            {
+                                context.OnPreloadFailed(failedIdentity);
+                            }
+                            catch (Exception quarantineError) when (!(quarantineError is OperationCanceledException))
+                            {
+                                Debug.LogError("[HybridCLR] 记录预校验失败隔离账本异常（继续切回内置包）：" + quarantineError.Message);
+                            }
+                        }
+
+                        Debug.LogWarning("[HybridCLR] 候选补丁预校验失败（v" + expectedVersion + "），隔离并切回内置资源包（OfflinePlayMode）：" + e.Message);
+                        bool resourceSwitched = true;
+                        try
+                        {
+                            await YooAssetPatchPipeline.RestartAsync(
+                                resolvedPackageName,
+                                stage => Debug.Log("[AIFramework/Boot] [YooAsset] " + stage),
+                                cancellationToken,
+                                backupHost: null);
+                        }
+                        catch (Exception switchError) when (!(switchError is OperationCanceledException))
+                        {
+                            // 无法切回内置资源包时拒绝继续：此时尚未注入任何 AOT 元数据，直接失败退出由下次冷启动恢复。
+                            resourceSwitched = false;
+                            Debug.LogError("[HybridCLR] 切回内置资源包失败，停止本次启动：" + switchError.Message);
+                        }
+
+                        if (!resourceSwitched)
+                        {
+                            throw new InvalidOperationException(
+                                "候选补丁预校验失败且无法切回内置资源包，已中止启动。", e);
+                        }
+
+                        remoteCandidate = null;
+                    }
                 }
             }
 
-            if (bundle == null && !bundledOnly && package != null && package.PackageValid)
+            bool isBuiltin = remoteCandidate == null;
+            LoadedHotUpdateBundle activeBundle = remoteCandidate ?? motherAnchor;
+            BootPatchIdentity activeIdentity = isBuiltin
+                ? builtinIdentity
+                : new BootPatchIdentity(
+                    activeBundle.Manifest.Target,
+                    activeBundle.Manifest.MotherId,
+                    activeBundle.Manifest.Version,
+                    activeBundle.Manifest.BundleDigest);
+
+            // ---- 阶段二：不可逆激活（远端必须先落盘 Pending）----
+            string? attemptId = null;
+            if (!isBuiltin)
             {
-                try
+                attemptId = Guid.NewGuid().ToString("N");
+                if (context.OnBeginActivation != null)
                 {
-                    bundle = await ReadBundleAsync(package, cancellationToken);
-                    Debug.Log("[HybridCLR] YooAsset 热更包校验通过。");
-                }
-                catch (Exception e) when (!(e is OperationCanceledException))
-                {
-                    Debug.LogWarning("[HybridCLR] 热更包无效，切回内置资源包：" + e.Message);
-                    await YooAssetPatchPipeline.RestartAsync(packageName, Debug.Log, cancellationToken);
+                    // 必须在第一次 RuntimeApi.LoadMetadataForAOTAssembly 之前同步原子落盘 Pending；
+                    // 落盘失败时立刻向上抛出，此时尚未注入任何元数据。
+                    context.OnBeginActivation(activeIdentity, attemptId);
                 }
             }
 
-            bundle ??= await ReadBundleAsync(null, cancellationToken);
-            await LoadIl2CppHotUpdateAssembliesAsync(bundle, cancellationToken);
+            Action commitHealthy = () =>
+            {
+                if (context.OnCommitHealthy != null)
+                {
+                    context.OnCommitHealthy(isBuiltin, activeIdentity, attemptId);
+                }
+            };
+
+            bool activationStarted = false;
+            try
+            {
+                for (int i = 0; i < motherAnchor.AotPayloads.Count; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    AotAssemblyPayload aotPayload = motherAnchor.AotPayloads[i];
+                    activationStarted = true;
+                    LoadImageErrorCode code = RuntimeApi.LoadMetadataForAOTAssembly(aotPayload.Bytes, HomologousImageMode.SuperSet);
+                    if (code != LoadImageErrorCode.OK && code != LoadImageErrorCode.HOMOLOGOUS_ASSEMBLY_HAS_LOADED)
+                    {
+                        throw new InvalidOperationException("AOT 元数据加载失败：" + aotPayload.FileName + " (" + code + ")");
+                    }
+                }
+
+                for (int i = 0; i < activeBundle.Assemblies.Count; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    HotUpdateAssemblyPayload assemblyPayload = activeBundle.Assemblies[i];
+                    activationStarted = true;
+                    Assembly loaded = Assembly.Load(assemblyPayload.Bytes);
+                    if (!string.Equals(loaded.GetName().Name, assemblyPayload.AssemblyName, StringComparison.Ordinal))
+                    {
+                        throw new InvalidDataException("加载后的热更程序集名称不匹配：" + loaded.GetName().Name);
+                    }
+                }
+
+                Debug.Log("[HybridCLR] 热更程序集加载完成 v" + activeBundle.Manifest.Version
+                    + "（" + (isBuiltin ? "内置母包锚点" : "远端/调试补丁") + "，共 "
+                    + activeBundle.Assemblies.Count + " 个程序集）。");
+
+                if (!isBuiltin && simulateActivationCrash)
+                {
+                    // 仅用于 06B-2 端到端故障矩阵验收：Pending 已落盘且已越过不可逆边界，在 commitHealthy 前模拟激活崩溃。
+                    throw new InvalidOperationException("Simulated activation crash for anti-brick verification");
+                }
+
+                await InvokeHotUpdateEntryAsync(
+                    resolvedPackageName,
+                    resolvedNextScene,
+                    useYooAsset,
+                    commitHealthy,
+                    cancellationToken);
+            }
+            catch (Exception e) when (activationStarted && !(e is OperationCanceledException))
+            {
+                // 不可逆边界已越过：严禁清除 Pending、严禁同进程重试其他程序集。
+                throw new HotUpdateActivationException(
+                    "热更激活失败（" + (isBuiltin ? "内置" : "远端") + " v" + activeBundle.Manifest.Version
+                    + "，target=" + activeIdentity.Target + "，motherId=" + activeIdentity.MotherId
+                    + "，attemptId=" + (attemptId ?? "<builtin>") + "）：" + e.Message,
+                    e);
+            }
 #else
-            await Task.CompletedTask;
-#endif
+            Action commitHealthy = () =>
+            {
+                if (context.OnCommitHealthy != null)
+                {
+                    // 编辑器 / Mono 模式没有母包锚点，使用占位身份仅用于探针输出。
+                    context.OnCommitHealthy(true, CreateEditorPlaceholderIdentity(), null);
+                }
+            };
 
+            await InvokeHotUpdateEntryAsync(
+                resolvedPackageName,
+                resolvedNextScene,
+                useYooAsset,
+                commitHealthy,
+                cancellationToken);
+#endif
+        }
+
+#if ENABLE_IL2CPP && !UNITY_EDITOR
+        private static async Task InvokeHotUpdateEntryAsync(
+            string packageName,
+            string nextScene,
+            bool useYooAsset,
+            Action commitHealthy,
+            CancellationToken cancellationToken)
+        {
             Assembly adapterAssembly = FindLoadedAssembly("AIFramework.Adapters.Unity")
                 ?? throw new InvalidOperationException("找不到已加载的 AIFramework.Adapters.Unity 程序集。");
 
@@ -77,11 +329,20 @@ namespace AIFramework.Boot.AOT
                 BindingFlags.Public | BindingFlags.Static)
                 ?? throw new MissingMethodException(HotUpdatePackage.EntryTypeName, HotUpdatePackage.EntryMethodName);
 
+            // 参数数量必须为 5：(string packageName, string nextScene, bool useYooAsset, Action? commitHealthy, CancellationToken)
+            ParameterInfo[] parameters = startMethod.GetParameters();
+            if (parameters.Length != 5)
+            {
+                throw new MissingMethodException(
+                    "热更入口签名不匹配：期望 5 个参数，实际 " + parameters.Length + " 个。");
+            }
+
             object? result = startMethod.Invoke(null, new object?[]
             {
                 packageName,
                 nextScene,
                 useYooAsset,
+                commitHealthy,
                 cancellationToken
             });
 
@@ -91,104 +352,51 @@ namespace AIFramework.Boot.AOT
             }
         }
 
-#if ENABLE_IL2CPP && !UNITY_EDITOR
-        // Assembly.Load 无法撤销。先从同一来源取齐并校验全部 DLL，再开始加载。
-        private static async Task<LoadedHotUpdateBundle> ReadBundleAsync(
-            ResourcePackage? package, CancellationToken cancellationToken)
-        {
-            HotUpdateBundleManifest manifest = await ReadManifestAsync(package, cancellationToken);
-            var payloads = new HotUpdateAssemblyPayload[manifest.HotUpdateAssemblies.Count];
-            for (int i = 0; i < payloads.Length; i++)
-            {
-                HotUpdateAssemblyEntry entry = manifest.HotUpdateAssemblies[i];
-                byte[] bytes = await ReadHotUpdateBytesAsync(package,
-                    HotUpdatePackage.DirectoryName + "/" + entry.FileName, cancellationToken);
-                HotUpdatePackage.VerifyAssemblyBytes(bytes, entry.Sha256, entry.ByteLength, entry.Name);
-                payloads[i] = new HotUpdateAssemblyPayload(entry.Name, bytes);
-            }
-
-            return new LoadedHotUpdateBundle(manifest, payloads);
-        }
-
-        private static async Task<HotUpdateBundleManifest> ReadManifestAsync(
-            ResourcePackage? package, CancellationToken cancellationToken)
-        {
-            byte[] bytes = await ReadHotUpdateBytesAsync(package,
-                HotUpdatePackage.DirectoryName + "/" + HotUpdatePackage.ManifestFileName, cancellationToken);
-            return HotUpdatePackage.ParseManifest(Encoding.UTF8.GetString(bytes));
-        }
-
-        private static async Task LoadIl2CppHotUpdateAssembliesAsync(
-            LoadedHotUpdateBundle bundle, CancellationToken cancellationToken)
-        {
-            // 补丁独立编译时可能没有 AOT 清单。元数据必须与当前母包的裁剪结果匹配。
-            HotUpdateBundleManifest manifest = await ReadManifestAsync(null, cancellationToken);
-            for (int i = 0; i < manifest.AotAssemblies.Count; i++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                string aotName = manifest.AotAssemblies[i];
-                string relativePath = HotUpdatePackage.DirectoryName + "/" + HotUpdatePackage.AotDirectoryName + "/" + aotName + ".bytes";
-                byte[] metadata = await ReadHotUpdateBytesAsync(null, relativePath, cancellationToken);
-                LoadImageErrorCode code = RuntimeApi.LoadMetadataForAOTAssembly(metadata, HomologousImageMode.SuperSet);
-                if (code != LoadImageErrorCode.OK && code != LoadImageErrorCode.HOMOLOGOUS_ASSEMBLY_HAS_LOADED)
-                {
-                    throw new InvalidOperationException("AOT 元数据加载失败：" + aotName + " (" + code + ")");
-                }
-            }
-
-            manifest = bundle.Manifest;
-            for (int i = 0; i < manifest.HotUpdateAssemblies.Count; i++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                HotUpdateAssemblyEntry entry = manifest.HotUpdateAssemblies[i];
-                Assembly loaded = Assembly.Load(bundle.Assemblies[i].Bytes);
-                if (!string.Equals(loaded.GetName().Name, entry.Name, StringComparison.Ordinal))
-                {
-                    throw new InvalidDataException("加载后的热更程序集名称不匹配：" + loaded.GetName().Name);
-                }
-            }
-
-            Debug.Log("[HybridCLR] 热更程序集加载完成 v" + manifest.Version + "（共 " + manifest.HotUpdateAssemblies.Count + " 个程序集）。");
-        }
-
-        private static string? ResolveOverrideDirectory(string[] arguments)
-        {
-            int index = Array.IndexOf(arguments, "-aifw-hot-update-dir");
-            if (index >= 0 && index + 1 < arguments.Length && !string.IsNullOrWhiteSpace(arguments[index + 1]))
-            {
-                return Path.GetFullPath(arguments[index + 1]);
-            }
-
-            return null;
-        }
-
-        private static async Task<byte[]> ReadHotUpdateBytesAsync(
-            ResourcePackage? package,
-            string relativePath,
-            CancellationToken cancellationToken)
+        internal static Task<byte[]> ReadStreamingAssetsBytesAsync(string relativePath, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (package != null)
-            {
-                return await TryLoadFromYooAssetAsync(package, relativePath, cancellationToken)
-                    ?? throw new FileNotFoundException("资源包缺少热更文件：" + relativePath);
-            }
-
+            string cleanRelative = relativePath.TrimStart('/');
             string streamingPath = Path.Combine(
                 Application.streamingAssetsPath,
-                relativePath.Replace('/', Path.DirectorySeparatorChar));
+                cleanRelative.Replace('/', Path.DirectorySeparatorChar));
 
             if (streamingPath.Contains("://", StringComparison.Ordinal))
             {
-                using (UnityWebRequest request = UnityWebRequest.Get(streamingPath))
+                // Android APK 内为 jar:file:// 地址，只能通过 UnityWebRequest 读取。
+                return ReadWebRequestBytesAsync(streamingPath, cleanRelative, cancellationToken);
+            }
+
+            if (!File.Exists(streamingPath))
+            {
+                return Task.FromException<byte[]>(new FileNotFoundException("找不到热更文件：" + streamingPath, streamingPath));
+            }
+
+            try
+            {
+                return Task.FromResult(File.ReadAllBytes(streamingPath));
+            }
+            catch (Exception e)
+            {
+                return Task.FromException<byte[]>(e);
+            }
+        }
+
+        private static async Task<byte[]> ReadWebRequestBytesAsync(
+            string streamingPath,
+            string relativePath,
+            CancellationToken cancellationToken)
+        {
+            using (UnityWebRequest request = UnityWebRequest.Get(streamingPath))
+            {
+                var op = request.SendWebRequest();
+                var tcs = new TaskCompletionSource<byte[]>();
+                using (cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken)))
                 {
-                    var op = request.SendWebRequest();
-                    var tcs = new TaskCompletionSource<byte[]>();
                     op.completed += _ =>
                     {
                         if (cancellationToken.IsCancellationRequested)
                         {
-                            tcs.TrySetCanceled();
+                            tcs.TrySetCanceled(cancellationToken);
                             return;
                         }
 
@@ -205,24 +413,19 @@ namespace AIFramework.Boot.AOT
                     return await tcs.Task;
                 }
             }
-
-            if (!File.Exists(streamingPath))
-            {
-                throw new FileNotFoundException("找不到热更文件：" + streamingPath, streamingPath);
-            }
-
-            return File.ReadAllBytes(streamingPath);
         }
 
-        private static async Task<byte[]?> TryLoadFromYooAssetAsync(
+        private static async Task<byte[]> ReadYooAssetBytesAsync(
             ResourcePackage package,
             string relativePath,
             CancellationToken cancellationToken)
         {
-            string? location = ResolveYooAssetLocation(package, relativePath);
+            cancellationToken.ThrowIfCancellationRequested();
+            string cleanRelative = relativePath.TrimStart('/');
+            string? location = ResolveYooAssetLocation(package, cleanRelative);
             if (location == null)
             {
-                return null;
+                throw new FileNotFoundException("资源包缺少热更文件：" + relativePath);
             }
 
             // DefaultPackage 使用 ScriptableBuildPipeline（AssetBundle），.json / .bytes 以 TextAsset 打包；
@@ -265,7 +468,7 @@ namespace AIFramework.Boot.AOT
                 rawHandle.Release();
             }
 
-            return null;
+            throw new FileNotFoundException("资源包缺少热更文件：" + relativePath);
         }
 
         private static string? ResolveYooAssetLocation(ResourcePackage package, string relativePath)
@@ -282,6 +485,64 @@ namespace AIFramework.Boot.AOT
             }
 
             return null;
+        }
+
+        private static string? ResolveOverrideDirectory(string[] arguments)
+        {
+            int index = Array.IndexOf(arguments, HotUpdateDirArg);
+            if (index >= 0 && index + 1 < arguments.Length && !string.IsNullOrWhiteSpace(arguments[index + 1]))
+            {
+                return Path.GetFullPath(arguments[index + 1]);
+            }
+
+            return null;
+        }
+#else
+        private static async Task InvokeHotUpdateEntryAsync(
+            string packageName,
+            string nextScene,
+            bool useYooAsset,
+            Action commitHealthy,
+            CancellationToken cancellationToken)
+        {
+            Assembly adapterAssembly = FindLoadedAssembly("AIFramework.Adapters.Unity")
+                ?? throw new InvalidOperationException("找不到已加载的 AIFramework.Adapters.Unity 程序集。");
+
+            Type entryType = adapterAssembly.GetType(HotUpdatePackage.EntryTypeName, throwOnError: true)!;
+            MethodInfo startMethod = entryType.GetMethod(
+                HotUpdatePackage.EntryMethodName,
+                BindingFlags.Public | BindingFlags.Static)
+                ?? throw new MissingMethodException(HotUpdatePackage.EntryTypeName, HotUpdatePackage.EntryMethodName);
+
+            // 参数数量必须为 5：与 ENABLE_IL2CPP 分支保持同一反射契约，避免 Editor 与真机分叉。
+            ParameterInfo[] parameters = startMethod.GetParameters();
+            if (parameters.Length != 5)
+            {
+                throw new MissingMethodException(
+                    "热更入口签名不匹配：期望 5 个参数，实际 " + parameters.Length + " 个。");
+            }
+
+            object? result = startMethod.Invoke(null, new object?[]
+            {
+                packageName,
+                nextScene,
+                useYooAsset,
+                commitHealthy,
+                cancellationToken
+            });
+
+            if (result is Task entryTask)
+            {
+                await entryTask;
+            }
+        }
+
+        private static BootPatchIdentity CreateEditorPlaceholderIdentity()
+        {
+            string target = Application.platform == RuntimePlatform.Android
+                ? HotUpdateTarget.AndroidArm64
+                : HotUpdateTarget.Windows64;
+            return new BootPatchIdentity(target, "editor-simulate", "0.0.0", "editor-simulate");
         }
 #endif
 
