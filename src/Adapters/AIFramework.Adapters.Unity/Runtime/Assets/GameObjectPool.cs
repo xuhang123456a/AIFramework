@@ -19,7 +19,7 @@ namespace AIFramework.Adapters.Unity.Assets
         private readonly Stack<T> _available;
         private readonly Action<T>? _onRent;
         private readonly Action<T>? _onReturn;
-        private int _activeCount;
+        private readonly HashSet<T> _rented;
         private bool _disposed;
 
         public ComponentPool(
@@ -51,6 +51,7 @@ namespace AIFramework.Adapters.Unity.Assets
             _onRent = onRent;
             _onReturn = onReturn;
             _available = new Stack<T>(initialCapacity > 0 ? initialCapacity : 16);
+            _rented = new HashSet<T>(Math.Min(initialCapacity, maxCapacity));
 
             if (initialCapacity > 0)
             {
@@ -61,7 +62,7 @@ namespace AIFramework.Adapters.Unity.Assets
         /// <summary>当前已借出且尚未归还的实例数。</summary>
         public int ActiveCount
         {
-            get { return _activeCount; }
+            get { return _rented.Count; }
         }
 
         /// <summary>池中待命的空闲实例数。</summary>
@@ -113,25 +114,38 @@ namespace AIFramework.Adapters.Unity.Assets
             }
 
             instance.gameObject.SetActive(true);
-            _activeCount++;
-            _onRent?.Invoke(instance);
+            _rented.Add(instance);
+            try
+            {
+                _onRent?.Invoke(instance);
+            }
+            catch
+            {
+                if (_rented.Remove(instance) && instance != null)
+                    UnityEngine.Object.Destroy(instance.gameObject);
+                throw;
+            }
             return instance;
         }
 
         /// <summary>归还实例：失活并移回池根节点；若超出容量上限或池已释放则直接销毁。</summary>
         public void Return(T instance)
         {
-            if (instance == null)
+            // 先注销再回调，避免回调重入。Unity 已销毁的包装对象仍需从借出集合移除。
+            if (ReferenceEquals(instance, null) || !_rented.Remove(instance) || instance == null)
             {
                 return;
             }
 
-            if (_activeCount > 0)
+            try
             {
-                _activeCount--;
+                _onReturn?.Invoke(instance);
             }
-
-            _onReturn?.Invoke(instance);
+            catch
+            {
+                if (instance != null) UnityEngine.Object.Destroy(instance.gameObject);
+                throw;
+            }
 
             if (_disposed || _available.Count >= _maxCapacity)
             {
@@ -198,7 +212,7 @@ namespace AIFramework.Adapters.Unity.Assets
         private readonly Transform? _poolRoot;
         private readonly int _maxCapacity;
         private readonly Stack<GameObject> _available;
-        private int _activeCount;
+        private readonly HashSet<GameObject> _rented;
         private bool _disposed;
 
         public GameObjectPool(GameObject prefab, Transform? poolRoot = null, int initialCapacity = 0, int maxCapacity = 256)
@@ -222,6 +236,7 @@ namespace AIFramework.Adapters.Unity.Assets
             _poolRoot = poolRoot;
             _maxCapacity = maxCapacity;
             _available = new Stack<GameObject>(initialCapacity > 0 ? initialCapacity : 16);
+            _rented = new HashSet<GameObject>(Math.Min(initialCapacity, maxCapacity));
 
             if (initialCapacity > 0)
             {
@@ -231,7 +246,7 @@ namespace AIFramework.Adapters.Unity.Assets
 
         public int ActiveCount
         {
-            get { return _activeCount; }
+            get { return _rented.Count; }
         }
 
         public int AvailableCount
@@ -280,20 +295,15 @@ namespace AIFramework.Adapters.Unity.Assets
             }
 
             instance.SetActive(true);
-            _activeCount++;
+            _rented.Add(instance);
             return instance;
         }
 
         public void Return(GameObject instance)
         {
-            if (instance == null)
+            if (ReferenceEquals(instance, null) || !_rented.Remove(instance) || instance == null)
             {
                 return;
-            }
-
-            if (_activeCount > 0)
-            {
-                _activeCount--;
             }
 
             if (_disposed || _available.Count >= _maxCapacity)
