@@ -319,9 +319,9 @@ namespace AIFramework.Adapters.Unity
             }
 
             if (_initialized) return;
-            WireInventory();
             if (_demoModulesInstalled)
             {
+                WireInventory();
                 TryWireSignIn();
             }
 

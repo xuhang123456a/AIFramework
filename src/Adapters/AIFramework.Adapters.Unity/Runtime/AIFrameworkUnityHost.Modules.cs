@@ -53,16 +53,16 @@ namespace AIFramework.Adapters.Unity
         private SignInPresenter? _presenter;
         private bool _busWired;
 
-        /// <summary>背包切片处理器（真实账本）。</summary>
+        /// <summary>示例背包。仅 Demo 组合根自动接入大厅存档并注册消息。</summary>
         public InventoryHandler Inventory { get { return _inventory; } }
 
         /// <summary>弹窗队列端口（UI 表现层用；业务切片只发"要弹哪个"，不关心栈与动效）。</summary>
         public IPopupQueue Popups { get { return _popups; } }
 
-        /// <summary>红点树。</summary>
+        /// <summary>红点树。仅 Demo 组合根自动注册消息。</summary>
         public RedDotTree RedDots { get { return _redDots; } }
 
-        /// <summary>大厅存档服务；未 Initialize 前为 null。</summary>
+        /// <summary>Demo 大厅存档服务。最小宿主不创建该服务。</summary>
         public SaveService? LobbySave { get { return _lobbySave; } }
 
         /// <summary>显式安装 11 个 Demo 模块；通用宿主构造与 Initialize 不会自动调用。</summary>

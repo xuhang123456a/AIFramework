@@ -90,6 +90,33 @@ namespace AIFramework.Tests.EditMode
         }
 
         [Test]
+        public void MinimalHost_DoesNotReadOrReplaceDemoLobbySave()
+        {
+            using var host = new AIFrameworkUnityHost(new AIFrameworkHostOptions
+            {
+                StorageSubDirectory = "minimal-" + System.Guid.NewGuid().ToString("N")
+            });
+            string key = new SaveService(host.Storage, "lobby").Key(0);
+            byte[] unrelated = { 1, 2, 3, 4, 5 };
+            host.Storage.Write(key, unrelated);
+            try
+            {
+                host.Initialize();
+                Assert.IsTrue(host.IsInitialized);
+                Assert.IsNull(host.LobbySave);
+                Assert.Throws<System.InvalidOperationException>(() =>
+                    host.Bus.Query<InventoryQueryRequest, InventorySnapshot>(new InventoryQueryRequest(1)));
+                Assert.Throws<System.InvalidOperationException>(() =>
+                    host.Bus.Query<RedDotQueryRequest, RedDotSnapshot>(new RedDotQueryRequest(RedDotNodeIds.Mail)));
+                CollectionAssert.AreEqual(unrelated, host.Storage.Read(key));
+            }
+            finally
+            {
+                host.Storage.Delete(key);
+            }
+        }
+
+        [Test]
         public void SignIn_Claim_GrantsRewardIntoLedger()
         {
             using AIFrameworkUnityHost host = CreateHost();
