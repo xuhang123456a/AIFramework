@@ -51,11 +51,11 @@ namespace AIFramework.Boot.AOT
         /// <summary>本地调试补丁目录（等价于命令行 <c>-aifw-hot-update-dir</c>）。</summary>
         public string? OverrideDirectory { get; set; }
 
-        /// <summary>热更入口程序集名；留空时使用 <see cref="HotUpdatePackage.EntryAssemblyName"/>。</summary>
-        public string EntryAssemblyName { get; set; } = HotUpdatePackage.EntryAssemblyName;
+        /// <summary>热更入口程序集名（必须由产品显式配置）。</summary>
+        public string EntryAssemblyName { get; set; } = string.Empty;
 
-        /// <summary>热更入口类全名；留空时使用 <see cref="HotUpdatePackage.EntryTypeName"/>。</summary>
-        public string EntryTypeName { get; set; } = HotUpdatePackage.EntryTypeName;
+        /// <summary>热更入口类全名（必须由产品显式配置）。</summary>
+        public string EntryTypeName { get; set; } = string.Empty;
 
         /// <summary>热更入口静态异步方法名；留空时使用 <see cref="HotUpdatePackage.EntryMethodName"/>。</summary>
         public string EntryMethodName { get; set; } = HotUpdatePackage.EntryMethodName;
@@ -78,11 +78,11 @@ namespace AIFramework.Boot.AOT
 
     /// <summary>
     /// HybridCLR 热更程序集两阶段加载与反射启动器（严格先全量预校验，再不可逆注入与加载）：
-    /// 1. 从 <c>StreamingAssets/HotUpdate/</c> 读取并校验母包锚点（全部 AOT 元数据 + 6 个内置热更 DLL）；
+    /// 1. 从 <c>StreamingAssets/HotUpdate/</c> 读取并校验母包锚点（全部 AOT 元数据 + 有序内置热更 DLL）；
     /// 2. 非强制内置时：优先本地调试补丁，否则（远端模式）从 YooAsset 预校验候选补丁。
     ///    远端候选预校验失败时此时尚未注入任何 AOT 元数据，隔离该版本并切回内置资源包与母包锚点；
-    /// 3. 远端激活前先原子落盘 Pending，再逐个注入母包锚点的 AOT 元数据，按拓扑序加载 6 个热更 DLL；
-    /// 4. 反射调用 <c>AIFramework.Adapters.Unity.HotUpdateEntry.StartAsync</c>（5 个参数）移交控制权，
+    /// 3. 远端激活前先原子落盘 Pending，再逐个注入母包锚点的 AOT 元数据，按拓扑序加载全部热更 DLL；
+    /// 4. 反射调用产品配置的热更入口静态异步方法（5 个参数）移交控制权，
     ///    健康提交通过 <c>commitHealthy</c> 回调回传。
     /// </summary>
     public static class HybridClrAssemblyLoader
@@ -121,7 +121,7 @@ namespace AIFramework.Boot.AOT
             string resolvedPackageName = string.IsNullOrWhiteSpace(packageName)
                 ? HotUpdatePackage.DefaultPackageName
                 : packageName.Trim();
-            string resolvedNextScene = string.IsNullOrWhiteSpace(nextScene) ? "LobbyScene" : nextScene.Trim();
+            string resolvedNextScene = string.IsNullOrWhiteSpace(nextScene) ? string.Empty : nextScene.Trim();
 
 #if ENABLE_IL2CPP && !UNITY_EDITOR
             string[] arguments = BootController.ResolveBootArguments();
@@ -338,12 +338,13 @@ namespace AIFramework.Boot.AOT
             Action commitHealthy,
             CancellationToken cancellationToken)
         {
-            string assemblyName = string.IsNullOrWhiteSpace(context.EntryAssemblyName)
-                ? HotUpdatePackage.EntryAssemblyName
-                : context.EntryAssemblyName.Trim();
-            string typeName = string.IsNullOrWhiteSpace(context.EntryTypeName)
-                ? HotUpdatePackage.EntryTypeName
-                : context.EntryTypeName.Trim();
+            if (string.IsNullOrWhiteSpace(context.EntryAssemblyName) || string.IsNullOrWhiteSpace(context.EntryTypeName))
+            {
+                throw new InvalidOperationException("未配置热更入口程序集名或入口类型全名（EntryAssemblyName / EntryTypeName）。");
+            }
+
+            string assemblyName = context.EntryAssemblyName.Trim();
+            string typeName = context.EntryTypeName.Trim();
             string methodName = string.IsNullOrWhiteSpace(context.EntryMethodName)
                 ? HotUpdatePackage.EntryMethodName
                 : context.EntryMethodName.Trim();
@@ -534,12 +535,13 @@ namespace AIFramework.Boot.AOT
             Action commitHealthy,
             CancellationToken cancellationToken)
         {
-            string assemblyName = string.IsNullOrWhiteSpace(context.EntryAssemblyName)
-                ? HotUpdatePackage.EntryAssemblyName
-                : context.EntryAssemblyName.Trim();
-            string typeName = string.IsNullOrWhiteSpace(context.EntryTypeName)
-                ? HotUpdatePackage.EntryTypeName
-                : context.EntryTypeName.Trim();
+            if (string.IsNullOrWhiteSpace(context.EntryAssemblyName) || string.IsNullOrWhiteSpace(context.EntryTypeName))
+            {
+                throw new InvalidOperationException("未配置热更入口程序集名或入口类型全名（EntryAssemblyName / EntryTypeName）。");
+            }
+
+            string assemblyName = context.EntryAssemblyName.Trim();
+            string typeName = context.EntryTypeName.Trim();
             string methodName = string.IsNullOrWhiteSpace(context.EntryMethodName)
                 ? HotUpdatePackage.EntryMethodName
                 : context.EntryMethodName.Trim();

@@ -1,17 +1,14 @@
 # 配置表与读取器
 
-以 [tables](../../tables/) 内的 JSON 为编辑入口，表名与文件名一致。通过 [table-codegen.json](table-codegen.json) 声明读取器的输出目录与命名空间。生产用的二进制由 [Luban 自定义目标](../luban/FrameworkBinaryTarget.cs) 写出。运行时地址与分包规则见 [资源与热更新规范](../../Doc/05_资源与热更新规范.md)。
+`tools/tablegen` 为外部产品提供二进制配置表导出与强类型 `Tb*Reader.g.cs` 代码生成能力。产品在各自仓库维护表源（JSON）与清单文件（参考 [table-codegen.json](table-codegen.json)），运行时地址与分包规则见 [资源与热更新规范](../../Doc/05_资源与热更新规范.md)。
 
 ```powershell
-# 在仓库根目录导出二进制和强类型读取器
-pwsh tools/export-tables.ps1
-# 临时导出并复核已提交产物
-pwsh tools/export-tables.ps1 -Check
-# 单独校验读取器
-dotnet run --project tools/tablegen -- --check-code
+# 导出二进制表并生成强类型读取器
+dotnet run --project tools/tablegen -- --tables <tablesDir> --out <binOutDir>
+dotnet run --project tools/tablegen -- --gen-code --tables <tablesDir> --code-manifest <manifestJson>
+# 校验已生成读取器是否与表定义一致
+dotnet run --project tools/tablegen -- --check-code --tables <tablesDir> --code-manifest <manifestJson>
 ```
-
-可向导出脚本传 `-LubanDll` 指定本地 Luban。`tools/fixtures` 中的历史夹具用于对照测试，不作为业务数据源。
 
 ## 表结构与兼容性
 
@@ -26,6 +23,4 @@ dotnet run --project tools/tablegen -- --check-code
 | `int32[]`、`string[]` | `int32` 元素数，接按顺序编码的元素 |
 | 结构体数组 | `int32` 元素数，接每个元素按声明顺序编码的字段 |
 
-例如 [TbLocalization](../../tables/TbLocalization.json) 的语言与文本需要逐项交错编码。拆成两个平行数组会改变布局。`BinaryWriter.Write(string)` 的变长前缀也不符合上述字符串约定。
-
-读取端使用生成的 `Tb*Reader.g.cs` 和 `BinaryTableReader`。增加或更改一张表后，除生成一致性外还应验证损坏数据、字段边界和至少一种依赖该字段的实际行为。
+`BinaryWriter.Write(string)` 的变长前缀不符合上述字符串约定。读取端使用生成的 `Tb*Reader.g.cs` 和 `BinaryTableReader`。增加或更改一张表后，除生成一致性外还应验证损坏数据、字段边界和至少一种依赖该字段的实际行为。

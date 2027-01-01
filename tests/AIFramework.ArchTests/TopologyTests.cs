@@ -116,6 +116,16 @@ namespace AIFramework.ArchTests
                 Assert.DoesNotContain("IRealtimeSandbox", content, StringComparison.Ordinal);
                 Assert.DoesNotContain("CombatOutcome", content, StringComparison.Ordinal);
             }
+
+            string bootAotDir = Path.Combine(root, "src", "Adapters", "AIFramework.Boot.AOT", "Runtime");
+            foreach (string file in Directory.GetFiles(bootAotDir, "*.cs", SearchOption.AllDirectories))
+            {
+                string content = File.ReadAllText(file);
+                Assert.DoesNotContain("AIFramework.Features", content, StringComparison.Ordinal);
+                Assert.DoesNotContain("AIFramework.Kernel.Turn", content, StringComparison.Ordinal);
+                Assert.DoesNotContain("AIFramework.Adapters.Unity.HotUpdateEntry", content, StringComparison.Ordinal);
+                Assert.DoesNotContain("\"LobbyScene\"", content, StringComparison.Ordinal);
+            }
         }
 
         [Fact]

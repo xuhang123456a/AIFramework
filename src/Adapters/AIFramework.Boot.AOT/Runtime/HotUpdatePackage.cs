@@ -186,30 +186,20 @@ namespace AIFramework.Boot.AOT
         /// <summary>兼容与可读性保留的 AOT 程序集名清单文件。</summary>
         public const string MetadataList = "AotAssemblies.txt";
 
-        /// <summary>默认热更入口程序集名。</summary>
-        public const string EntryAssemblyName = "AIFramework.Adapters.Unity";
-
-        /// <summary>热更入口类全名（位于 <c>AIFramework.Adapters.Unity</c>，由 AOT 反射拉起）。</summary>
-        public const string EntryTypeName = "AIFramework.Adapters.Unity.HotUpdateEntry";
-
-        /// <summary>热更入口静态异步方法名。</summary>
+        /// <summary>热更入口静态异步方法名约定。</summary>
         public const string EntryMethodName = "StartAsync";
 
         /// <summary>
-        /// AIFramework 默认热更程序集按拓扑加载顺序排列：
-        /// <c>Contracts</c> → <c>Core / Kernel.Turn / Kernel.Realtime / Features</c> → <c>Adapters.Unity.Core</c> → <c>Adapters.Unity</c>。
-        /// 外部产品可通过 <see cref="WriteMotherAnchor"/> / <see cref="WritePatchBundle"/> 的
-        /// <c>expectedHotUpdateAssemblies</c> 参数声明自有热更程序集拓扑。
+        /// AIFramework 基础热更程序集按拓扑加载顺序排列：
+        /// <c>Contracts</c> → <c>Core</c> → <c>Adapters.Unity.Core</c>。
+        /// 外部产品通过 <see cref="WriteMotherAnchor"/> / <see cref="WritePatchBundle"/> 的
+        /// <c>expectedHotUpdateAssemblies</c> 参数声明完整有序热更程序集拓扑。
         /// </summary>
         public static readonly string[] HotUpdateAssemblies =
         {
             "AIFramework.Contracts",
             "AIFramework.Core",
-            "AIFramework.Kernel.Turn",
-            "AIFramework.Kernel.Realtime",
-            "AIFramework.Features",
-            "AIFramework.Adapters.Unity.Core",
-            "AIFramework.Adapters.Unity"
+            "AIFramework.Adapters.Unity.Core"
         };
 
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);

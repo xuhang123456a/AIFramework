@@ -3,7 +3,7 @@
     在没有"独占工程"的 Unity Editor 时，离屏跑 Unity EditMode 测试。
 
 .DESCRIPTION
-    与 generate-scenes.ps1 同源：把仓库复制到临时目录（保留 Library 增量导入），
+    把仓库复制到临时目录（保留 Library 增量导入），
     在副本里执行 `Unity -batchmode -runTests -testPlatform EditMode`，把结果 XML 解析成
     通过/失败数并打印失败用例名。
 

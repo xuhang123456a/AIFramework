@@ -20,19 +20,18 @@ namespace AIFramework.Boot.AOT
     [DisallowMultipleComponent]
     public sealed class BootController : MonoBehaviour
     {
-        public const string DefaultNextScene = "LobbyScene";
         private const string LogPrefix = "[AIFramework/Boot] ";
         private const string HealthDirArg = "-aifw-health-dir";
         private const string NoHotUpdateArg = "-aifw-no-hot-update";
 
-        [SerializeField] private string nextScene = DefaultNextScene;
+        [SerializeField] private string nextScene = string.Empty;
         [SerializeField] private bool autoLoad = true;
         [SerializeField] private BootPlayMode playMode = BootPlayMode.Auto;
         [SerializeField] private string packageName = HotUpdatePackage.DefaultPackageName;
         [SerializeField] private string hostServerUrl = string.Empty;
         [SerializeField] private string fallbackHostServerUrl = string.Empty;
-        [SerializeField] private string entryAssemblyName = HotUpdatePackage.EntryAssemblyName;
-        [SerializeField] private string entryTypeName = HotUpdatePackage.EntryTypeName;
+        [SerializeField] private string entryAssemblyName = string.Empty;
+        [SerializeField] private string entryTypeName = string.Empty;
         [SerializeField] private string entryMethodName = HotUpdatePackage.EntryMethodName;
         [SerializeField] private bool showDefaultOverlay = false;
         [SerializeField] private bool allowInteractiveRetry = false;
@@ -103,21 +102,21 @@ namespace AIFramework.Boot.AOT
             set { nextScene = string.IsNullOrEmpty(value) ? string.Empty : value; }
         }
 
-        /// <summary>反射拉起的热更入口程序集名（留空时回退到框架默认 <see cref="HotUpdatePackage.EntryAssemblyName"/>）。</summary>
+        /// <summary>反射拉起的热更入口程序集名（必须由产品显式配置）。</summary>
         public string EntryAssemblyName
         {
             get { return entryAssemblyName; }
-            set { entryAssemblyName = string.IsNullOrWhiteSpace(value) ? HotUpdatePackage.EntryAssemblyName : value.Trim(); }
+            set { entryAssemblyName = string.IsNullOrWhiteSpace(value) ? string.Empty : value.Trim(); }
         }
 
-        /// <summary>反射拉起的热更入口类全名（留空时回退到框架默认 <see cref="HotUpdatePackage.EntryTypeName"/>）。</summary>
+        /// <summary>反射拉起的热更入口类全名（必须由产品显式配置）。</summary>
         public string EntryTypeName
         {
             get { return entryTypeName; }
-            set { entryTypeName = string.IsNullOrWhiteSpace(value) ? HotUpdatePackage.EntryTypeName : value.Trim(); }
+            set { entryTypeName = string.IsNullOrWhiteSpace(value) ? string.Empty : value.Trim(); }
         }
 
-        /// <summary>反射拉起的热更入口静态方法名（留空时回退到框架默认 <see cref="HotUpdatePackage.EntryMethodName"/>）。</summary>
+        /// <summary>反射拉起的热更入口静态方法名（留空时回退到 <see cref="HotUpdatePackage.EntryMethodName"/>）。</summary>
         public string EntryMethodName
         {
             get { return entryMethodName; }
@@ -146,9 +145,15 @@ namespace AIFramework.Boot.AOT
                 return;
             }
 
-            if (string.IsNullOrEmpty(nextScene))
+            if (string.IsNullOrWhiteSpace(nextScene))
             {
                 await FailStopAsync("nextScene 为空，无法进入业务场景。");
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(entryAssemblyName) || string.IsNullOrWhiteSpace(entryTypeName))
+            {
+                await FailStopAsync("未配置热更入口（entryAssemblyName / entryTypeName 为空），无法启动。");
                 return;
             }
 
@@ -362,12 +367,8 @@ namespace AIFramework.Boot.AOT
                 IsRemoteUpdate = updateResult.IsRemote,
                 RemotePackageVersion = updateResult.PackageVersion,
                 PreloadedMotherAnchor = motherAnchor,
-                EntryAssemblyName = string.IsNullOrWhiteSpace(entryAssemblyName)
-                    ? HotUpdatePackage.EntryAssemblyName
-                    : entryAssemblyName.Trim(),
-                EntryTypeName = string.IsNullOrWhiteSpace(entryTypeName)
-                    ? HotUpdatePackage.EntryTypeName
-                    : entryTypeName.Trim(),
+                EntryAssemblyName = entryAssemblyName.Trim(),
+                EntryTypeName = entryTypeName.Trim(),
                 EntryMethodName = string.IsNullOrWhiteSpace(entryMethodName)
                     ? HotUpdatePackage.EntryMethodName
                     : entryMethodName.Trim(),

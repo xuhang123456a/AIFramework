@@ -24,4 +24,17 @@
     <ProjectReference Include="..\..\src\AIFramework.Core\AIFramework.Core.csproj" />
     <ProjectReference Include="..\..\src\AIFramework.Kernel.Realtime\AIFramework.Kernel.Realtime.csproj" />
   </ItemGroup>
+
+  <!--
+    Boot.AOT 与 Adapters.Unity.Core 由 Unity asmdef 编译，不提供独立 .csproj；
+    这里以源码链接方式直接编入其纯逻辑算法（防变砖健康账本、热更包协议 v2、按需分包去重门控、安全区换算），
+    确保 dotnet test 毫秒级守住同一份真机实现。
+  -->
+  <ItemGroup>
+    <Compile Include="..\..\src\Adapters\AIFramework.Adapters.Unity.Core\Runtime\UI\SafeAreaMath.cs" Link="Runtime\SafeAreaMath.cs" />
+    <Compile Include="..\..\src\Adapters\AIFramework.Adapters.Unity.Core\Runtime\Assets\OnDemandPackageGate.cs" Link="Runtime\OnDemandPackageGate.cs" />
+    <Compile Include="..\..\src\Adapters\AIFramework.Boot.AOT\Runtime\HotUpdatePackage.cs" Link="Boot\HotUpdatePackage.cs" />
+    <Compile Include="..\..\src\Adapters\AIFramework.Boot.AOT\Runtime\BootHealthGuard.cs" Link="Boot\BootHealthGuard.cs" />
+    <Compile Include="..\..\src\Adapters\AIFramework.Boot.AOT\Runtime\BootHealthStore.cs" Link="Boot\BootHealthStore.cs" />
+  </ItemGroup>
 </Project>
