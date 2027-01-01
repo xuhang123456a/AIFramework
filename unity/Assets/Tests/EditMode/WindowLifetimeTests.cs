@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using AIFramework.Adapters.Unity.Assets;
-using AIFramework.Adapters.Unity.Lobby;
 using AIFramework.Adapters.Unity.Ui;
 using NUnit.Framework;
 using UnityEngine;
@@ -13,6 +12,8 @@ namespace AIFramework.Tests.EditMode
 {
     public sealed class WindowLifetimeTests
     {
+        private sealed class DummyPanel : MonoBehaviour { }
+
         private sealed class Assets : IUnityAssetProvider, IDisposable
         {
             public readonly List<GameObject> Created = new List<GameObject>();
@@ -27,7 +28,7 @@ namespace AIFramework.Tests.EditMode
                 CancellationToken cancellationToken = default)
             {
                 var go = new GameObject(key);
-                go.AddComponent<PopupHud>();
+                go.AddComponent<DummyPanel>();
                 Created.Add(go);
                 return Pending?.Task ?? Task.FromResult(go);
             }
@@ -54,10 +55,10 @@ namespace AIFramework.Tests.EditMode
             using var windows = new UIManager(assets);
             var completion = new TaskCompletionSource<GameObject>();
             assets.Pending = completion;
-            var late = windows.OpenAsync<PopupHud>("old");
+            var late = windows.OpenAsync<DummyPanel>("old");
             windows.CloseAll();
             assets.Pending = null;
-            var current = await windows.OpenAsync<PopupHud>("new");
+            var current = await windows.OpenAsync<DummyPanel>("new");
             completion.SetResult(assets.Created[0]);
             try
             {
@@ -78,7 +79,7 @@ namespace AIFramework.Tests.EditMode
             var root = new GameObject("root");
             using var windows = new UIManager(assets, root.transform);
             assets.Pending = new TaskCompletionSource<GameObject>();
-            var late = windows.OpenAsync<PopupHud>("late");
+            var late = windows.OpenAsync<DummyPanel>("late");
             Object.DestroyImmediate(root);
             assets.Pending.SetResult(assets.Created[0]);
             try
@@ -96,8 +97,8 @@ namespace AIFramework.Tests.EditMode
         {
             using var assets = new Assets();
             using var windows = new UIManager(assets);
-            await windows.OpenAsync<PopupHud>("first");
-            await windows.OpenAsync<PopupHud>("second");
+            await windows.OpenAsync<DummyPanel>("first");
+            await windows.OpenAsync<DummyPanel>("second");
             assets.OnRelease = () => windows.CloseTop();
             windows.CloseAll();
             CollectionAssert.AreEqual(new[] { assets.Created[1], assets.Created[0] }, assets.Released);
@@ -108,8 +109,8 @@ namespace AIFramework.Tests.EditMode
         {
             using var assets = new Assets();
             using var windows = new UIManager(assets);
-            await windows.OpenAsync<PopupHud>("first");
-            await windows.OpenAsync<PopupHud>("second");
+            await windows.OpenAsync<DummyPanel>("first");
+            await windows.OpenAsync<DummyPanel>("second");
             assets.OnRelease = () => throw new InvalidOperationException("release");
             Assert.Throws<InvalidOperationException>(() => windows.Dispose());
             Assert.AreEqual(0, windows.OpenCount);

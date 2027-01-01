@@ -9,9 +9,6 @@ namespace AIFramework.Contracts.Gameplay
     /// </summary>
     public readonly struct GameplayCartridgeId : IEquatable<GameplayCartridgeId>
     {
-        public static readonly GameplayCartridgeId Turn = new GameplayCartridgeId("Turn");
-        public static readonly GameplayCartridgeId Realtime = new GameplayCartridgeId("Realtime");
-
         private readonly string? _value;
 
         public GameplayCartridgeId(string value)

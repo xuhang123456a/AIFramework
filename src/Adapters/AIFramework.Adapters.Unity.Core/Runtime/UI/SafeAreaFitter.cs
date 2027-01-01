@@ -29,6 +29,7 @@ namespace AIFramework.Adapters.Unity.Ui
 
         private Rect _lastSafeArea;
         private bool _hasLastSafeArea;
+        private bool _applying;
 
         /// <summary>最近一次写进 RectTransform 的锚点（调试/测试用；未 Apply 过是全屏）。</summary>
         public SafeAreaAnchors CurrentAnchors { get; private set; } = SafeAreaAnchors.FullScreen;
@@ -36,46 +37,64 @@ namespace AIFramework.Adapters.Unity.Ui
         /// <summary>立即重算一次并写到自身 RectTransform；自身没有 RectTransform 时只更新 <see cref="CurrentAnchors"/>。</summary>
         public void Apply()
         {
-            Rect safeArea = Screen.safeArea;
-            _lastSafeArea = safeArea;
-            _hasLastSafeArea = true;
-
-            SafeAreaAnchors anchors = SafeAreaMath.Compute(
-                Screen.width,
-                Screen.height,
-                safeArea.x,
-                safeArea.y,
-                safeArea.width,
-                safeArea.height);
-
-            float minY = applyBottom ? anchors.MinY : 0f;
-            float maxY = applyTop ? anchors.MaxY : 1f;
-
-            CurrentAnchors = new SafeAreaAnchors(anchors.MinX, minY, anchors.MaxX, maxY);
-
-            RectTransform? rect = GetComponent<RectTransform>();
-            if (rect == null)
+            if (_applying)
             {
                 return;
             }
 
-            var anchorMin = new Vector2(anchors.MinX, minY);
-            var anchorMax = new Vector2(anchors.MaxX, maxY);
-
-            // 值没变就不写：写锚点会把布局标脏，而 OnRectTransformDimensionsChange → Apply 的回路
-            // 会让"每帧都写一遍"变成持续重排。
-            if (!SameVector(rect.anchorMin, anchorMin))
+            _applying = true;
+            try
             {
-                rect.anchorMin = anchorMin;
-            }
+                Rect safeArea = Screen.safeArea;
+                _lastSafeArea = safeArea;
+                _hasLastSafeArea = true;
 
-            if (!SameVector(rect.anchorMax, anchorMax))
+                SafeAreaAnchors anchors = SafeAreaMath.Compute(
+                    Screen.width,
+                    Screen.height,
+                    safeArea.x,
+                    safeArea.y,
+                    safeArea.width,
+                    safeArea.height);
+
+                float minY = applyBottom ? anchors.MinY : 0f;
+                float maxY = applyTop ? anchors.MaxY : 1f;
+
+                CurrentAnchors = new SafeAreaAnchors(anchors.MinX, minY, anchors.MaxX, maxY);
+
+                RectTransform? rect = GetComponent<RectTransform>();
+                if (rect == null)
+                {
+                    return;
+                }
+
+                var anchorMin = new Vector2(anchors.MinX, minY);
+                var anchorMax = new Vector2(anchors.MaxX, maxY);
+
+                if (!SameVector(rect.anchorMin, anchorMin))
+                {
+                    rect.anchorMin = anchorMin;
+                }
+
+                if (!SameVector(rect.anchorMax, anchorMax))
+                {
+                    rect.anchorMax = anchorMax;
+                }
+
+                if (!SameVector(rect.offsetMin, Vector2.zero))
+                {
+                    rect.offsetMin = Vector2.zero;
+                }
+
+                if (!SameVector(rect.offsetMax, Vector2.zero))
+                {
+                    rect.offsetMax = Vector2.zero;
+                }
+            }
+            finally
             {
-                rect.anchorMax = anchorMax;
+                _applying = false;
             }
-
-            rect.offsetMin = Vector2.zero;
-            rect.offsetMax = Vector2.zero;
         }
 
         private void OnEnable()

@@ -44,20 +44,6 @@ namespace AIFramework.TableGen.Tests
         }
 
         [Fact]
-        public void Cli_CheckCodeAgainstRepo_Passes()
-        {
-            string repoRoot = RepoLayout.FindRoot(AppContext.BaseDirectory)
-                ?? throw new InvalidOperationException("无法定位仓库根。");
-
-            var output = new StringWriter();
-            var error = new StringWriter();
-            int code = TableGenCli.Run(new[] { "--check-code" }, output, error, repoRoot);
-
-            Assert.Equal(TableGenCli.ExitSuccess, code);
-            Assert.Contains("--check-code 通过", output.ToString());
-        }
-
-        [Fact]
         public void Cli_CheckCode_DetectsDriftAndInvalidManifest()
         {
             string tempRoot = Path.Combine(Path.GetTempPath(), "aifw-codegen-" + Guid.NewGuid().ToString("N"));

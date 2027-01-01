@@ -28,6 +28,9 @@ namespace AIFramework.Kernel.Realtime
           IProjectileWorldReadView,
           IIntentWriter
     {
+        /// <summary>强实时战斗内核默认卡带标识。</summary>
+        public static readonly GameplayCartridgeId DefaultCartridgeId = new GameplayCartridgeId("Realtime");
+
         public const float DefaultFixedDeltaSeconds = 1f / 60f;
 
         /// <summary>单位槽位下限容量（构造期一次分配）。</summary>
@@ -171,7 +174,7 @@ namespace AIFramework.Kernel.Realtime
             _spatial = spatial != null ? spatial : (ISpatialQuery)new LinearSpatialQuery(this);
             _fixedDeltaSeconds = fixedDeltaSeconds;
             _sessionId = sessionId;
-            _cartridgeId = cartridgeId.IsValid ? cartridgeId : GameplayCartridgeId.Realtime;
+            _cartridgeId = cartridgeId.IsValid ? cartridgeId : DefaultCartridgeId;
 
             _controlIntents = new IntentBuffer<ControlIntent>(ControlIntentCapacity);
             _moveIntents = new IntentBuffer<MoveIntent>(MoveIntentCapacity);

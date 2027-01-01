@@ -336,7 +336,7 @@ namespace AIFramework.Core.Tests.Kernel
             GameplayResult result = world.CollectResult();
 
             Assert.True(result.IsVictory);
-            Assert.Equal(GameplayCartridgeId.Realtime, result.CartridgeId);
+            Assert.Equal(BattleWorld.DefaultCartridgeId, result.CartridgeId);
             Assert.Equal(1, result.StepCount);
             Assert.True(result.TryGetDetail(out CombatOutcome outcome));
             Assert.NotNull(outcome);
@@ -422,7 +422,7 @@ namespace AIFramework.Core.Tests.Kernel
 
             Assert.Equal(customDelta, world.FixedDeltaSeconds);
             Assert.Equal(sessionId, world.SessionId);
-            Assert.Equal(GameplayCartridgeId.Realtime, world.CartridgeId);
+            Assert.Equal(BattleWorld.DefaultCartridgeId, world.CartridgeId);
             Assert.Throws<ArgumentOutOfRangeException>(() => world.Step(BattleWorld.DefaultFixedDeltaSeconds));
             world.Step(customDelta);
             Assert.Equal(1, world.FrameId);

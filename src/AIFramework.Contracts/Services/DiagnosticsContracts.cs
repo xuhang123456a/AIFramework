@@ -2,10 +2,43 @@
 using System;
 using System.Collections.Generic;
 using AIFramework.Contracts.Gameplay;
-using AIFramework.Contracts.Meta;
 
 namespace AIFramework.Contracts.Services
 {
+    /// <summary>请求/事务幂等标识；<see cref="None"/> 表示无幂等键。</summary>
+    public readonly struct OperationId : IEquatable<OperationId>
+    {
+        private readonly string? _value;
+
+        public OperationId(string? value)
+        {
+            if (value != null && string.IsNullOrWhiteSpace(value))
+            {
+                throw new ArgumentException("幂等编号不能为空白。", nameof(value));
+            }
+
+            _value = value;
+        }
+
+        public static OperationId None => default;
+
+        public bool IsDefined => _value != null;
+
+        public string? Value => _value;
+
+        public bool Equals(OperationId other) => string.Equals(_value, other._value, StringComparison.Ordinal);
+
+        public override bool Equals(object? obj) => obj is OperationId other && Equals(other);
+
+        public override int GetHashCode() => _value == null ? 0 : StringComparer.Ordinal.GetHashCode(_value);
+
+        public override string ToString() => _value ?? string.Empty;
+
+        public static bool operator ==(OperationId left, OperationId right) => left.Equals(right);
+
+        public static bool operator !=(OperationId left, OperationId right) => !left.Equals(right);
+    }
+
     /// <summary>
     /// 贯穿 UI → 命令 → 事务 → 会话 → 外部请求的关联编号（不可变值类型）。
     /// 仅接受 1～64 位安全 ASCII 字符，拒绝空白与控制字符，避免日志注入。

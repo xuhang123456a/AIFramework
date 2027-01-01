@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using AIFramework.Contracts.Cqe;
 using AIFramework.Contracts.Gameplay;
-using AIFramework.Contracts.Meta;
 using AIFramework.Contracts.Ports;
 using AIFramework.Contracts.Services;
 using AIFramework.Core.Cqe;
@@ -211,7 +210,7 @@ namespace AIFramework.Core.Tests.Services
             Assert.Equal(1, handled);
 
             // 失败时原始异常不被诊断异常覆盖
-            bus.RegisterCommandHandler<FailingCommand>(new FailingCommandHandler(new ErrorReportAggregator(new FakeTimeProvider())));
+            bus.RegisterCommandHandler<FailingCommand>(new FailingCommandHandler());
             InvalidOperationException ex = Assert.Throws<InvalidOperationException>(() => bus.Send(new FailingCommand("boom")));
             Assert.Contains("failed auth=", ex.Message);
 
@@ -244,37 +243,7 @@ namespace AIFramework.Core.Tests.Services
         }
 
         [Fact]
-        public void ErrorReportAggregator_DistinctCorrelationsDoNotOverwriteEachOther()
-        {
-            var time = new FakeTimeProvider { ElapsedSeconds = 10 };
-            var correlation = new CorrelationContext();
-            var uploaded = new List<ErrorReportBatch>();
-            var reporter = new ErrorReportAggregator(time, uploader: new RecordingUploader(uploaded), correlation: correlation);
-
-            CorrelationId cid1 = correlation.NextId("a");
-            CorrelationId cid2 = correlation.NextId("b");
-            using (correlation.BeginScope(cid1))
-            {
-                reporter.Report(ErrorReportLevel.Error, "net.err", "timeout");
-                reporter.Report(ErrorReportLevel.Error, "net.err", "timeout");
-            }
-            using (correlation.BeginScope(cid2))
-            {
-                reporter.Report(ErrorReportLevel.Error, "net.err", "timeout");
-            }
-
-            Assert.Equal(2, reporter.PendingCount);
-            Assert.True(reporter.TryFlush());
-            ErrorReportBatch batch = Assert.Single(uploaded);
-            Assert.Equal(2, batch.Entries.Length);
-            Assert.Equal(cid1, batch.Entries[0].CorrelationId);
-            Assert.Equal(2, batch.Entries[0].RepeatCount);
-            Assert.Equal(cid2, batch.Entries[1].CorrelationId);
-            Assert.Equal(1, batch.Entries[1].RepeatCount);
-        }
-
-        [Fact]
-        public void EndToEndFailureChain_SharesSingleCorrelationIdAcrossUiCommandSessionAndErrorReport()
+        public void EndToEndFailureChain_SharesSingleCorrelationIdAcrossUiCommandAndSession()
         {
             var time = new FakeTimeProvider { ElapsedSeconds = 100 };
             var correlation = new CorrelationContext();
@@ -286,18 +255,7 @@ namespace AIFramework.Core.Tests.Services
                 (in GameplaySessionRequest req) => new ProbeSession(req.SessionId, req.CartridgeId));
             var sessions = new GameplaySessionHost(registry, hostScopeId: 7, diagnostics: diagnostics);
 
-            var uploaded = new List<ErrorReportBatch>();
-            var uploader = new RecordingUploader(uploaded);
-            var reporter = new ErrorReportAggregator(
-                time,
-                bus: bus,
-                uploader: uploader,
-                correlation: correlation,
-                diagnostics: diagnostics);
-
-            var reportedEvents = new List<ErrorReportedEvent>();
-            bus.Subscribe(new DelegateEventHandler<ErrorReportedEvent>(reportedEvents.Add));
-            bus.RegisterCommandHandler<FailingCommand>(new FailingCommandHandler(reporter));
+            bus.RegisterCommandHandler<FailingCommand>(new FailingCommandHandler());
 
             CorrelationId cid = correlation.NextId("ui");
             CorrelationId unrelated = correlation.NextId("other");
@@ -322,21 +280,11 @@ namespace AIFramework.Core.Tests.Services
                 }
             }
 
-            Assert.True(reporter.TryFlush());
-            ErrorReportBatch batch = Assert.Single(uploaded);
-            ErrorReportEntry entry = Assert.Single(batch.Entries);
-            Assert.Equal(cid, entry.CorrelationId);
-            Assert.DoesNotContain("super-secret-999", entry.Message);
-            Assert.Contains("[REDACTED]", entry.Message);
-            Assert.Single(reportedEvents);
-            Assert.Equal(cid, reportedEvents[0].Entry.CorrelationId);
-
             IReadOnlyList<DiagnosticLogEntry> chain = diagnostics.ExportByCorrelation(cid);
             Assert.Contains(chain, e => e.Category == "UI" && e.Code == "button.click");
             Assert.Contains(chain, e => e.Category == "Session" && e.Code == "session.begin" && e.SessionId == sessionId);
             Assert.Contains(chain, e => e.Category == "CqeBus" && e.Code == "command.dispatch");
-            Assert.Contains(chain, e => e.Category == "ErrorReport" && e.Code == "cmd.boom" && !e.Message.Contains("super-secret-999"));
-            Assert.Contains(chain, e => e.Category == "CqeBus" && e.Code == "command.failed" && !e.Message.Contains("super-secret-999"));
+            Assert.Contains(chain, e => e.Category == "CqeBus" && e.Code == "command.failed" && !e.Message.Contains("super-secret-999") && e.Message.Contains("[REDACTED]"));
             Assert.Contains(chain, e => e.Category == "Session" && e.Code == "session.end" && e.SessionId == sessionId);
             Assert.DoesNotContain(chain, e => e.Category == "Other");
             Assert.All(chain, e => Assert.Equal(cid, e.CorrelationId));
@@ -350,11 +298,8 @@ namespace AIFramework.Core.Tests.Services
 
         private sealed class FailingCommandHandler : ICommandHandler<FailingCommand>
         {
-            private readonly IErrorReporter _reporter;
-            public FailingCommandHandler(IErrorReporter reporter) => _reporter = reporter;
             public void Handle(in FailingCommand command)
             {
-                _reporter.Report(ErrorReportLevel.Error, "cmd.boom", "failed auth=" + command.SecretPayload);
                 throw new InvalidOperationException("failed auth=" + command.SecretPayload);
             }
         }
@@ -386,14 +331,6 @@ namespace AIFramework.Core.Tests.Services
             public void Info(string message) { Calls++; throw new InvalidOperationException("sink down"); }
             public void Warn(string message) { Calls++; throw new InvalidOperationException("sink down"); }
             public void Error(string message) { Calls++; throw new InvalidOperationException("sink down"); }
-        }
-
-        private sealed class RecordingUploader : IErrorUploader
-        {
-            private readonly List<ErrorReportBatch> _batches;
-            public RecordingUploader(List<ErrorReportBatch> batches) => _batches = batches;
-            public bool IsAvailable => true;
-            public bool TryUpload(in ErrorReportBatch batch) { _batches.Add(batch); return true; }
         }
 
         private readonly struct NoOpCommand : ICommand { }

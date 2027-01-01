@@ -80,7 +80,7 @@ public static class ExternalProductGuard
             return Array.Empty<ExternalModuleRegistration>();
         }
 
-        string relDir = SliceIndex.NormalizeRelativePath(config.ModulesRegistrationDir, repoRoot);
+        string relDir = NormalizeRelativePath(config.ModulesRegistrationDir, repoRoot);
         string fullDir = Path.Combine(repoRoot, relDir);
         if (!Directory.Exists(fullDir))
         {
@@ -170,7 +170,7 @@ public static class ExternalProductGuard
             return;
         }
 
-        string relOut = SliceIndex.NormalizeRelativePath(config.GeneratedComposition.OutputPath, repoRoot);
+        string relOut = NormalizeRelativePath(config.GeneratedComposition.OutputPath, repoRoot);
         string fullOut = Path.Combine(repoRoot, relOut);
         string expected = GenerateCompositionSource(config.GeneratedComposition, modules);
 
@@ -195,7 +195,7 @@ public static class ExternalProductGuard
 
     public static ExternalCheckReport Check(string repoRoot, ExternalProductConfig config, JsonSerializerOptions options)
     {
-        string gameplayRel = SliceIndex.NormalizeRelativePath(config.GameplayRoot, repoRoot);
+        string gameplayRel = NormalizeRelativePath(config.GameplayRoot, repoRoot);
         string gameplayFull = Path.Combine(repoRoot, gameplayRel);
         if (!Directory.Exists(gameplayFull))
         {
@@ -274,14 +274,14 @@ public static class ExternalProductGuard
         string? shellAsmName = null;
         if (!string.IsNullOrWhiteSpace(config.ShellAsmdef))
         {
-            string shellRel = SliceIndex.NormalizeRelativePath(config.ShellAsmdef, repoRoot);
+            string shellRel = NormalizeRelativePath(config.ShellAsmdef, repoRoot);
             var shellAsm = ReadAsmdef(Path.Combine(repoRoot, shellRel));
             shellAsmName = shellAsm.Name;
         }
 
         if (!string.IsNullOrWhiteSpace(config.PresentationRoot))
         {
-            string presRel = SliceIndex.NormalizeRelativePath(config.PresentationRoot, repoRoot);
+            string presRel = NormalizeRelativePath(config.PresentationRoot, repoRoot);
             string presFull = Path.Combine(repoRoot, presRel);
             if (!Directory.Exists(presFull))
             {
@@ -336,7 +336,7 @@ public static class ExternalProductGuard
         // 外壳隔离检查：禁止引用任何具体玩法或表现程序集
         if (!string.IsNullOrWhiteSpace(config.ShellAsmdef))
         {
-            string shellRel = SliceIndex.NormalizeRelativePath(config.ShellAsmdef, repoRoot);
+            string shellRel = NormalizeRelativePath(config.ShellAsmdef, repoRoot);
             var shellAsm = ReadAsmdef(Path.Combine(repoRoot, shellRel));
             foreach (string reference in shellAsm.References)
             {
@@ -350,7 +350,7 @@ public static class ExternalProductGuard
         // manifest.json 禁止引入框架示例/无关包检查
         if (!string.IsNullOrWhiteSpace(config.ManifestPath) && config.ForbiddenFrameworkPackages is { Length: > 0 })
         {
-            string manifestRel = SliceIndex.NormalizeRelativePath(config.ManifestPath, repoRoot);
+            string manifestRel = NormalizeRelativePath(config.ManifestPath, repoRoot);
             string manifestFull = Path.Combine(repoRoot, manifestRel);
             if (!File.Exists(manifestFull))
             {
@@ -490,4 +490,19 @@ public static class ExternalProductGuard
         value != null && value.Split('.').All(IsIdentifier);
 
     private static string Escape(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"");
+
+    private static string NormalizeRelativePath(string value, string? repoRoot = null)
+    {
+        if (value.Length == 0) throw new InvalidDataException("空路径");
+        if (value.Contains('\\')) throw new InvalidDataException($"路径禁止反斜杠 {value}");
+        if (value.StartsWith('/') || (value.Length >= 2 && char.IsAsciiLetter(value[0]) && value[1] == ':'))
+            throw new InvalidDataException($"路径须为相对仓库根目录 {value}");
+        if (value.EndsWith('/')) throw new InvalidDataException($"路径须指向文件或目录 {value}");
+        if (value.Split('/').Any(x => x is "" or "." or "..")) throw new InvalidDataException($"路径含空段或点段 {value}");
+        string root = Path.GetFullPath(Path.GetFullPath(repoRoot ?? "."));
+        string full = Path.GetFullPath(value, root);
+        if (!full.StartsWith(root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"路径越出仓库根目录 {value}");
+        return value;
+    }
 }

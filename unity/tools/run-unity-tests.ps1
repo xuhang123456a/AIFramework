@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     在没有"独占工程"的 Unity Editor 时，离屏跑 Unity EditMode 测试。
 
@@ -39,7 +39,7 @@ if (-not (Test-Path $UnityPath)) {
 
 $workProject = Join-Path $WorkDir 'unity'
 if (-not (Test-Path $workProject)) {
-    throw "副本工程不存在：$WorkDir。请先跑一次 pwsh unity/tools/generate-scenes.ps1 建立副本。"
+    New-Item -ItemType Directory -Path $workProject -Force | Out-Null
 }
 
 # 找出"正在占用指定副本工程"的 Unity 编辑器进程。

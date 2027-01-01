@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Numerics;
-using AIFramework.Core.Tests.Replay;
 using AIFramework.Kernel.Realtime;
 using Xunit;
 
@@ -23,9 +22,7 @@ namespace AIFramework.Core.Tests.Kernel
         public void Projectile_FlyingOutOfBounds_IsRecycled()
         {
             var init = new GameplayInitData(levelId: 1, randomSeed: 20261120);
-            var spatial = new MockSpatialQuery();
-            var world = new BattleWorld(in init, spatial, Array.Empty<ISkillInteractionPhase>());
-            spatial.Bind(world);
+            var world = new BattleWorld(in init, null, Array.Empty<ISkillInteractionPhase>());
 
             UnitHandle shooter = world.SpawnUnit(Vec2.Zero, 0.5f, 0, 100, GameplayTagMask.Empty);
             UnitHandle target = world.SpawnUnit(new Vec2(0f, 3f), 0.5f, 0, 100, GameplayTagMask.Empty);
@@ -47,9 +44,7 @@ namespace AIFramework.Core.Tests.Kernel
         public void Projectile_InsideBounds_StaysAlive()
         {
             var init = new GameplayInitData(levelId: 1, randomSeed: 20261120);
-            var spatial = new MockSpatialQuery();
-            var world = new BattleWorld(in init, spatial, Array.Empty<ISkillInteractionPhase>());
-            spatial.Bind(world);
+            var world = new BattleWorld(in init, null, Array.Empty<ISkillInteractionPhase>());
 
             UnitHandle shooter = world.SpawnUnit(Vec2.Zero, 0.5f, 0, 100, GameplayTagMask.Empty);
             world.SpawnUnit(new Vec2(0f, 3f), 0.5f, 0, 100, GameplayTagMask.Empty);
@@ -69,9 +64,7 @@ namespace AIFramework.Core.Tests.Kernel
         public void Projectile_RecycledSlot_CanBeReused()
         {
             var init = new GameplayInitData(levelId: 1, randomSeed: 20261120);
-            var spatial = new MockSpatialQuery();
-            var world = new BattleWorld(in init, spatial, Array.Empty<ISkillInteractionPhase>());
-            spatial.Bind(world);
+            var world = new BattleWorld(in init, null, Array.Empty<ISkillInteractionPhase>());
 
             UnitHandle shooter = world.SpawnUnit(Vec2.Zero, 0.5f, 0, 100, GameplayTagMask.Empty);
 

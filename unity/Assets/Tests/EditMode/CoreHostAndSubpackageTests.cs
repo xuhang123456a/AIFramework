@@ -47,7 +47,7 @@ namespace AIFramework.Tests.EditMode
         [Test]
         public void EditorPreviewContext_SupportsCustomSearchRoots_AndRejectsPathTraversal()
         {
-            IUnityAssetRuntimeContext ctx = UnityAssetRuntimeContext.ForEditorPreview(new[] { "Assets/AIFrameworkDemo/Prefabs" });
+            IUnityAssetRuntimeContext ctx = UnityAssetRuntimeContext.ForEditorPreview(new[] { "Assets/Probe" });
             IUnityAssetProvider provider = ctx.CreateUnityAssetProvider();
 
             Assert.Throws<ArgumentException>(() => provider.TryLoad<GameObject>("../escape"));
