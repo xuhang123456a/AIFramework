@@ -30,6 +30,7 @@ namespace AIFramework.Features.DailySignIn
         private static readonly DateTime DayEpoch = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
         private readonly ITimeProvider _time;
+        private readonly bool[] _claiming = new bool[CycleLength];
         private readonly SignInTables _tables;
         private readonly SignInState _state;
 
@@ -102,71 +103,57 @@ namespace AIFramework.Features.DailySignIn
         /// <summary>领取当日奖励：跨周期先重置，随后做当日/满勤防重。</summary>
         public void Handle(in ClaimDailySignInCommand command)
         {
-            int dayIndex = TodayDayIndex;
-
-            // 跨天/跨周期判断只在这一处：滑到新周期就把周期起点前移并清空领取标记。
-            NormalizeCycle(dayIndex);
-
-            // 今日已领 或 本周期已领满：静默拒绝，不发指令、不发事件、状态不变。
-            if (_state.LastClaimDayIndex == dayIndex || _state.ClaimedCount >= CycleLength)
-            {
-                return;
-            }
-
-            SignInRewardRow row = _tables.Get(dayIndex - _state.CycleStartDayIndex + 1);
-            Bus.Send(new GrantItemCommand(row.ItemId, row.ItemCount, ClaimReasonTagId));
-            Bus.Publish(new DailySignInClaimedEvent(dayIndex, row.ItemId, row.ItemCount));
-
-            // 必须按"格子偏移"落标记，不能用 ClaimedCount：补签会先填后面的格子，
-            // 此时 ClaimedCount 与格子下标不再相等，按计数写会把标记写到错的格子（历史缺陷，已修）。
-            _state.ClaimedDays[dayIndex - _state.CycleStartDayIndex] = true;
-            _state.ClaimedCount++;
-            _state.LastClaimDayIndex = dayIndex;
+            int today = TodayDayIndex;
+            Claim(today, today, false);
         }
 
-        /// <summary>补签：先做结构与周期校验，再读背包确认补签卡，最后消耗、发奖、广播并按格子落标记。</summary>
+        /// <summary>补签只能选择当前周期中不晚于今天的格子。</summary>
         public void Handle(in RetroactiveSignInCommand command)
         {
-            int dayIndex = command.DayIndex;
-            int today = TodayDayIndex;
+            Claim(command.DayIndex, TodayDayIndex, true);
+        }
 
-            // 补签与正常领取共用同一套周期归一化，避免用过期周期起点做格子换算。
+        private void Claim(int dayIndex, int today, bool retroactive)
+        {
             NormalizeCycle(today);
+            int cycle = _state.CycleStartDayIndex;
+            if (dayIndex < cycle || dayIndex > today || _state.ClaimedCount >= CycleLength) return;
+            int slot = dayIndex - cycle;
+            if (slot >= CycleLength || _state.ClaimedDays[slot] || _claiming[slot]) return;
 
-            if (dayIndex > today)
+            // 查询、扣卡、发奖、广播均可同步回调，两条入口必须共享同一格的占用状态。
+            _claiming[slot] = true;
+            bool dispatched = false;
+            try
             {
-                // 未来天不能补签：Presenter 把未来格渲染成 Locked 点不到，命令通道必须同样拒绝。
-                return;
-            }
+                if (retroactive)
+                {
+                    InventorySnapshot inventory = Bus.Query<InventoryQueryRequest, InventorySnapshot>(
+                        new InventoryQueryRequest(RetroactiveCardItemId));
+                    if (inventory.Count <= 0 || cycle != _state.CycleStartDayIndex) return;
+                    Bus.Send(new ConsumeItemCommand(RetroactiveCardItemId, 1, RetroactiveReasonTagId));
+                }
 
-            int slotOffset = dayIndex - _state.CycleStartDayIndex;
-            if (slotOffset < 0 || slotOffset >= CycleLength)
+                SignInRewardRow row = _tables.Get(slot + 1);
+                Bus.Send(new GrantItemCommand(row.ItemId, row.ItemCount,
+                    retroactive ? RetroactiveReasonTagId : ClaimReasonTagId));
+                dispatched = true;
+                Bus.Publish(new DailySignInClaimedEvent(dayIndex, row.ItemId, row.ItemCount));
+            }
+            finally
             {
-                // 目标天不在当前周期内：静默拒绝（不是业务拒绝，连背包都不该查）。
-                return;
+                // 回调可能已推进下一周期，旧请求不能写入新周期的同号格子。
+                if (cycle == _state.CycleStartDayIndex)
+                {
+                    _claiming[slot] = false;
+                    if (dispatched)
+                    {
+                        _state.ClaimedDays[slot] = true;
+                        _state.ClaimedCount++;
+                        if (!retroactive) _state.LastClaimDayIndex = dayIndex;
+                    }
+                }
             }
-
-            if (_state.ClaimedDays[slotOffset] || _state.ClaimedCount >= CycleLength)
-            {
-                // 该格已领（或本周期已满）：静默拒绝，避免重复发奖与计数越界。
-                return;
-            }
-
-            InventorySnapshot inventory = Bus.Query<InventoryQueryRequest, InventorySnapshot>(
-                new InventoryQueryRequest(RetroactiveCardItemId));
-            if (inventory.Count <= 0)
-            {
-                // 补签卡不足：静默拒绝，不发指令、状态不变。
-                return;
-            }
-
-            SignInRewardRow row = _tables.Get(slotOffset + 1);
-            Bus.Send(new ConsumeItemCommand(RetroactiveCardItemId, 1, RetroactiveReasonTagId));
-            Bus.Send(new GrantItemCommand(row.ItemId, row.ItemCount, RetroactiveReasonTagId));
-            Bus.Publish(new DailySignInClaimedEvent(dayIndex, row.ItemId, row.ItemCount));
-
-            _state.ClaimedDays[slotOffset] = true;
-            _state.ClaimedCount++;
         }
 
         /// <summary>把周期起点前移到包含 <paramref name="dayIndex"/> 的周期，并清空本周期领取标记。</summary>
@@ -176,6 +163,7 @@ namespace AIFramework.Features.DailySignIn
             {
                 _state.CycleStartDayIndex += CycleLength;
                 _state.ClaimedCount = 0;
+                Array.Clear(_claiming, 0, _claiming.Length);
                 Array.Clear(_state.ClaimedDays, 0, _state.ClaimedDays.Length);
             }
         }

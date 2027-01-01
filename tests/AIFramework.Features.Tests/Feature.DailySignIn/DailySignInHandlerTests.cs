@@ -16,6 +16,93 @@ namespace AIFramework.Features.Tests.DailySignIn
         /// <summary>夹具起点：2020-03-01 12:00 UTC（天序号 60，取正午以验证 <c>.Date</c> 截断）。</summary>
         private static readonly DateTime StartUtc = new DateTime(2020, 3, 1, 12, 0, 0, DateTimeKind.Utc);
 
+        private sealed class ClaimListener : AIFramework.Contracts.Cqe.IEventHandler<DailySignInClaimedEvent>
+        {
+            private readonly Action _action;
+            private bool _called;
+            public ClaimListener(Action action) => _action = action;
+            public void Handle(in DailySignInClaimedEvent evt)
+            {
+                if (_called) return;
+                _called = true;
+                _action();
+            }
+        }
+
+        [Fact]
+        public void ClaimCallback_EnteringNextCycle_DoesNotOverwriteNewFirstSlot()
+        {
+            var h = SignInHarness.Create(StartUtc);
+            h.Bus.Subscribe(new ClaimListener(() =>
+            {
+                h.Time.AdvanceDays(7);
+                h.SendClaim();
+            }));
+            h.SendClaim();
+            Assert.Equal(2, h.Bus.SentOf<GrantItemCommand>().Count);
+            Assert.Equal(1, h.Handler.Snapshot.ClaimedCount);
+            Assert.Equal(h.Handler.TodayDayIndex, h.Handler.Snapshot.LastClaimDayIndex);
+            Assert.True(h.Handler.Snapshot.ClaimedDays[0]);
+        }
+
+        [Fact]
+        public void RetroactiveWithoutCard_DoesNotLockSlotAgainstLaterRetry()
+        {
+            var h = SignInHarness.Create(StartUtc);
+            int day = h.Handler.TodayDayIndex;
+            h.Time.AdvanceDays(1);
+            h.SendRetroactive(day);
+            h.Inventory.SetCount(SignInHarness.RetroactiveCardItemId, 1);
+            h.SendRetroactive(day);
+            Assert.Single(h.Bus.SentOf<ConsumeItemCommand>());
+            Assert.Single(h.Bus.SentOf<GrantItemCommand>());
+            Assert.True(h.Handler.Snapshot.ClaimedDays[0]);
+        }
+
+        [Fact]
+        public void RetroactiveToday_ThenRegularClaim_GrantsOnlyOnce()
+        {
+            var h = SignInHarness.Create(StartUtc);
+            h.Inventory.SetCount(SignInHarness.RetroactiveCardItemId, 2);
+            h.SendRetroactive(h.Handler.TodayDayIndex);
+            h.SendClaim();
+            Assert.Single(h.Bus.SentOf<GrantItemCommand>());
+            Assert.Single(h.Bus.SentOf<ConsumeItemCommand>());
+            Assert.Equal(1, h.Handler.Snapshot.ClaimedCount);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ClaimCallback_BothEntryPointsRespectTheSameSlot(bool retroactive)
+        {
+            var h = SignInHarness.Create(StartUtc);
+            h.Inventory.SetCount(SignInHarness.RetroactiveCardItemId, 3);
+            int today = h.Handler.TodayDayIndex;
+            h.Bus.Subscribe(new ClaimListener(() =>
+            {
+                h.SendClaim();
+                h.SendRetroactive(today);
+            }));
+            if (retroactive) h.SendRetroactive(today);
+            else h.SendClaim();
+            Assert.Single(h.Bus.SentOf<GrantItemCommand>());
+            Assert.Equal(retroactive ? 1 : 0, h.Bus.SentOf<ConsumeItemCommand>().Count);
+            Assert.Single(h.Bus.PublishedOf<DailySignInClaimedEvent>());
+            Assert.Equal(1, h.Handler.Snapshot.ClaimedCount);
+        }
+
+        [Fact]
+        public void ClaimCallback_ThrowsAfterGrant_RetryDoesNotPayAgain()
+        {
+            var h = SignInHarness.Create(StartUtc);
+            h.Bus.Subscribe(new ClaimListener(() => throw new InvalidOperationException("listener")));
+            Assert.Throws<InvalidOperationException>(() => h.SendClaim());
+            h.SendClaim();
+            Assert.Single(h.Bus.SentOf<GrantItemCommand>());
+            Assert.True(h.Handler.Snapshot.ClaimedDays[0]);
+        }
+
         [Fact]
         public void ClaimOnFirstDay_GrantsFirstRowAndPublishesOneEvent()
         {
