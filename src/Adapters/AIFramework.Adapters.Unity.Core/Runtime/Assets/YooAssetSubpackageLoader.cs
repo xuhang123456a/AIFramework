@@ -167,7 +167,7 @@ namespace AIFramework.Adapters.Unity.Assets
 
             try
             {
-                return await ClearUnusedCacheCoreAsync(packageName.Trim(), cancellationToken).ConfigureAwait(false);
+                return await ClearUnusedCacheCoreAsync(packageName.Trim(), cancellationToken);
             }
             catch (OperationCanceledException)
             {
@@ -201,7 +201,7 @@ namespace AIFramework.Adapters.Unity.Assets
             Action<OnDemandProgress>? onProgress,
             CancellationToken cancellationToken)
         {
-            ResourcePackage package = await EnsurePackageReadyAsync(options, onProgress, cancellationToken).ConfigureAwait(false);
+            ResourcePackage package = await EnsurePackageReadyAsync(options, onProgress, cancellationToken);
             return new YooAssetProvider(package.PackageName);
         }
 
@@ -213,10 +213,10 @@ namespace AIFramework.Adapters.Unity.Assets
             CancellationToken cancellationToken)
         {
             _gate.Invalidate(pkgName);
-            ResourcePackage package = await EnsurePackageReadyAsync(options, onProgress, cancellationToken).ConfigureAwait(false);
+            ResourcePackage package = await EnsurePackageReadyAsync(options, onProgress, cancellationToken);
             if (clearUnusedCache)
             {
-                await ClearUnusedCacheCoreAsync(pkgName, cancellationToken).ConfigureAwait(false);
+                await ClearUnusedCacheCoreAsync(pkgName, cancellationToken);
             }
 
             return package;
@@ -230,7 +230,7 @@ namespace AIFramework.Adapters.Unity.Assets
             CancellationToken cancellationToken)
         {
             ResourcePackage package = await RefreshPackageCoreAsync(
-                pkgName, options, onProgress, clearUnusedCache, cancellationToken).ConfigureAwait(false);
+                pkgName, options, onProgress, clearUnusedCache, cancellationToken);
             return new YooAssetProvider(package.PackageName);
         }
 
@@ -247,7 +247,7 @@ namespace AIFramework.Adapters.Unity.Assets
             }
 
             EPlayMode mode = ResolveMode(options);
-            ResourcePackage package = await EnsureInitializedAsync(packageName, mode, options, cancellationToken).ConfigureAwait(false);
+            ResourcePackage package = await EnsureInitializedAsync(packageName, mode, options, cancellationToken);
             string activeVersion = package.PackageValid ? (package.GetPackageVersion() ?? string.Empty) : string.Empty;
 
             RequestPackageVersionOperation versionOp = package.RequestPackageVersionAsync();
@@ -378,7 +378,7 @@ namespace AIFramework.Adapters.Unity.Assets
             EPlayMode mode = ResolveMode(options);
             try
             {
-                return await InitializeAndDownloadAsync(packageName, mode, options, report, cancellationToken).ConfigureAwait(false);
+                return await InitializeAndDownloadAsync(packageName, mode, options, report, cancellationToken);
             }
             catch (Exception) when (mode == EPlayMode.HostPlayMode
                 && options.HasBuiltInCopy
@@ -393,7 +393,7 @@ namespace AIFramework.Adapters.Unity.Assets
 
                 report(new OnDemandProgress(packageName, "Falling back to built-in subpackage", 0.25f));
                 return await InitializeAndDownloadAsync(
-                    packageName, EPlayMode.OfflinePlayMode, options, report, cancellationToken).ConfigureAwait(false);
+                    packageName, EPlayMode.OfflinePlayMode, options, report, cancellationToken);
             }
         }
 
@@ -407,7 +407,7 @@ namespace AIFramework.Adapters.Unity.Assets
             cancellationToken.ThrowIfCancellationRequested();
             report(new OnDemandProgress(packageName, "Initializing " + packageName, 0.1f));
 
-            ResourcePackage package = await EnsureInitializedAsync(packageName, mode, options, cancellationToken).ConfigureAwait(false);
+            ResourcePackage package = await EnsureInitializedAsync(packageName, mode, options, cancellationToken);
 
             report(new OnDemandProgress(packageName, "Requesting version for " + packageName, 0.25f));
             RequestPackageVersionOperation versionOp = package.RequestPackageVersionAsync();

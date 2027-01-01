@@ -454,14 +454,16 @@ namespace AIFramework.Boot.AOT
         }
 
         /// <summary>
-        /// 异步读取并校验候选补丁：读取候选清单 → <see cref="ValidateCandidateAgainstMother"/> →
-        /// 读取并校验全部 6 个热更 DLL。
+        /// 异步读取并校验候选补丁：可选发布者数字签名校验 → 读取候选清单 → <see cref="ValidateCandidateAgainstMother"/> →
+        /// 读取并校验全部有序热更 DLL。
         /// </summary>
         public static async Task<LoadedHotUpdateBundle> ReadAndVerifyCandidateAsync(
             HotUpdateBundleManifest motherAnchor,
             string expectedPackageVersion,
             Func<string, CancellationToken, Task<byte[]>> readRelativeBytes,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            IReadOnlyList<HotUpdateTrustedKey>? trustedPublicKeys = null,
+            bool requireSignature = false)
         {
             if (motherAnchor == null)
             {
@@ -477,6 +479,13 @@ namespace AIFramework.Boot.AOT
 
             byte[] manifestBytes = await ReadRelativeAsync(
                 readRelativeBytes, DirectoryName + "/" + ManifestFileName, cancellationToken).ConfigureAwait(false);
+            if (requireSignature || (trustedPublicKeys != null && trustedPublicKeys.Count > 0))
+            {
+                byte[] signatureBytes = await ReadRelativeAsync(
+                    readRelativeBytes, DirectoryName + "/" + HotUpdateSignature.SignatureFileName, cancellationToken).ConfigureAwait(false);
+                HotUpdateSignature.VerifyManifestBytes(manifestBytes, signatureBytes, trustedPublicKeys);
+            }
+
             HotUpdateBundleManifest candidate = ParseAndValidateManifest(DecodeUtf8(manifestBytes));
             ValidateCandidateAgainstMother(motherAnchor, candidate, expectedPackageVersion);
 

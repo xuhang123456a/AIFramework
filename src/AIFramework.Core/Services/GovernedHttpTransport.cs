@@ -126,7 +126,7 @@ namespace AIFramework.Core.Services
                 HttpTransportResponse response;
                 try
                 {
-                    response = await _raw.SendOnceAsync(wireRequest, cancellationToken).ConfigureAwait(false);
+                    response = await _raw.SendOnceAsync(wireRequest, cancellationToken);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -193,7 +193,7 @@ namespace AIFramework.Core.Services
                     bool refreshed;
                     try
                     {
-                        refreshed = await WaitSingleFlightRefreshAsync(correlationId, cancellationToken).ConfigureAwait(false);
+                        refreshed = await WaitSingleFlightRefreshAsync(correlationId, cancellationToken);
                     }
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {
@@ -236,7 +236,7 @@ namespace AIFramework.Core.Services
                     {
                         try
                         {
-                            await _delayer.DelayAsync(delayMs, cancellationToken).ConfigureAwait(false);
+                            await _delayer.DelayAsync(delayMs, cancellationToken);
                         }
                         catch (OperationCanceledException)
                         {
@@ -340,20 +340,20 @@ namespace AIFramework.Core.Services
 
             if (!waiterToken.CanBeCanceled)
             {
-                return await sharedTask.ConfigureAwait(false);
+                return await sharedTask;
             }
 
             var cancelTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             using (waiterToken.Register(() => cancelTcs.TrySetCanceled(waiterToken)))
             {
-                Task finished = await Task.WhenAny(sharedTask, cancelTcs.Task).ConfigureAwait(false);
+                Task finished = await Task.WhenAny(sharedTask, cancelTcs.Task);
                 if (ReferenceEquals(finished, cancelTcs.Task))
                 {
                     // 单个等待者取消绝不取消共享刷新任务。
                     waiterToken.ThrowIfCancellationRequested();
                 }
 
-                return await sharedTask.ConfigureAwait(false);
+                return await sharedTask;
             }
         }
 
@@ -361,7 +361,7 @@ namespace AIFramework.Core.Services
         {
             try
             {
-                return await _auth!.TryRefreshAsync(correlationId, CancellationToken.None).ConfigureAwait(false);
+                return await _auth!.TryRefreshAsync(correlationId, CancellationToken.None);
             }
             catch (Exception ex)
             {

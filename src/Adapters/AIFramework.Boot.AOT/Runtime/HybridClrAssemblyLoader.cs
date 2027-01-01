@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Threading;
@@ -59,6 +60,21 @@ namespace AIFramework.Boot.AOT
 
         /// <summary>热更入口静态异步方法名；留空时使用 <see cref="HotUpdatePackage.EntryMethodName"/>。</summary>
         public string EntryMethodName { get; set; } = HotUpdatePackage.EntryMethodName;
+
+        /// <summary>是否强制校验候选补丁发布者 RSA-SHA256 签名。</summary>
+        public bool RequirePublisherSignature { get; set; }
+
+        /// <summary>母包内置受信任发布者公钥列表。</summary>
+        public IReadOnlyList<HotUpdateTrustedKey>? TrustedPublicKeys { get; set; }
+
+        /// <summary>冷启动健康裁决原因（透传至版本化启动交接 JSON）。</summary>
+        public string ColdStartReason { get; set; } = "Normal";
+
+        /// <summary>当前隔离版本数（透传至版本化启动交接 JSON）。</summary>
+        public int QuarantinedCount { get; set; }
+
+        /// <summary>健康账本是否检测到损坏并处于降级模式（透传至版本化启动交接 JSON）。</summary>
+        public bool LedgerCorrupted { get; set; }
 
         /// <summary>结构化探针日志回显（默认写到 <see cref="Debug.Log"/>）。</summary>
         public Action<string>? OnProbe { get; set; }
@@ -126,8 +142,13 @@ namespace AIFramework.Boot.AOT
 #if ENABLE_IL2CPP && !UNITY_EDITOR
             string[] arguments = BootController.ResolveBootArguments();
             bool forceBuiltinOnly = context.ForceBuiltinOnly || Array.IndexOf(arguments, NoHotUpdateArg) >= 0;
+#if DEVELOPMENT_BUILD || AIFW_ALLOW_BOOT_DEBUG_ARGS
             bool simulateActivationCrash = Array.IndexOf(arguments, SimulateActivationCrashArg) >= 0;
             string? overrideDirectory = ResolveOverrideDirectory(arguments) ?? context.OverrideDirectory;
+#else
+            bool simulateActivationCrash = false;
+            string? overrideDirectory = null;
+#endif
 
             // ---- 阶段一：只读校验，不注入任何 AOT 元数据、不加载任何程序集 ----
             LoadedHotUpdateBundle motherAnchor = context.PreloadedMotherAnchor
@@ -170,7 +191,9 @@ namespace AIFramework.Boot.AOT
                             motherAnchor.Manifest,
                             expectedVersion,
                             (relativePath, ct) => ReadYooAssetBytesAsync(package, relativePath, ct),
-                            cancellationToken);
+                            cancellationToken,
+                            context.TrustedPublicKeys,
+                            context.RequirePublisherSignature);
                         Debug.Log("[HybridCLR] YooAsset 候选补丁预校验通过：v" + remoteCandidate.Manifest.Version);
                     }
                     catch (Exception e) when (!(e is OperationCanceledException))
@@ -292,12 +315,21 @@ namespace AIFramework.Boot.AOT
                 }
 
                 context.OnStage?.Invoke(BootStage.EnteringScene, "Loading " + resolvedNextScene + "...", 0.92f);
-                await InvokeHotUpdateEntryAsync(
+                string bootHandoffJson = BuildBootHandoffJson(
+                    activeIdentity,
+                    isBuiltin ? "Builtin" : "Remote",
+                    forceBuiltinOnly,
+                    context.ColdStartReason,
+                    context.QuarantinedCount,
+                    context.LedgerCorrupted,
+                    attemptId);
+                await InvokeHotUpdateEntryCoreAsync(
                     context,
                     resolvedPackageName,
                     resolvedNextScene,
                     useYooAsset,
                     commitHealthy,
+                    bootHandoffJson,
                     cancellationToken);
             }
             catch (Exception e) when (activationStarted && !(e is OperationCanceledException))
@@ -310,32 +342,46 @@ namespace AIFramework.Boot.AOT
                     e);
             }
 #else
+            BootPatchIdentity editorIdentity = CreateEditorPlaceholderIdentity();
             Action commitHealthy = () =>
             {
                 if (context.OnCommitHealthy != null)
                 {
                     // 编辑器 / Mono 模式没有母包锚点，使用占位身份仅用于探针输出。
-                    context.OnCommitHealthy(true, CreateEditorPlaceholderIdentity(), null);
+                    context.OnCommitHealthy(true, editorIdentity, null);
                 }
             };
 
-            await InvokeHotUpdateEntryAsync(
+            string bootHandoffJson = BuildBootHandoffJson(
+                editorIdentity,
+                "Editor",
+                context.ForceBuiltinOnly,
+                context.ColdStartReason,
+                context.QuarantinedCount,
+                context.LedgerCorrupted,
+                null);
+            await InvokeHotUpdateEntryCoreAsync(
                 context,
                 resolvedPackageName,
                 resolvedNextScene,
                 useYooAsset,
                 commitHealthy,
+                bootHandoffJson,
                 cancellationToken);
 #endif
         }
 
-#if ENABLE_IL2CPP && !UNITY_EDITOR
-        private static async Task InvokeHotUpdateEntryAsync(
+        /// <summary>
+        /// 统一的热更入口反射调用与严格契约校验（Editor 与 IL2CPP 共享同一份实现）：
+        /// 校验精确 6 参数类型、Task 返回类型、一次性健康提交保护，并在入口返回后强断言已触发 commitHealthy。
+        /// </summary>
+        internal static async Task InvokeHotUpdateEntryCoreAsync(
             HotUpdateActivationContext context,
             string packageName,
             string nextScene,
             bool useYooAsset,
             Action commitHealthy,
+            string bootHandoffJson,
             CancellationToken cancellationToken)
         {
             if (string.IsNullOrWhiteSpace(context.EntryAssemblyName) || string.IsNullOrWhiteSpace(context.EntryTypeName))
@@ -358,29 +404,99 @@ namespace AIFramework.Boot.AOT
                 BindingFlags.Public | BindingFlags.Static)
                 ?? throw new MissingMethodException(typeName, methodName);
 
-            // 参数数量必须为 5：(string packageName, string nextScene, bool useYooAsset, Action? commitHealthy, CancellationToken)
-            ParameterInfo[] parameters = startMethod.GetParameters();
-            if (parameters.Length != 5)
+            ValidateEntrySignature(startMethod, typeName, methodName);
+
+            int committedFlag = 0;
+            Action oneShotCommit = () =>
             {
-                throw new MissingMethodException(
-                    "热更入口签名不匹配：期望 5 个参数，实际 " + parameters.Length + " 个。");
-            }
+                if (Interlocked.Exchange(ref committedFlag, 1) != 0)
+                {
+                    return;
+                }
+
+                commitHealthy();
+            };
 
             object? result = startMethod.Invoke(null, new object?[]
             {
                 packageName,
                 nextScene,
                 useYooAsset,
-                commitHealthy,
-                cancellationToken
+                oneShotCommit,
+                cancellationToken,
+                bootHandoffJson
             });
 
-            if (result is Task entryTask)
+            if (result is not Task entryTask)
             {
-                await entryTask;
+                throw new InvalidOperationException("热更入口 " + typeName + "." + methodName + " 返回了空 Task 或非 Task 对象。");
+            }
+
+            await entryTask;
+
+            if (Volatile.Read(ref committedFlag) == 0)
+            {
+                throw new InvalidOperationException(
+                    "热更入口 " + typeName + "." + methodName + " 已返回完成，但未调用 commitHealthy 提交健康状态。");
             }
         }
 
+        internal static void ValidateEntrySignature(MethodInfo startMethod, string typeName, string methodName)
+        {
+            if (!typeof(Task).IsAssignableFrom(startMethod.ReturnType))
+            {
+                throw new MissingMethodException(
+                    "热更入口返回类型非法：" + typeName + "." + methodName + " 必须返回 System.Threading.Tasks.Task，实际为 " + startMethod.ReturnType.FullName + "。");
+            }
+
+            ParameterInfo[] parameters = startMethod.GetParameters();
+            if (parameters.Length != 6
+                || parameters[0].ParameterType != typeof(string)
+                || parameters[1].ParameterType != typeof(string)
+                || parameters[2].ParameterType != typeof(bool)
+                || parameters[3].ParameterType != typeof(Action)
+                || parameters[4].ParameterType != typeof(CancellationToken)
+                || parameters[5].ParameterType != typeof(string))
+            {
+                throw new MissingMethodException(
+                    "热更入口签名不匹配：期望 (string, string, bool, Action?, CancellationToken, string)，实际参数个数=" + parameters.Length + "。");
+            }
+        }
+
+        internal static string BuildBootHandoffJson(
+            BootPatchIdentity identity,
+            string mode,
+            bool forcedBuiltin,
+            string reason,
+            int quarantinedCount,
+            bool ledgerCorrupted,
+            string? attemptId)
+        {
+            return "{"
+                + "\"schemaVersion\":1,"
+                + "\"target\":\"" + EscapeJson(identity.Target) + "\","
+                + "\"motherId\":\"" + EscapeJson(identity.MotherId) + "\","
+                + "\"mode\":\"" + EscapeJson(mode) + "\","
+                + "\"version\":\"" + EscapeJson(identity.PackageVersion) + "\","
+                + "\"forcedBuiltin\":" + (forcedBuiltin ? "true" : "false") + ","
+                + "\"reason\":\"" + EscapeJson(reason) + "\","
+                + "\"quarantinedCount\":" + quarantinedCount.ToString(System.Globalization.CultureInfo.InvariantCulture) + ","
+                + "\"ledgerCorrupted\":" + (ledgerCorrupted ? "true" : "false") + ","
+                + "\"attemptId\":\"" + EscapeJson(attemptId ?? string.Empty) + "\""
+                + "}";
+        }
+
+        private static string EscapeJson(string? value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return string.Empty;
+            }
+
+            return value!.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", " ").Replace("\n", " ");
+        }
+
+#if ENABLE_IL2CPP && !UNITY_EDITOR
         internal static Task<byte[]> ReadStreamingAssetsBytesAsync(string relativePath, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -516,6 +632,7 @@ namespace AIFramework.Boot.AOT
             return null;
         }
 
+#if DEVELOPMENT_BUILD || AIFW_ALLOW_BOOT_DEBUG_ARGS
         private static string? ResolveOverrideDirectory(string[] arguments)
         {
             int index = Array.IndexOf(arguments, HotUpdateDirArg);
@@ -526,58 +643,8 @@ namespace AIFramework.Boot.AOT
 
             return null;
         }
+#endif
 #else
-        private static async Task InvokeHotUpdateEntryAsync(
-            HotUpdateActivationContext context,
-            string packageName,
-            string nextScene,
-            bool useYooAsset,
-            Action commitHealthy,
-            CancellationToken cancellationToken)
-        {
-            if (string.IsNullOrWhiteSpace(context.EntryAssemblyName) || string.IsNullOrWhiteSpace(context.EntryTypeName))
-            {
-                throw new InvalidOperationException("未配置热更入口程序集名或入口类型全名（EntryAssemblyName / EntryTypeName）。");
-            }
-
-            string assemblyName = context.EntryAssemblyName.Trim();
-            string typeName = context.EntryTypeName.Trim();
-            string methodName = string.IsNullOrWhiteSpace(context.EntryMethodName)
-                ? HotUpdatePackage.EntryMethodName
-                : context.EntryMethodName.Trim();
-
-            Assembly entryAssembly = FindLoadedAssembly(assemblyName)
-                ?? throw new InvalidOperationException("找不到已加载的热更入口程序集：" + assemblyName + "。");
-
-            Type entryType = entryAssembly.GetType(typeName, throwOnError: true)!;
-            MethodInfo startMethod = entryType.GetMethod(
-                methodName,
-                BindingFlags.Public | BindingFlags.Static)
-                ?? throw new MissingMethodException(typeName, methodName);
-
-            // 参数数量必须为 5：与 ENABLE_IL2CPP 分支保持同一反射契约，避免 Editor 与真机分叉。
-            ParameterInfo[] parameters = startMethod.GetParameters();
-            if (parameters.Length != 5)
-            {
-                throw new MissingMethodException(
-                    "热更入口签名不匹配：期望 5 个参数，实际 " + parameters.Length + " 个。");
-            }
-
-            object? result = startMethod.Invoke(null, new object?[]
-            {
-                packageName,
-                nextScene,
-                useYooAsset,
-                commitHealthy,
-                cancellationToken
-            });
-
-            if (result is Task entryTask)
-            {
-                await entryTask;
-            }
-        }
-
         private static BootPatchIdentity CreateEditorPlaceholderIdentity()
         {
             string target = Application.platform == RuntimePlatform.Android

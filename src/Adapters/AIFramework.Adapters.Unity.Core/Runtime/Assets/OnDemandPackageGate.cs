@@ -50,6 +50,7 @@ namespace AIFramework.Adapters.Unity.Assets
         private readonly object _gate = new object();
         private readonly Dictionary<string, TResult> _ready = new Dictionary<string, TResult>(StringComparer.Ordinal);
         private readonly Dictionary<string, InFlightEntry> _inFlight = new Dictionary<string, InFlightEntry>(StringComparer.Ordinal);
+        private readonly Dictionary<string, long> _generations = new Dictionary<string, long>(StringComparer.Ordinal);
 
         public bool IsReady(string packageKey)
         {
@@ -82,7 +83,7 @@ namespace AIFramework.Adapters.Unity.Assets
             return false;
         }
 
-        /// <summary>移除已就绪缓存（例如释放/卸载分包或切远端版本后强制重新挂载）。</summary>
+        /// <summary>移除已就绪缓存并递增代际号（防止在途旧下载完成后回写过期结果）。</summary>
         public bool Invalidate(string packageKey)
         {
             if (string.IsNullOrWhiteSpace(packageKey))
@@ -90,17 +91,29 @@ namespace AIFramework.Adapters.Unity.Assets
                 return false;
             }
 
+            string key = packageKey.Trim();
             lock (_gate)
             {
-                return _ready.Remove(packageKey.Trim());
+                IncrementGenerationUnlocked(key);
+                return _ready.Remove(key);
             }
         }
 
-        /// <summary>清空全部已就绪缓存（不强制中止正在进行中的下载）。</summary>
+        /// <summary>清空全部已就绪缓存并递增全部已知键的代际号（防止在途旧下载完成后回写过期结果）。</summary>
         public void ClearReady()
         {
             lock (_gate)
             {
+                foreach (string key in _ready.Keys)
+                {
+                    IncrementGenerationUnlocked(key);
+                }
+
+                foreach (string key in _inFlight.Keys)
+                {
+                    IncrementGenerationUnlocked(key);
+                }
+
                 _ready.Clear();
             }
         }
@@ -136,7 +149,7 @@ namespace AIFramework.Adapters.Unity.Assets
 
                 if (!_inFlight.TryGetValue(key, out entry!))
                 {
-                    entry = new InFlightEntry(key);
+                    entry = new InFlightEntry(key, GetGenerationUnlocked(key));
                     _inFlight.Add(key, entry);
                     startLoader = true;
                 }
@@ -182,7 +195,7 @@ namespace AIFramework.Adapters.Unity.Assets
 
             try
             {
-                return await waiterTcs.Task.ConfigureAwait(false);
+                return await waiterTcs.Task;
             }
             finally
             {
@@ -225,7 +238,7 @@ namespace AIFramework.Adapters.Unity.Assets
 
             try
             {
-                TResult result = await loader(report, entry.SharedCts.Token).ConfigureAwait(false);
+                TResult result = await loader(report, entry.SharedCts.Token);
                 lock (_gate)
                 {
                     if (_inFlight.TryGetValue(entry.Key, out InFlightEntry? current) && ReferenceEquals(current, entry))
@@ -233,7 +246,11 @@ namespace AIFramework.Adapters.Unity.Assets
                         _inFlight.Remove(entry.Key);
                     }
 
-                    _ready[entry.Key] = result;
+                    // 仅当该键在下载期间未被 Invalidate/ClearReady 失效时才写入就绪缓存，避免旧任务覆盖新代际。
+                    if (GetGenerationUnlocked(entry.Key) == entry.Generation)
+                    {
+                        _ready[entry.Key] = result;
+                    }
                 }
 
                 report(new OnDemandProgress(entry.Key, "Ready", 1f));
@@ -312,14 +329,26 @@ namespace AIFramework.Adapters.Unity.Assets
             }
         }
 
+        private long GetGenerationUnlocked(string key)
+        {
+            return _generations.TryGetValue(key, out long gen) ? gen : 0L;
+        }
+
+        private void IncrementGenerationUnlocked(string key)
+        {
+            _generations[key] = GetGenerationUnlocked(key) + 1L;
+        }
+
         private sealed class InFlightEntry
         {
-            public InFlightEntry(string key)
+            public InFlightEntry(string key, long generation)
             {
                 Key = key;
+                Generation = generation;
             }
 
             public string Key { get; }
+            public long Generation { get; }
             public CancellationTokenSource SharedCts { get; } = new CancellationTokenSource();
             public TaskCompletionSource<TResult> Completion { get; } =
                 new TaskCompletionSource<TResult>(TaskCreationOptions.RunContinuationsAsynchronously);

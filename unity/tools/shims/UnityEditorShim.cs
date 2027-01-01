@@ -94,6 +94,15 @@ namespace UnityEditor
         public static void SetScriptingBackend(UnityEditor.Build.NamedBuildTarget target, ScriptingImplementation implementation)
         {
         }
+
+        public static string GetScriptingDefineSymbols(UnityEditor.Build.NamedBuildTarget target)
+        {
+            return string.Empty;
+        }
+
+        public static void SetScriptingDefineSymbols(UnityEditor.Build.NamedBuildTarget target, string defines)
+        {
+        }
     }
 
     public static class AssetDatabase

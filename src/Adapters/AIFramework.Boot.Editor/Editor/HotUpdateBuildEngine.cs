@@ -138,10 +138,26 @@ namespace AIFramework.Boot.Editor
                 HotUpdatePatchPrefix + ToHotUpdateTarget(target));
         }
 
+        public static string GetMotherStrippedAotArchiveDirectory(
+            HotUpdateBuildProfile profile,
+            BuildTarget target,
+            string motherId)
+        {
+            string projectRoot = GetProjectRoot();
+            return Path.Combine(
+                projectRoot,
+                profile.BuildDirectoryName,
+                "MotherArchive",
+                ToHotUpdateTarget(target),
+                motherId,
+                "StrippedAOT");
+        }
+
         public static string SaveMotherProfile(
             HotUpdateBuildProfile profile,
             BuildTarget target,
-            HotUpdateBundleManifest manifest)
+            HotUpdateBundleManifest manifest,
+            string? strippedAotArchiveDir = null)
         {
             string path = GetMotherProfilePath(profile, target);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -150,7 +166,8 @@ namespace AIFramework.Boot.Editor
                 target = manifest.Target,
                 motherId = manifest.MotherId,
                 aotDigest = manifest.AotDigest,
-                version = manifest.Version
+                version = manifest.Version,
+                strippedAotArchiveDir = strippedAotArchiveDir ?? string.Empty
             };
             File.WriteAllText(path, JsonUtility.ToJson(data, true));
             Debug.Log("[AIFramework/Boot.Editor] Mother profile saved -> " + Path.GetFullPath(path));
@@ -286,6 +303,7 @@ namespace AIFramework.Boot.Editor
             bool previousBuildAppBundle = EditorUserBuildSettings.buildAppBundle;
             AndroidArchitecture previousArch = PlayerSettings.Android.targetArchitectures;
             InsecureHttpOption previousInsecureHttp = PlayerSettings.insecureHttpOption;
+            string previousDefines = PlayerSettings.GetScriptingDefineSymbols(namedTarget);
             EditorBuildSettingsScene[] previousScenes = EditorBuildSettings.scenes;
 
             string hotUpdateBytesFullDir = ResolveAssetFullPath(projectRoot, profile.HotUpdateBytesAssetFolder);
@@ -296,6 +314,15 @@ namespace AIFramework.Boot.Editor
             {
                 EditorUserBuildSettings.development = false;
                 PlayerSettings.SetScriptingBackend(namedTarget, ScriptingImplementation.IL2CPP);
+                if (profile.AllowBootDebugArgs)
+                {
+                    PlayerSettings.SetScriptingDefineSymbols(namedTarget, AddDefineSymbol(previousDefines, "AIFW_ALLOW_BOOT_DEBUG_ARGS"));
+                }
+                else
+                {
+                    PlayerSettings.SetScriptingDefineSymbols(namedTarget, RemoveDefineSymbol(previousDefines, "AIFW_ALLOW_BOOT_DEBUG_ARGS"));
+                }
+
                 if (target == BuildTarget.Android)
                 {
                     EditorUserBuildSettings.buildAppBundle = false;
@@ -309,7 +336,7 @@ namespace AIFramework.Boot.Editor
                 // 1. HybridCLR 生成热更 DLL + AOT 泛型补充元数据 + link.xml
                 GenerateAll(target);
 
-                // 2. 写出 v2 母包锚点到 Assets/HotUpdateBytes 并保存母包档案
+                // 2. 写出 v2 母包锚点到 Assets/HotUpdateBytes，归档本母包不可变裁剪 AOT 快照并保存母包档案
                 List<HotUpdateAssemblyPayload> hotPayloads = ReadHotUpdatePayloads(target, profile.HotUpdateAssemblies);
                 List<AotAssemblyPayload> aotPayloads = ReadAotPayloads(target);
                 ResetDirectory(hotUpdateBytesFullDir);
@@ -321,8 +348,17 @@ namespace AIFramework.Boot.Editor
                     hotPayloads,
                     explicitMotherId: explicitMotherId,
                     expectedHotUpdateAssemblies: profile.HotUpdateAssemblies);
+                string? motherSigningKeyPath = !string.IsNullOrWhiteSpace(profile.SigningKeyJsonPath)
+                    ? profile.SigningKeyJsonPath!.Trim()
+                    : Environment.GetEnvironmentVariable("AIFW_PATCH_SIGNING_KEY_PATH");
+                if (!string.IsNullOrWhiteSpace(motherSigningKeyPath) && File.Exists(motherSigningKeyPath))
+                {
+                    HotUpdateSigningKeyPair keyPair = HotUpdateSigningKeyPair.FromJson(File.ReadAllText(motherSigningKeyPath));
+                    HotUpdateSignature.WriteSignatureFile(hotUpdateBytesFullDir, keyPair);
+                }
+                string strippedAotArchiveDir = ArchiveMotherStrippedAot(profile, target, manifest.MotherId);
                 AssetDatabase.Refresh();
-                string motherProfilePath = SaveMotherProfile(profile, target, manifest);
+                string motherProfilePath = SaveMotherProfile(profile, target, manifest, strippedAotArchiveDir);
 
                 // 3. 配置并构建主包 + 全部独立按需分包
                 AssetBundleCollectorSetting collectorSetting = LoadOrCreateCollectorSetting(profile.CollectorSettingPath);
@@ -388,6 +424,7 @@ namespace AIFramework.Boot.Editor
 
                 EditorBuildSettings.scenes = previousScenes;
                 EditorUserBuildSettings.development = previousDevelopment;
+                PlayerSettings.SetScriptingDefineSymbols(namedTarget, previousDefines);
                 PlayerSettings.SetScriptingBackend(namedTarget, previousBackend);
                 if (target == BuildTarget.Android)
                 {
@@ -456,7 +493,8 @@ namespace AIFramework.Boot.Editor
                 PlayerSettings.SetScriptingBackend(namedTarget, previousBackend);
             }
 
-            VerifyPatchAotCompatibility(target, profile.HotUpdateAssemblies);
+            string? archivedStrippedDir = ResolveArchivedStrippedAotDirectory(profile, target, motherId, mother);
+            VerifyPatchAotCompatibility(target, profile.HotUpdateAssemblies, archivedStrippedDir);
 
             List<HotUpdateAssemblyPayload> payloads = ReadHotUpdatePayloads(target, profile.HotUpdateAssemblies);
             string patchDir = GetPatchOutputDirectory(profile, target);
@@ -470,6 +508,22 @@ namespace AIFramework.Boot.Editor
                 payloads,
                 expectedHotUpdateAssemblies: profile.HotUpdateAssemblies);
 
+            string? signingKeyPath = !string.IsNullOrWhiteSpace(profile.SigningKeyJsonPath)
+                ? profile.SigningKeyJsonPath!.Trim()
+                : Environment.GetEnvironmentVariable("AIFW_PATCH_SIGNING_KEY_PATH");
+            string? signatureFilePath = null;
+            if (!string.IsNullOrWhiteSpace(signingKeyPath))
+            {
+                if (!File.Exists(signingKeyPath))
+                {
+                    throw new FileNotFoundException("找不到发布者补丁签名私钥文件：" + signingKeyPath, signingKeyPath);
+                }
+
+                HotUpdateSigningKeyPair keyPair = HotUpdateSigningKeyPair.FromJson(File.ReadAllText(signingKeyPath));
+                signatureFilePath = HotUpdateSignature.WriteSignatureFile(patchDir, keyPair);
+                Debug.Log("[AIFramework/Boot.Editor] Signed patch manifest with keyId=" + keyPair.KeyId + " -> " + signatureFilePath);
+            }
+
             string projectRoot = GetProjectRoot();
             string hotUpdateBytesFullDir = ResolveAssetFullPath(projectRoot, profile.HotUpdateBytesAssetFolder);
             ResetDirectory(hotUpdateBytesFullDir);
@@ -477,6 +531,13 @@ namespace AIFramework.Boot.Editor
                 Path.Combine(patchDir, HotUpdatePackage.ManifestFileName),
                 Path.Combine(hotUpdateBytesFullDir, HotUpdatePackage.ManifestFileName),
                 overwrite: true);
+            if (!string.IsNullOrEmpty(signatureFilePath))
+            {
+                File.Copy(
+                    signatureFilePath!,
+                    Path.Combine(hotUpdateBytesFullDir, HotUpdateSignature.SignatureFileName),
+                    overwrite: true);
+            }
             for (int i = 0; i < manifest.HotUpdateAssemblies.Count; i++)
             {
                 string fileName = manifest.HotUpdateAssemblies[i].FileName;
@@ -507,14 +568,23 @@ namespace AIFramework.Boot.Editor
             return manifest;
         }
 
-        /// <summary>校验热更 DLL 不引用母包裁剪后缺失的 AOT 类型/方法元数据。</summary>
-        public static void VerifyPatchAotCompatibility(BuildTarget target, IReadOnlyList<string> assemblies)
+        /// <summary>
+        /// 校验热更 DLL 不引用母包裁剪后缺失的 AOT 类型/方法元数据（fail-closed）：
+        /// 优先使用目标母包归档的不可变裁剪快照目录；目录缺失或不含 <c>mscorlib.dll</c> 时直接抛错阻断导出。
+        /// </summary>
+        public static void VerifyPatchAotCompatibility(
+            BuildTarget target,
+            IReadOnlyList<string> assemblies,
+            string? strippedAotDirOverride = null)
         {
-            string strippedDir = GetHybridClrDirectory("GetAssembliesPostIl2CppStripDir", target);
+            string strippedDir = !string.IsNullOrWhiteSpace(strippedAotDirOverride)
+                ? strippedAotDirOverride!.Trim()
+                : GetHybridClrDirectory("GetAssembliesPostIl2CppStripDir", target);
             if (!File.Exists(Path.Combine(strippedDir, "mscorlib.dll")))
             {
-                Debug.LogWarning("[AIFramework/Boot.Editor] Stripped AOT directory missing; skipped MissingMetadataChecker: " + strippedDir);
-                return;
+                throw new DirectoryNotFoundException(
+                    "[AIFramework/Boot.Editor] Stripped AOT directory missing or incomplete (fail-closed, cannot skip MissingMetadataChecker): "
+                    + strippedDir);
             }
 
             const string checkerTypeName = "HybridCLR.HotUpdate.MissingMetadataChecker";
@@ -707,6 +777,91 @@ namespace AIFramework.Boot.Editor
             }
 
             Directory.CreateDirectory(path);
+        }
+
+        private static string ArchiveMotherStrippedAot(
+            HotUpdateBuildProfile profile,
+            BuildTarget target,
+            string motherId)
+        {
+            string sourceDir = GetHybridClrDirectory("GetAssembliesPostIl2CppStripDir", target);
+            if (!File.Exists(Path.Combine(sourceDir, "mscorlib.dll")))
+            {
+                throw new DirectoryNotFoundException(
+                    "[AIFramework/Boot.Editor] Cannot archive mother stripped AOT snapshot; missing mscorlib.dll in: " + sourceDir);
+            }
+
+            string archiveDir = GetMotherStrippedAotArchiveDirectory(profile, target, motherId);
+            ResetDirectory(archiveDir);
+            CopyDirectory(sourceDir, archiveDir);
+            Debug.Log("[AIFramework/Boot.Editor] Archived immutable stripped AOT snapshot -> " + Path.GetFullPath(archiveDir));
+            return archiveDir;
+        }
+
+        private static string ResolveArchivedStrippedAotDirectory(
+            HotUpdateBuildProfile profile,
+            BuildTarget target,
+            string motherId,
+            MotherBuildProfile? mother)
+        {
+            if (mother != null
+                && !string.IsNullOrWhiteSpace(mother.strippedAotArchiveDir)
+                && File.Exists(Path.Combine(mother.strippedAotArchiveDir, "mscorlib.dll")))
+            {
+                return mother.strippedAotArchiveDir;
+            }
+
+            string canonicalArchive = GetMotherStrippedAotArchiveDirectory(profile, target, motherId);
+            if (File.Exists(Path.Combine(canonicalArchive, "mscorlib.dll")))
+            {
+                return canonicalArchive;
+            }
+
+            // 兼容旧母包档案首次升级：若当前 HybridCLR 目录存在则使用（缺少 mscorlib.dll 仍由 VerifyPatchAotCompatibility fail-closed 阻断）。
+            return GetHybridClrDirectory("GetAssembliesPostIl2CppStripDir", target);
+        }
+
+        private static string AddDefineSymbol(string defines, string symbol)
+        {
+            var list = SplitDefines(defines);
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (string.Equals(list[i], symbol, StringComparison.Ordinal))
+                {
+                    return string.Join(";", list);
+                }
+            }
+
+            list.Add(symbol);
+            return string.Join(";", list);
+        }
+
+        private static string RemoveDefineSymbol(string defines, string symbol)
+        {
+            var list = SplitDefines(defines);
+            list.RemoveAll(s => string.Equals(s, symbol, StringComparison.Ordinal));
+            return string.Join(";", list);
+        }
+
+        private static List<string> SplitDefines(string defines)
+        {
+            var result = new List<string>();
+            if (string.IsNullOrWhiteSpace(defines))
+            {
+                return result;
+            }
+
+            string[] parts = defines.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string trimmed = parts[i].Trim();
+                if (trimmed.Length > 0)
+                {
+                    result.Add(trimmed);
+                }
+            }
+
+            return result;
         }
 
         private static void CopyDirectory(string sourceDir, string destinationDir)

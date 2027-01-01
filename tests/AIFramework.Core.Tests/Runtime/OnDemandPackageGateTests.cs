@@ -169,5 +169,35 @@ namespace AIFramework.Core.Tests.Assets
             Assert.Equal(new[] { "done", "done" }, results);
             Assert.Contains(1f, goodProgress);
         }
+
+        [Fact]
+        public async Task InvalidateDuringInFlightDownload_PreventsStaleResultFromPopulatingReadyCache()
+        {
+            var gate = new OnDemandPackageGate<string>();
+            var releaseFirst = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int loadCount = 0;
+
+            Task<string> first = gate.AcquireAsync("SubRace", (_, _) =>
+            {
+                loadCount++;
+                return releaseFirst.Task;
+            });
+
+            // 下载仍在进行时发生卸载/失效
+            gate.Invalidate("SubRace");
+            releaseFirst.TrySetResult("stale-v1");
+            Assert.Equal("stale-v1", await first);
+
+            // 旧任务完成后不得把过期结果写进 _ready，下一次 Acquire 必须触发新下载
+            Assert.False(gate.IsReady("SubRace"));
+            string second = await gate.AcquireAsync("SubRace", (_, _) =>
+            {
+                loadCount++;
+                return Task.FromResult("fresh-v2");
+            });
+            Assert.Equal("fresh-v2", second);
+            Assert.Equal(2, loadCount);
+            Assert.True(gate.IsReady("SubRace"));
+        }
     }
 }

@@ -32,7 +32,8 @@ namespace AIFramework.Probe
             string nextScene,
             bool useYooAsset,
             Action? commitHealthy = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            string bootHandoffJson = "")
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!SelfCheck())

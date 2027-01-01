@@ -65,7 +65,7 @@ namespace AIFramework.TableGen
 
         private static readonly string[] DefaultTargetRelativePaths =
         {
-            Path.Combine("unity", "Assets", "StreamingAssets", "AIFrameworkDemo")
+            Path.Combine("artifacts", "tables-out")
         };
 
         /// <summary>执行一次 CLI。</summary>

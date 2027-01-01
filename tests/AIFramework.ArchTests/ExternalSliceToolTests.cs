@@ -173,6 +173,44 @@ namespace AIFramework.ArchTests
             Assert.True(ExternalProductScaffolder.Doctor(configPath, JsonOptions).Passed);
         }
 
+        [Fact]
+        public void Check_ResolvesUnityGuidReferencesAndRejectsCrossSliceViolation()
+        {
+            string configPath = CreateValidExternalProduct(withModules: false);
+            Write("unity/Assets/Presentation/Beta/Sample.Presentation.Beta.asmdef.meta",
+                "fileFormatVersion: 2\nguid: 11223344556677889900aabbccddeeff\n");
+            // Alpha 表现层试图通过 Unity GUID: 引用偷渡兄弟表现层 Beta
+            Write("unity/Assets/Presentation/Alpha/Sample.Presentation.Alpha.asmdef",
+                "{\"name\":\"Sample.Presentation.Alpha\",\"references\":[\"Sample.Gameplay.Alpha\",\"AIFramework.Contracts\",\"AIFramework.Core\",\"GUID:11223344556677889900aabbccddeeff\"]}");
+
+            ExternalProductConfig cfg = ExternalProductGuard.LoadConfig(configPath, JsonOptions, out string repoRoot);
+            InvalidDataException ex = Assert.Throws<InvalidDataException>(() => ExternalProductGuard.Check(repoRoot, cfg, JsonOptions));
+            Assert.Contains("兄弟表现切片", ex.Message);
+        }
+
+        [Fact]
+        public void ProductInit_EmitsRealDependenciesSampleModuleAndContractCompliantSession()
+        {
+            string frameworkRoot = LocateFrameworkRoot();
+            string targetDir = Path.Combine(_root.FullName, "FreshGame");
+            ExternalProductScaffolder.Init(targetDir, "FreshGame", frameworkRoot, JsonOptions);
+
+            string manifest = File.ReadAllText(Path.Combine(targetDir, "unity", "Packages", "manifest.json"));
+            Assert.Contains("com.code-philosophy.hybridclr", manifest);
+            Assert.Contains("com.tuyoogame.yooasset", manifest);
+
+            Assert.True(File.Exists(Path.Combine(targetDir, "unity", "Assets", "Presentation", "Sample", "SampleGameModule.cs")));
+            Assert.True(File.Exists(Path.Combine(targetDir, "unity", "Assets", "Product", "Composition", "FreshGame.Composition.asmdef")));
+
+            string generated = File.ReadAllText(Path.Combine(targetDir, "unity", "Assets", "Product", "Composition", "FreshGameModules.g.cs"));
+            Assert.Contains("new global::FreshGame.Presentation.Sample.SampleGameModule()", generated);
+            Assert.DoesNotContain("YooAssetSubpackageLoader", generated);
+
+            string sessionSrc = File.ReadAllText(Path.Combine(targetDir, "unity", "Assets", "Gameplay", "Sample", "SampleSession.cs"));
+            Assert.Contains("if (!IsFinished)", sessionSrc);
+            Assert.Contains("if (_collected)", sessionSrc);
+        }
+
         private static string LocateFrameworkRoot()
         {
             DirectoryInfo? current = new DirectoryInfo(AppContext.BaseDirectory);

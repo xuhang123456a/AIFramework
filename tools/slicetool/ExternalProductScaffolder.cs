@@ -138,7 +138,10 @@ public static class ExternalProductScaffolder
             $"    \"com.aiframework.core\": \"file:{relFromPackages}/src/AIFramework.Core\",\n" +
             $"    \"com.aiframework.adapters.unity.core\": \"file:{relFromPackages}/src/Adapters/AIFramework.Adapters.Unity.Core\",\n" +
             $"    \"com.aiframework.boot.aot\": \"file:{relFromPackages}/src/Adapters/AIFramework.Boot.AOT\",\n" +
-            $"    \"com.aiframework.boot.editor\": \"file:{relFromPackages}/src/Adapters/AIFramework.Boot.Editor\"\n" +
+            $"    \"com.aiframework.boot.editor\": \"file:{relFromPackages}/src/Adapters/AIFramework.Boot.Editor\",\n" +
+            "    \"com.code-philosophy.hybridclr\": \"https://github.com/focus-creative-games/hybridclr_unity.git#v9.1.0\",\n" +
+            "    \"com.tuyoogame.yooasset\": \"https://github.com/tuyoogame/YooAsset.git?path=Assets/YooAsset#2.3.19\",\n" +
+            "    \"com.unity.ugui\": \"2.0.0\"\n" +
             "  }\n" +
             "}\n");
 
@@ -171,6 +174,7 @@ public static class ExternalProductScaffolder
 
         WriteFile("unity/Assets/Gameplay/Sample/SampleSession.cs",
             "#nullable enable\n" +
+            "using System;\n" +
             "using AIFramework.Contracts.Gameplay;\n\n" +
             $"namespace {productName}.Gameplay.Sample\n" +
             "{\n" +
@@ -183,15 +187,28 @@ public static class ExternalProductScaffolder
             "    {\n" +
             "        private readonly GameSessionId _sessionId;\n" +
             "        private readonly GameplayCartridgeId _cartridgeId;\n" +
-            "        private int _steps;\n\n" +
+            "        private int _steps;\n" +
+            "        private bool _collected;\n\n" +
             "        public SampleSession(GameSessionId sessionId, GameplayCartridgeId cartridgeId)\n" +
             "        {\n" +
             "            _sessionId = sessionId;\n" +
             "            _cartridgeId = cartridgeId;\n" +
             "        }\n\n" +
             "        public bool IsFinished => _steps > 0;\n" +
-            "        public void Step(float deltaSeconds) => _steps++;\n" +
-            "        public GameplayResult CollectResult() => new GameplayResult(_sessionId, _cartridgeId, isVictory: true, stepCount: _steps);\n" +
+            "        public void Step(float deltaSeconds) => _steps++;\n\n" +
+            "        public GameplayResult CollectResult()\n" +
+            "        {\n" +
+            "            if (!IsFinished)\n" +
+            "            {\n" +
+            "                throw new InvalidOperationException(\"SampleSession 尚未结束，禁止提前结算。\");\n" +
+            "            }\n\n" +
+            "            if (_collected)\n" +
+            "            {\n" +
+            "                throw new InvalidOperationException(\"SampleSession 结果已结算，禁止重复收取。\");\n" +
+            "            }\n\n" +
+            "            _collected = true;\n" +
+            "            return new GameplayResult(_sessionId, _cartridgeId, isVictory: true, stepCount: _steps);\n" +
+            "        }\n" +
             "    }\n" +
             "}\n");
 
@@ -200,6 +217,26 @@ public static class ExternalProductScaffolder
             $"  \"name\": \"{productName}.Presentation.Sample\",\n" +
             $"  \"rootNamespace\": \"{productName}.Presentation.Sample\",\n" +
             $"  \"references\": [\"AIFramework.Contracts\", \"AIFramework.Core\", \"AIFramework.Adapters.Unity.Core\", \"{productName}.Product.Abstractions\", \"{productName}.Gameplay.Sample\"]\n" +
+            "}\n");
+
+        WriteFile("unity/Assets/Presentation/Sample/SampleGameModule.cs",
+            "#nullable enable\n" +
+            "using AIFramework.Core.Gameplay;\n" +
+            $"using {productName}.Gameplay.Sample;\n\n" +
+            $"namespace {productName}.Presentation.Sample\n" +
+            "{\n" +
+            "    public sealed class SampleGameModule\n" +
+            "    {\n" +
+            "        public string Id => \"Sample\";\n" +
+            "        public void RegisterCartridge(GameplayCartridgeRegistry registry) => registry.Register(new SampleProvider());\n" +
+            "    }\n" +
+            "}\n");
+
+        WriteFile($"unity/Assets/Product/Composition/{productName}.Composition.asmdef",
+            "{\n" +
+            $"  \"name\": \"{productName}.Composition\",\n" +
+            $"  \"rootNamespace\": \"{productName}.Composition\",\n" +
+            $"  \"references\": [\"AIFramework.Contracts\", \"AIFramework.Core\", \"AIFramework.Adapters.Unity.Core\", \"{productName}.Product.Abstractions\", \"{productName}.Product.Shell\", \"{productName}.Presentation.Sample\"]\n" +
             "}\n");
 
         WriteFile($"src/{productName}.Gameplay.Sample.csproj",
@@ -224,9 +261,7 @@ public static class ExternalProductScaffolder
             "{\n" +
             "  \"id\": \"Sample\",\n" +
             $"  \"moduleType\": \"{productName}.Presentation.Sample.SampleGameModule\",\n" +
-            "  \"subpackageName\": \"SamplePackage\",\n" +
-            "  \"catalogAddress\": \"SampleCatalog\",\n" +
-            "  \"levelCount\": 1,\n" +
+            "  \"constructorMode\": \"parameterless\",\n" +
             "  \"order\": 10\n" +
             "}\n");
 

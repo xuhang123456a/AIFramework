@@ -55,9 +55,21 @@ namespace AIFramework.Boot.Editor
         public string BuildDirectoryName { get; set; } = "Build";
 
         public bool AllowCleartextHttp { get; set; }
+
+        /// <summary>
+        /// 是否允许在本次母包中启用调试启动参数（<c>boot-args.txt</c>、<c>-aifw-hot-update-dir</c> 等）。
+        /// 商业正式包必须保持 <c>false</c>（默认）；仅 QA / 自动化 E2E 母包显式设为 <c>true</c>。
+        /// </summary>
+        public bool AllowBootDebugArgs { get; set; }
+
+        /// <summary>
+        /// 可选：发布者 RSA 私钥 JSON 文件路径（为空时回退检查环境变量 <c>AIFW_PATCH_SIGNING_KEY_PATH</c>）；
+        /// 配置后导出补丁时自动写出 <c>hotupdate-signature.json</c> 并打入 YooAsset。
+        /// </summary>
+        public string? SigningKeyJsonPath { get; set; }
     }
 
-    /// <summary>母包构建档案（JSON 持久化，用于后续补丁构建绑定 motherId 与 aotDigest）。</summary>
+    /// <summary>母包构建档案（JSON 持久化，用于后续补丁构建绑定 motherId、aotDigest 与不可变裁剪 AOT 快照）。</summary>
     [Serializable]
     public sealed class MotherBuildProfile
     {
@@ -65,6 +77,7 @@ namespace AIFramework.Boot.Editor
         public string motherId = string.Empty;
         public string aotDigest = string.Empty;
         public string version = string.Empty;
+        public string strippedAotArchiveDir = string.Empty;
     }
 
     /// <summary>母包构建完成摘要。</summary>

@@ -35,6 +35,8 @@ namespace AIFramework.Boot.AOT
         [SerializeField] private string entryMethodName = HotUpdatePackage.EntryMethodName;
         [SerializeField] private bool showDefaultOverlay = false;
         [SerializeField] private bool allowInteractiveRetry = false;
+        [SerializeField] private bool requirePublisherSignature = false;
+        [SerializeField] private HotUpdateTrustedKey[] trustedPublicKeys = Array.Empty<HotUpdateTrustedKey>();
 
         private const int MaxTelemetryHistory = 32;
         private static readonly object TelemetryLock = new object();
@@ -43,6 +45,7 @@ namespace AIFramework.Boot.AOT
         private CancellationTokenSource? _bootCts;
         private IBootProgressView? _progressView;
         private IBootTelemetrySink? _telemetrySink;
+        private BootDiagnosticsLog? _diagnosticsLog;
         private Stopwatch? _bootTimer;
 
         /// <summary>启动阶段与下载进度全局事件（供自定义 AOT 启动界面订阅）。</summary>
@@ -80,6 +83,20 @@ namespace AIFramework.Boot.AOT
         {
             get { return showDefaultOverlay; }
             set { showDefaultOverlay = value; }
+        }
+
+        /// <summary>是否在远端补丁预校验阶段强制验证发布者 RSA-SHA256 签名（商业发布母包建议开启）。</summary>
+        public bool RequirePublisherSignature
+        {
+            get { return requirePublisherSignature; }
+            set { requirePublisherSignature = value; }
+        }
+
+        /// <summary>母包内置受信任发布者公钥列表（支持多密钥平滑轮换与吊销）。</summary>
+        public HotUpdateTrustedKey[] TrustedPublicKeys
+        {
+            get { return trustedPublicKeys ?? Array.Empty<HotUpdateTrustedKey>(); }
+            set { trustedPublicKeys = value ?? Array.Empty<HotUpdateTrustedKey>(); }
         }
 
         /// <summary>在不可逆热更激活前失败时是否允许交互重试（CI/自动化模式建议保持 false）。</summary>
@@ -168,6 +185,9 @@ namespace AIFramework.Boot.AOT
 
             EnsureProgressView();
             EnsureTelemetrySink();
+            EnsureDiagnosticsLog();
+            _diagnosticsLog?.BeginSession("pkg=" + (string.IsNullOrWhiteSpace(packageName) ? HotUpdatePackage.DefaultPackageName : packageName.Trim())
+                + " nextScene=" + nextScene + " sigRequired=" + requirePublisherSignature);
             _bootTimer = Stopwatch.StartNew();
             EmitTelemetry(new BootTelemetryEvent(
                 BootTelemetryEventKind.BootStarted,
@@ -372,6 +392,11 @@ namespace AIFramework.Boot.AOT
                 EntryMethodName = string.IsNullOrWhiteSpace(entryMethodName)
                     ? HotUpdatePackage.EntryMethodName
                     : entryMethodName.Trim(),
+                RequirePublisherSignature = requirePublisherSignature,
+                TrustedPublicKeys = trustedPublicKeys ?? Array.Empty<HotUpdateTrustedKey>(),
+                ColdStartReason = decision.Reason,
+                QuarantinedCount = ledger.Quarantined.Count,
+                LedgerCorrupted = loadResult.Corrupted,
                 OnProbe = line => Debug.Log(LogPrefix + line),
                 OnStage = (stage, message, progress) => ReportProgress(stage, message, progress),
                 OnPreloadFailed = failedIdentity =>
@@ -428,6 +453,12 @@ namespace AIFramework.Boot.AOT
                 OnCommitHealthy = (isBuiltin, identity, attemptId) =>
                 {
                     BootCommitResult commit = BootHealthGuard.CommitHealthy(ledger, attemptId, isBuiltin, identity);
+                    if (!isBuiltin && !commit.Committed)
+                    {
+                        throw new InvalidOperationException(
+                            "远端热更健康提交被账本拒绝（attemptId=" + (attemptId ?? "<null>") + "）。");
+                    }
+
                     if (commit.Committed)
                     {
                         ledger = commit.Ledger;
@@ -786,8 +817,35 @@ namespace AIFramework.Boot.AOT
             }
         }
 
+        private void EnsureDiagnosticsLog()
+        {
+            if (_diagnosticsLog != null)
+            {
+                return;
+            }
+
+            string persistentRoot = Application.persistentDataPath;
+            if (!string.IsNullOrWhiteSpace(persistentRoot))
+            {
+                _diagnosticsLog = new BootDiagnosticsLog(Path.Combine(persistentRoot, "aifw-boot", "v1", "logs"));
+            }
+        }
+
         private void EmitTelemetry(BootTelemetryEvent telemetryEvent)
         {
+            _diagnosticsLog?.WriteTelemetry(
+                telemetryEvent.Kind.ToString(),
+                telemetryEvent.ElapsedMs,
+                telemetryEvent.PackageName,
+                telemetryEvent.Target,
+                telemetryEvent.MotherId,
+                telemetryEvent.Mode,
+                telemetryEvent.Version,
+                telemetryEvent.Reason,
+                telemetryEvent.QuarantinedCount,
+                telemetryEvent.LedgerCorrupted,
+                telemetryEvent.ForcedBuiltin,
+                telemetryEvent.Detail);
             PublishTelemetry(in telemetryEvent, _telemetrySink);
         }
 
@@ -851,6 +909,7 @@ namespace AIFramework.Boot.AOT
 
         internal static string[] ResolveBootArguments()
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || AIFW_ALLOW_BOOT_DEBUG_ARGS
             string[] cliArgs = Environment.GetCommandLineArgs();
             string persistentRoot = Application.persistentDataPath;
             if (string.IsNullOrWhiteSpace(persistentRoot))
@@ -890,6 +949,10 @@ namespace AIFramework.Boot.AOT
             {
                 return cliArgs;
             }
+#else
+            // 商业正式包默认关闭 CLI 与 boot-args.txt 覆盖入口，防止运行期劫持更新源或注入本地补丁。
+            return Array.Empty<string>();
+#endif
         }
 
         private static string? ReadArgValue(string[] args, string flag)
