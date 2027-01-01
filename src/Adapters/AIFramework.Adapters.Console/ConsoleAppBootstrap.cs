@@ -787,9 +787,9 @@ namespace AIFramework.Adapters.Console
         /// <summary>赛季通行证接线：战斗结算经验由适配层桥接注入（切片间不互相引用）。</summary>
         private void WireSeasonPass()
         {
-            // 赛季终点本应服务端下发；演示固定一个 UTC 时刻（晚于时间源锚点）。
-            long seasonEndUnix = new DateTimeOffset(new DateTime(2026, 12, 31, 23, 59, 59, DateTimeKind.Utc)).ToUnixTimeSeconds();
-            var seasonPass = new SeasonPassHandler(_bus, _time, _tables, seasonEndUnix);
+            // 赛季终点本应服务端下发；演示从装配时刻起算七天，避免固定日期失效。
+            long seasonEndUnix = new DateTimeOffset(_time.UtcNow.AddDays(7)).ToUnixTimeSeconds();
+            var seasonPass = new SeasonPassHandler(_bus, _time, _tables, seasonEndUnix, _inventory);
             seasonPass.Register(_bus);
             _bus.Subscribe(new BattleSeasonPassBridge(_bus));
 

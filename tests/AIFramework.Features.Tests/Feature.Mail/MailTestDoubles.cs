@@ -1,4 +1,5 @@
 using System;
+using AIFramework.Features.Tests.Fakes;
 using System.Collections.Generic;
 using AIFramework.Contracts.Cqe;
 using AIFramework.Contracts.Meta;
@@ -290,7 +291,7 @@ namespace AIFramework.Features.Tests.Mail
             bus.RegisterCommandHandler<RedDotDeltaCommand>(redDots);
             bus.Subscribe<MailClaimedEvent>(claimedEvents);
 
-            MailHandler handler = new MailHandler(bus, time, loader);
+            MailHandler handler = new MailHandler(bus, time, loader, new ImmediateInventoryTransaction());
             handler.Register(bus);
 
             return new MailHarness(time, bus, grants, redDots, claimedEvents, journal, handler);

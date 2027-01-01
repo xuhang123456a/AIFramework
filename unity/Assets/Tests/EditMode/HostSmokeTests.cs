@@ -14,6 +14,7 @@ using AIFramework.Features.Gacha;
 using AIFramework.Features.Localization;
 using AIFramework.Features.Mail;
 using AIFramework.Features.Quest;
+using AIFramework.Features.SeasonPass;
 using AIFramework.Features.Shop;
 using AIFramework.Kernel.Realtime;
 using NUnit.Framework;
@@ -251,6 +252,70 @@ namespace AIFramework.Tests.EditMode
             var after = new QuestListQueryRequest();
             QuestListSnapshot updated = host.Bus.Query<QuestListQueryRequest, QuestListSnapshot>(in after);
             Assert.AreEqual(progressBefore + 1, updated.Quests[0].Progress, "任务进度没有因战斗结束而推进。");
+        }
+
+        [Test]
+        public void Mail_RejectedGrantCannotConsumeUnreadMailOrRedDot()
+        {
+            using AIFrameworkUnityHost host = CreateHost();
+            MailViewData First() => host.Bus.Query<MailListQueryRequest, MailListSnapshot>(
+                new MailListQueryRequest()).Mails[0];
+            int Badges() => host.Bus.Query<RedDotQueryRequest, RedDotSnapshot>(
+                new RedDotQueryRequest(RedDotNodeIds.Mail)).Count;
+            var mail = First();
+            int item = mail.RewardItemId;
+            int before = Badges();
+            Assert.Greater(before, 0);
+            host.Bus.Send(new GrantItemCommand(item, int.MaxValue - host.Inventory.GetCount(item), 1));
+            var claim = new ClaimMailCommand(mail.MailId);
+            host.Bus.Send(claim);
+            Assert.AreEqual(MailState.Unread, First().State);
+            Assert.AreEqual(before, Badges());
+            host.Bus.Send(new ConsumeItemCommand(item, mail.RewardCount, 1));
+            host.Bus.Send(claim);
+            Assert.AreEqual(MailState.Claimed, First().State);
+            Assert.AreEqual(before - 1, Badges());
+            Assert.AreEqual(int.MaxValue, host.Inventory.GetCount(item));
+        }
+
+        [Test]
+        public void DemoSeason_ExpiresAgainstHostClockWithoutExtendingOnQuery()
+        {
+            using AIFrameworkUnityHost host = CreateHost();
+            SeasonPassSnapshot Snapshot() => host.Bus.Query<SeasonPassQueryRequest, SeasonPassSnapshot>(
+                new SeasonPassQueryRequest());
+            var active = Snapshot();
+            Assert.IsFalse(active.IsExpired);
+            host.Time.SetUtcOverride(host.Time.UtcNow.AddDays(8));
+            host.Bus.Send(new ClaimSeasonRewardCommand(active.Items[0].Level, false));
+            var expired = Snapshot();
+            Assert.IsTrue(expired.IsExpired);
+            Assert.AreEqual(0, expired.ClaimableCount);
+            Assert.IsFalse(expired.Items[0].FreeClaimed);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SeasonPass_RejectedGrantLeavesTrackAvailable(bool paid)
+        {
+            using AIFrameworkUnityHost host = CreateHost();
+            SeasonPassSnapshot Snapshot() => host.Bus.Query<SeasonPassQueryRequest, SeasonPassSnapshot>(
+                new SeasonPassQueryRequest());
+            if (paid) host.Bus.Send(new UnlockPaidTrackCommand());
+            var row = Snapshot().Items[0];
+            if (!row.Unlocked) host.Bus.Send(new AddSeasonXpCommand(row.RequiredXp));
+            int item = paid ? row.PaidItemId : row.FreeItemId;
+            Assert.Greater(item, 0);
+            int before = Snapshot().ClaimableCount;
+            Assert.Greater(before, 0);
+            host.Bus.Send(new GrantItemCommand(item, int.MaxValue - host.Inventory.GetCount(item), 1));
+            var claim = new ClaimSeasonRewardCommand(row.Level, paid);
+            host.Bus.Send(claim);
+            Assert.AreEqual(before, Snapshot().ClaimableCount);
+            host.Bus.Send(new ConsumeItemCommand(item, paid ? row.PaidCount : row.FreeCount, 1));
+            host.Bus.Send(claim);
+            Assert.AreEqual(before - 1, Snapshot().ClaimableCount);
+            Assert.AreEqual(int.MaxValue, host.Inventory.GetCount(item));
         }
 
         [Test]

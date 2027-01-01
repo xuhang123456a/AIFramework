@@ -24,7 +24,7 @@ namespace AIFramework.Features.Tests.SeasonPass
             var time = new FakeTimeProvider(SeasonPassHarness.DefaultNow);
 
             Assert.Throws<ArgumentNullException>(
-                () => new SeasonPassHandler(null!, time, loader, 0L));
+                () => new SeasonPassHandler(null!, time, loader, 0L, new ImmediateInventoryTransaction()));
         }
 
         [Fact]
@@ -33,7 +33,7 @@ namespace AIFramework.Features.Tests.SeasonPass
             SeasonPassTableStub loader = SeasonPassTableStub.WithStandardRows();
 
             Assert.Throws<ArgumentNullException>(
-                () => new SeasonPassHandler(new CqeBus(), null!, loader, 0L));
+                () => new SeasonPassHandler(new CqeBus(), null!, loader, 0L, new ImmediateInventoryTransaction()));
         }
 
         [Fact]
@@ -42,7 +42,7 @@ namespace AIFramework.Features.Tests.SeasonPass
             var time = new FakeTimeProvider(SeasonPassHarness.DefaultNow);
 
             Assert.Throws<ArgumentNullException>(
-                () => new SeasonPassHandler(new CqeBus(), time, null!, 0L));
+                () => new SeasonPassHandler(new CqeBus(), time, null!, 0L, new ImmediateInventoryTransaction()));
         }
 
         [Fact]
@@ -51,7 +51,7 @@ namespace AIFramework.Features.Tests.SeasonPass
             var time = new FakeTimeProvider(SeasonPassHarness.DefaultNow);
 
             InvalidOperationException exception = Assert.Throws<InvalidOperationException>(
-                () => new SeasonPassHandler(new CqeBus(), time, SeasonPassTableStub.WithoutTable(), 0L));
+                () => new SeasonPassHandler(new CqeBus(), time, SeasonPassTableStub.WithoutTable(), 0L, new ImmediateInventoryTransaction()));
 
             Assert.Contains(SeasonPassTableStub.TableName, exception.Message, StringComparison.Ordinal);
         }
@@ -272,7 +272,7 @@ namespace AIFramework.Features.Tests.SeasonPass
             var bus = new CqeBus();
             var now = SeasonPassHarness.DefaultNow;
             var handler = new SeasonPassHandler(bus, new FakeTimeProvider(now),
-                SeasonPassTableStub.WithStandardRows(), SeasonPassHarness.ToUnixSeconds(now.AddDays(1)));
+                SeasonPassTableStub.WithStandardRows(), SeasonPassHarness.ToUnixSeconds(now.AddDays(1)), new ImmediateInventoryTransaction());
             handler.Register(bus);
             bus.Send(new UnlockPaidTrackCommand());
             int notifications = 0;

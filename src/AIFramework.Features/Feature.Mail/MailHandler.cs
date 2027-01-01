@@ -29,12 +29,13 @@ namespace AIFramework.Features.Mail
         private static readonly DateTime DayEpoch = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
         private readonly ICqeBus _bus;
+        private readonly IInventoryTransaction _transaction;
         private readonly ITimeProvider _time;
 
         /// <summary>信箱：按 mailId 升序维护，删除后顺序不变，保证查询天然有序。</summary>
         private readonly List<MailSlot> _slots;
 
-        public MailHandler(ICqeBus bus, ITimeProvider time, IBinaryTableLoader loader)
+        public MailHandler(ICqeBus bus, ITimeProvider time, IBinaryTableLoader loader, IInventoryTransaction transaction)
         {
             if (bus == null)
             {
@@ -52,6 +53,7 @@ namespace AIFramework.Features.Mail
             }
 
             _bus = bus;
+            _transaction = transaction ?? throw new ArgumentNullException(nameof(transaction));
             _time = time;
 
             MailTables tables = new MailTables(loader);
@@ -123,24 +125,33 @@ namespace AIFramework.Features.Mail
 
             // 总线同步派发，发奖和通知期间都不能重入同一封邮件。
             slot.Claiming = true;
-            bool grantDispatched = false;
+            bool committed = false;
             try
             {
-                _bus.Send(new GrantItemCommand(slot.RewardItemId, slot.RewardCount, ClaimReasonTagId));
-                grantDispatched = true;
-                try
-                {
-                    _bus.Publish(new MailClaimedEvent(slot.MailId, slot.RewardItemId, slot.RewardCount));
-                }
-                finally
-                {
-                    _bus.Send(new RedDotDeltaCommand(RedDotNodeIds.Mail, -1));
-                }
+                _transaction.Execute(OperationId.None,
+                    () => _bus.Send(new GrantItemCommand(slot.RewardItemId, slot.RewardCount, ClaimReasonTagId)),
+                    () =>
+                    {
+                        committed = true;
+                        NotifyClaim(slot);
+                    });
             }
             finally
             {
-                slot.Claimed = grantDispatched;
+                slot.Claimed = committed;
                 slot.Claiming = false;
+            }
+        }
+
+        private void NotifyClaim(MailSlot slot)
+        {
+            try
+            {
+                _bus.Publish(new MailClaimedEvent(slot.MailId, slot.RewardItemId, slot.RewardCount));
+            }
+            finally
+            {
+                _bus.Send(new RedDotDeltaCommand(RedDotNodeIds.Mail, -1));
             }
         }
 

@@ -35,6 +35,7 @@ namespace AIFramework.Features.SeasonPass
         private static readonly DateTime UnixEpoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
         private readonly ICqeBus _bus;
+        private readonly IInventoryTransaction _transaction;
         private readonly ITimeProvider _time;
         private readonly SeasonPassTables _tables;
         private readonly long _seasonEndUnixSeconds;
@@ -57,6 +58,7 @@ namespace AIFramework.Features.SeasonPass
         /// <param name="bus">切片消息总线（发送/广播都走它）。</param>
         /// <param name="time">可快进时间源，用于赛季剩余时间与过期判定。</param>
         /// <param name="loader">子表加载端口。</param>
+        /// <param name="transaction">与发奖命令共享账本的背包事务。</param>
         /// <param name="seasonEndUnixSeconds">赛季结束时刻（Unix 秒，UTC）；now &gt;= 该值即过期。</param>
         /// <exception cref="ArgumentNullException"><paramref name="bus"/>、<paramref name="time"/> 或 <paramref name="loader"/> 为 <c>null</c>。</exception>
         /// <exception cref="InvalidOperationException">通行证子表缺失。</exception>
@@ -65,7 +67,8 @@ namespace AIFramework.Features.SeasonPass
             ICqeBus bus,
             ITimeProvider time,
             IBinaryTableLoader loader,
-            long seasonEndUnixSeconds)
+            long seasonEndUnixSeconds,
+            IInventoryTransaction transaction)
         {
             if (bus == null)
             {
@@ -83,6 +86,7 @@ namespace AIFramework.Features.SeasonPass
             }
 
             _bus = bus;
+            _transaction = transaction ?? throw new ArgumentNullException(nameof(transaction));
             _time = time;
             _tables = new SeasonPassTables(loader);
             _seasonEndUnixSeconds = seasonEndUnixSeconds;
@@ -171,16 +175,21 @@ namespace AIFramework.Features.SeasonPass
             int itemId = paid ? def.PaidItemId : def.FreeItemId;
             int count = paid ? def.PaidCount : def.FreeCount;
             track[index] = ClaimState.Dispatching;
-            bool dispatched = false;
+            bool committed = false;
             try
             {
-                _bus.Send(new GrantItemCommand(itemId, count, ClaimReasonTagId));
-                dispatched = true;
-                _bus.Publish(new SeasonRewardClaimedEvent(command.Level, paid, itemId, count));
+                int level = command.Level;
+                _transaction.Execute(OperationId.None,
+                    () => _bus.Send(new GrantItemCommand(itemId, count, ClaimReasonTagId)),
+                    () =>
+                    {
+                        committed = true;
+                        _bus.Publish(new SeasonRewardClaimedEvent(level, paid, itemId, count));
+                    });
             }
             finally
             {
-                track[index] = dispatched ? ClaimState.Claimed : ClaimState.Available;
+                track[index] = committed ? ClaimState.Claimed : ClaimState.Available;
             }
         }
 

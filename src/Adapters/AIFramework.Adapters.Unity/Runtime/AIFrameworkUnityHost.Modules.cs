@@ -285,8 +285,8 @@ namespace AIFramework.Adapters.Unity
                 "Feature.SeasonPass",
                 ctx =>
                 {
-                    long seasonEndUnix = new DateTimeOffset(new DateTime(2026, 12, 31, 23, 59, 59, DateTimeKind.Utc)).ToUnixTimeSeconds();
-                    var h = new SeasonPassHandler(ctx.Bus, ctx.Time, ctx.Tables, seasonEndUnix);
+                    long seasonEndUnix = new DateTimeOffset(ctx.Time.UtcNow.AddDays(7)).ToUnixTimeSeconds();
+                    var h = new SeasonPassHandler(ctx.Bus, ctx.Time, ctx.Tables, seasonEndUnix, _inventory);
                     h.Register(ctx.Bus);
                     return h;
                 },
@@ -307,7 +307,7 @@ namespace AIFramework.Adapters.Unity
         {
             _modules.Register(new OptionalFeatureModule<MailHandler>(
                 "Feature.Mail",
-                ctx => { var h = new MailHandler(ctx.Bus, ctx.Time, ctx.Tables); h.Register(ctx.Bus); h.SeedRedDot(ctx.Bus); return h; },
+                ctx => { var h = new MailHandler(ctx.Bus, ctx.Time, ctx.Tables, _inventory); h.Register(ctx.Bus); h.SeedRedDot(ctx.Bus); return h; },
                 h => _mails = h,
                 _ => _mails = null));
         }

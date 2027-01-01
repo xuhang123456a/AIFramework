@@ -11,7 +11,7 @@
 * **只读查询（In）**：`MailListQueryRequest`（空结构体）→ `MailListSnapshot`
 * **发出指令（Out）**：`GrantItemCommand(rewardItemId, rewardCount, 6301)`、`RedDotDeltaCommand(RedDotNodeIds.Mail, ±1 / +未读数)`
 * **广播事件（Out）**：`MailClaimedEvent(mailId, rewardItemId, rewardCount)`
-* **端口依赖（In）**：`ITimeProvider`（唯一时间源）、`IBinaryTableLoader`（加载本切片子表）
+* **端口依赖（In）**：`IInventoryTransaction`（与发奖命令共用同一背包，`OperationId.None` 仅保证本次提交，不跨重启防重）、`ITimeProvider`（唯一时间源）、`IBinaryTableLoader`（加载本切片子表）
 
 ## 3. 独立子表（Config）
 
@@ -25,7 +25,7 @@
 * 有效期 7 天：`今天 - SentDayIndex >= 7` 即 `Expired`；只在查询时实时判定，不落状态机字段。
 * 状态优先级：已领取 > 过期 > 未读；已领取邮件不因时间推移翻成 `Expired`。
 * 领取顺序固定：`GrantItemCommand` → `MailClaimedEvent` → `RedDotDeltaCommand(Mail, -1)` → 落已领取标记。
-  派发期间拒绝同一封邮件的领取和删除。发奖命令正常返回后，即使通知抛错也尝试扣减红点并标记已领。命令返回不代表服务端到账。
+  派发期间拒绝同一封邮件的领取和删除。背包拒绝时保留未读和红点，不发领取通知。背包提交后，即使通知抛错也尝试扣减红点并标记已领。
 * 领取静默拒绝（不抛异常、不发指令、不发事件）：`mailId` 不存在 / 已领取 / 已过期。
 * 删除：`mailId` 不存在 → 静默拒绝；未领取 → 移除并 `RedDotDeltaCommand(Mail, -1)`，不发奖励。
   已领取邮件的删除是产品未定义项，Phase 1 按静默拒绝处理（不删、不发红点），见 §6 偏离说明。

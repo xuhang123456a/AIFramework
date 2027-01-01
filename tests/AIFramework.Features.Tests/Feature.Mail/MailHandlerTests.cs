@@ -1,4 +1,5 @@
 using System;
+using AIFramework.Features.Tests.Fakes;
 using System.IO;
 using AIFramework.Contracts.Meta;
 using AIFramework.Core.Cqe;
@@ -200,7 +201,7 @@ namespace AIFramework.Features.Tests.Mail
         public void MissingGrantHandler_DoesNotConsumeMailOrNotify_AndCanRetry()
         {
             var bus = new CqeBus();
-            var handler = new MailHandler(bus, new FakeMailTimeProvider(StartUtc), FakeMailTableLoader.WithDefaultMailTable());
+            var handler = new MailHandler(bus, new FakeMailTimeProvider(StartUtc), FakeMailTableLoader.WithDefaultMailTable(), new ImmediateInventoryTransaction());
             handler.Register(bus);
             var journal = new System.Collections.Generic.List<object>();
             bus.RegisterCommandHandler(new RecordingCommandHandler<RedDotDeltaCommand>(journal));
@@ -426,7 +427,7 @@ namespace AIFramework.Features.Tests.Mail
             InvalidOperationException fromHandler = Assert.Throws<InvalidOperationException>(
                 () =>
                 {
-                    new MailHandler(new CqeBus(), new FakeMailTimeProvider(StartUtc), loader);
+                    new MailHandler(new CqeBus(), new FakeMailTimeProvider(StartUtc), loader, new ImmediateInventoryTransaction());
                 });
             Assert.Contains(MailFixture.TableName, fromHandler.Message);
 

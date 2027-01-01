@@ -72,7 +72,7 @@ namespace AIFramework.Adapters.Console
             var quest = new QuestHandler(_bus, _tables, _inventory);
             quest.Register(_bus);
 
-            var mail = new MailHandler(_bus, _time, _tables);
+            var mail = new MailHandler(_bus, _time, _tables, _inventory);
             mail.Register(_bus);
             mail.SeedRedDot(_bus);
 

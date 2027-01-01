@@ -278,7 +278,7 @@ namespace AIFramework.Features.Tests.SeasonPass
             bus.Subscribe<SeasonLevelUpEvent>(new SeasonPassEventSpy<SeasonLevelUpEvent>(messages));
             bus.Subscribe<SeasonRewardClaimedEvent>(new SeasonPassEventSpy<SeasonRewardClaimedEvent>(messages));
 
-            var handler = new SeasonPassHandler(bus, time, loader, ToUnixSeconds(seasonEnd));
+            var handler = new SeasonPassHandler(bus, time, loader, ToUnixSeconds(seasonEnd), new ImmediateInventoryTransaction());
             handler.Register(bus);
             return new SeasonPassHarness(bus, handler, time, messages);
         }
