@@ -68,10 +68,28 @@ namespace AIFramework.Adapters.Unity.Assets
                 cancellationToken);
         }
 
-        public async Task<IUnityAssetProvider> AcquireAssetProviderAsync(
+        public Task<IUnityAssetProvider> AcquireAssetProviderAsync(
             SubpackageLoadOptions options,
             Action<OnDemandProgress>? onProgress = null,
             CancellationToken cancellationToken = default)
+        {
+            if (options == null)
+            {
+                throw new ArgumentNullException(nameof(options));
+            }
+
+            if (string.IsNullOrWhiteSpace(options.PackageName))
+            {
+                throw new ArgumentException("Subpackage name cannot be empty.", nameof(options));
+            }
+
+            return AcquireAssetProviderCoreAsync(options, onProgress, cancellationToken);
+        }
+
+        private async Task<IUnityAssetProvider> AcquireAssetProviderCoreAsync(
+            SubpackageLoadOptions options,
+            Action<OnDemandProgress>? onProgress,
+            CancellationToken cancellationToken)
         {
             ResourcePackage package = await EnsurePackageReadyAsync(options, onProgress, cancellationToken).ConfigureAwait(false);
             return new YooAssetProvider(package.PackageName);

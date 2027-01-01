@@ -7,10 +7,30 @@ var options = new JsonSerializerOptions
 {
     Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     WriteIndented = true,
+    PropertyNameCaseInsensitive = true,
     UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
 };
 try
 {
+    if (args is ["product-check", "--config", var checkConfig])
+    {
+        var cfg = ExternalProductGuard.LoadConfig(checkConfig, options, out string repoRoot);
+        var report = ExternalProductGuard.Check(repoRoot, cfg, options);
+        Console.WriteLine(
+            $"外部产品 {report.ProductName} 校验通过：纯逻辑玩法 {report.GameplaySlices.Length} 个 [{string.Join(", ", report.GameplaySlices)}]，" +
+            $"表现切片 {report.PresentationSlices.Length} 个 [{string.Join(", ", report.PresentationSlices)}]，注册模块 {report.RegisteredModules} 个。");
+        return 0;
+    }
+
+    if (args is ["product-generate", "--config", var genConfig])
+    {
+        var cfg = ExternalProductGuard.LoadConfig(genConfig, options, out string repoRoot);
+        var modules = ExternalProductGuard.ReadModuleRegistrations(repoRoot, cfg, options);
+        ExternalProductGuard.SyncGeneratedComposition(repoRoot, cfg, modules, write: true);
+        Console.WriteLine($"外部产品 {cfg.ProductName} 组合根生成完成：共 {modules.Length} 个模块。");
+        return 0;
+    }
+
     var registrations = Registration.ReadAll(options);
     Registration.Sync(registrations, args is ["generate"]);
     if (args is ["generate"]) return 0;

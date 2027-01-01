@@ -521,6 +521,12 @@ namespace AIFramework.Boot.Editor
             Type checkerType = FindType(checkerTypeName) ?? throw new TypeLoadException(checkerTypeName);
             var excluded = new List<string>(assemblies) { "netstandard" };
             object checker = Activator.CreateInstance(checkerType, strippedDir, excluded)!;
+            var available = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string strippedDll in Directory.GetFiles(strippedDir, "*.dll"))
+            {
+                ReadNetstandardMetadataTypes(strippedDll, references: false, available);
+            }
+
             MethodInfo checkMethod = checkerType.GetMethod("Check", new[] { typeof(string) })
                 ?? throw new MissingMethodException(checkerTypeName, "Check");
 
@@ -533,6 +539,7 @@ namespace AIFramework.Boot.Editor
                     throw new FileNotFoundException("Missing compiled hot-update DLL: " + dllPath, dllPath);
                 }
 
+                ReadNetstandardMetadataTypes(dllPath, references: true, available);
                 bool ok = (bool)checkMethod.Invoke(checker, new object[] { dllPath })!;
                 if (!ok)
                 {
@@ -542,6 +549,37 @@ namespace AIFramework.Boot.Editor
             }
 
             Debug.Log("[AIFramework/Boot.Editor] MissingMetadataChecker passed for " + assemblies.Count + " hot-update assemblies.");
+        }
+
+        private static void ReadNetstandardMetadataTypes(string path, bool references, HashSet<string> available)
+        {
+            Type? moduleType = FindType("dnlib.DotNet.ModuleDefMD");
+            Type? optionsType = FindType("dnlib.DotNet.ModuleCreationOptions");
+            if (moduleType == null || optionsType == null)
+            {
+                return;
+            }
+
+            MethodInfo load = moduleType.GetMethod("Load", new[] { typeof(byte[]), optionsType })!;
+            using var module = (IDisposable)load.Invoke(null, new object?[] { File.ReadAllBytes(path), null })!;
+            string method = references ? "GetTypeRefs" : "GetTypes";
+            var types = (System.Collections.IEnumerable)moduleType.GetMethod(method, Type.EmptyTypes)!.Invoke(module, null)!;
+            foreach (object type in types)
+            {
+                string name = type.ToString()!;
+                if (!references)
+                {
+                    available.Add(name);
+                    continue;
+                }
+
+                object? assembly = type.GetType().GetProperty("DefinitionAssembly")!.GetValue(type);
+                if (assembly?.ToString()?.StartsWith("netstandard,", StringComparison.Ordinal) == true
+                    && !available.Contains(name))
+                {
+                    throw new InvalidDataException("Missing netstandard AOT Type: " + name + " in " + path);
+                }
+            }
         }
 
         public static List<HotUpdateAssemblyPayload> ReadHotUpdatePayloads(BuildTarget target, IReadOnlyList<string> assemblies)

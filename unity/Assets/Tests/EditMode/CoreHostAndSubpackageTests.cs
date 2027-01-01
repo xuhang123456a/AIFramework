@@ -1,0 +1,159 @@
+#nullable enable
+using System;
+using AIFramework.Adapters.Unity;
+using AIFramework.Adapters.Unity.Assets;
+using AIFramework.Boot.AOT;
+using AIFramework.Contracts.Gameplay;
+using AIFramework.Contracts.Modules;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace AIFramework.Tests.EditMode
+{
+    /// <summary>
+    /// 通用无 Demo 底座原语测试：验证 <see cref="AIFrameworkCoreHost"/>、自定义搜索根的预览资源加载、
+    /// <see cref="YooAssetSubpackageLoader"/> 边界校验与 <see cref="BootStatusOverlay"/> 进度/失败状态机。
+    /// </summary>
+    public sealed class CoreHostAndSubpackageTests
+    {
+        [Test]
+        public void CoreHost_InitializesRegistersCartridgeAndModule_AndDisposesIdempotently()
+        {
+            var module = new ProbeModule();
+            using var host = new AIFrameworkCoreHost(new AIFrameworkCoreHostOptions
+            {
+                StorageSubDirectory = "aifw-core-host-" + Guid.NewGuid().ToString("N")
+            });
+
+            host.RegisterModule(module);
+            host.Cartridges.Register(new ProbeCartridgeProvider());
+            host.Initialize();
+
+            Assert.IsTrue(host.IsInitialized);
+            Assert.IsTrue(module.Installed);
+            Assert.IsFalse(module.Uninstalled);
+            Assert.IsTrue(host.Cartridges.IsRegistered(new GameplayCartridgeId("ProbeGame")));
+
+            var init = new GameplayInitData(1, 42, 0);
+            using (var lease = host.Sessions.BeginOwned(new GameplayCartridgeId("ProbeGame"), in init))
+            {
+                lease.Session.Step(0.1f);
+                GameplayResult result = lease.EndAndCollect();
+                Assert.IsTrue(result.IsVictory);
+            }
+
+            host.Dispose();
+            host.Dispose(); // 幂等
+            Assert.IsTrue(module.Uninstalled);
+            Assert.AreEqual(0, host.AssetsScope.ActiveHandleCount);
+            Assert.Throws<ObjectDisposedException>(() => host.Initialize());
+        }
+
+        [Test]
+        public void EditorPreviewContext_SupportsCustomSearchRoots_AndRejectsPathTraversal()
+        {
+            IUnityAssetRuntimeContext ctx = UnityAssetRuntimeContext.ForEditorPreview(new[] { "Assets/AIFrameworkDemo/Prefabs" });
+            IUnityAssetProvider provider = ctx.CreateUnityAssetProvider();
+
+            Assert.Throws<ArgumentException>(() => provider.TryLoad<GameObject>("../escape"));
+            Assert.IsNull(provider.TryLoad<GameObject>("DefinitelyMissingPrefab_9999"));
+            Assert.AreEqual(0, provider.ActiveHandleCount);
+        }
+
+        [Test]
+        public void SubpackageLoader_RejectsInvalidArguments_AndStartsNotReady()
+        {
+            var loader = new YooAssetSubpackageLoader();
+            Assert.IsFalse(loader.IsPackageReady("MahjongPackage"));
+            Assert.Throws<ArgumentNullException>(() => loader.AcquireAssetProviderAsync(null!));
+            Assert.Throws<ArgumentException>(() => loader.AcquireAssetProviderAsync(new SubpackageLoadOptions { PackageName = "  " }));
+        }
+
+        [Test]
+        public void BootStatusOverlay_TracksProgressAndRetryableFailure()
+        {
+            var go = new GameObject("TestBootOverlay");
+            try
+            {
+                BootStatusOverlay overlay = go.AddComponent<BootStatusOverlay>();
+                overlay.OnProgress(new BootProgressSnapshot(BootStage.DownloadingResources, "Downloading", 0.5f, 1, 2, 100, 200));
+                Assert.AreEqual(BootStage.DownloadingResources, overlay.CurrentSnapshot.Stage);
+                Assert.AreEqual(0.5f, overlay.CurrentSnapshot.Progress01, 0.001f);
+
+                // 可重试错误
+                overlay.OnFailure("network-timeout", () => { });
+                Assert.AreEqual(BootStage.Failed, overlay.CurrentSnapshot.Stage);
+                Assert.IsTrue(overlay.CurrentSnapshot.CanRetry);
+
+                // 不可逆激活失败：retryAction 必须为 null -> CanRetry=false
+                overlay.OnFailure("activation-crash", null);
+                Assert.AreEqual(BootStage.Failed, overlay.CurrentSnapshot.Stage);
+                Assert.IsFalse(overlay.CurrentSnapshot.CanRetry);
+
+                // 就绪后复位错误状态
+                overlay.OnProgress(new BootProgressSnapshot(BootStage.Ready, "Ready", 1f));
+                Assert.AreEqual(BootStage.Ready, overlay.CurrentSnapshot.Stage);
+                Assert.IsFalse(overlay.CurrentSnapshot.CanRetry);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        private sealed class ProbeModule : IFrameworkModule
+        {
+            public string Name => "Probe.CoreHost";
+            public bool IsOptional => false;
+            public bool Installed { get; private set; }
+            public bool Uninstalled { get; private set; }
+
+            public void Install(IFrameworkModuleContext context)
+            {
+                Assert.IsNotNull(context.Bus);
+                Assert.IsNotNull(context.Cartridges);
+                Installed = true;
+            }
+
+            public void Uninstall()
+            {
+                Uninstalled = true;
+            }
+        }
+
+        private sealed class ProbeCartridgeProvider : IGameplayCartridgeProvider
+        {
+            public GameplayCartridgeId Id => new GameplayCartridgeId("ProbeGame");
+
+            public IGameplaySession Create(in GameplaySessionRequest request)
+            {
+                return new ProbeSession(request.SessionId, request.CartridgeId);
+            }
+        }
+
+        private sealed class ProbeSession : IGameplaySession
+        {
+            private readonly GameSessionId _sessionId;
+            private readonly GameplayCartridgeId _cartridgeId;
+            private int _steps;
+
+            public ProbeSession(GameSessionId sessionId, GameplayCartridgeId cartridgeId)
+            {
+                _sessionId = sessionId;
+                _cartridgeId = cartridgeId;
+            }
+
+            public bool IsFinished => _steps > 0;
+
+            public void Step(float deltaSeconds)
+            {
+                _steps++;
+            }
+
+            public GameplayResult CollectResult()
+            {
+                return new GameplayResult(_sessionId, _cartridgeId, isVictory: true, stepCount: _steps);
+            }
+        }
+    }
+}

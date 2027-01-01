@@ -169,6 +169,7 @@ $commonProps
   <ItemGroup>
     <ProjectReference Include="$shimsProj" />
     <ProjectReference Include="$bootProj" />
+    <ProjectReference Include="$bootEditorProj" />
     <ProjectReference Include="$adapterCoreProj" />
     <ProjectReference Include="$adapterProj" />
     <ProjectReference Include="$srcRoot/AIFramework.Contracts/AIFramework.Contracts.csproj" />

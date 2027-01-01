@@ -122,7 +122,7 @@ Tag `unity-stable-baseline`（`3fc6c8d`）保留历史 Windows 热更新对照�
 
 ## 09 真实项目适用性评估
 
-[09A～09D 首轮评估](09_真实项目适用性评估.md) 对照多玩法接入、活动、网络与资源维护记录。已消除最小宿主对示例大厅存档的启动依赖。下一项以首个产品的真实需求验证从启动到退出的完整流程，按实测缺口开启产品触发轨。
+[09A～09D 首轮评估](09_真实项目适用性评估.md) 对照多玩法接入、活动、网络与资源维护记录。随后以独立外部多玩法仓 `GameHub` 为真实接入探针，完成四项底座反哺加固（零 `Contracts` 改动）：`Boot.AOT` 参数化与 `IBootProgressView`/`BootStatusOverlay` 进度重试钩子、拆离 `AIFramework.Adapters.Unity.Core`（含 `AIFrameworkCoreHost`、`OnDemandPackageGate`、`YooAssetSubpackageLoader`）与 `AIFramework.Boot.Editor`（`HotUpdateBuildEngine`，并由框架自身 `HybridClrBootstrap` 自举复用）、以及 `slicetool product-check/product-generate --config` 外部产品守卫。详见 [外部产品接入指南](10_外部产品接入指南.md)。
 
 ## 轨 2：产品触发轨（底座冻结后按需开启）
 

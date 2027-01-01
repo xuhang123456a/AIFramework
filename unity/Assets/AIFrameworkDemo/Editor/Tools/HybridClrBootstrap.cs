@@ -3,8 +3,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
-using System.Text.RegularExpressions;
 using AIFramework.Boot.AOT;
+using AIFramework.Boot.Editor;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEngine;
@@ -70,54 +70,16 @@ namespace AIFramework.Demo.Editor
             Debug.Log("[HybridCLR] 已保存热更程序集配置。生成元数据请使用 Windows64 / Android IL2CPP 母包出包入口。");
         }
 
-        /// <summary>更新 HybridCLR 实际读取的 ProjectSettings 单例。</summary>
+        /// <summary>更新 HybridCLR 实际读取的 ProjectSettings 单例（委托 <see cref="HotUpdateBuildEngine"/>）。</summary>
         public static int ConfigureHotUpdateAssembly()
         {
-            object settings = GetSettings();
-            Type type = settings.GetType();
-            FieldInfo assembliesField = type.GetField("hotUpdateAssemblies")!;
-            var current = (string[]?)assembliesField.GetValue(settings) ?? Array.Empty<string>();
-            if (!MatchesCanonicalOrder(current))
-            {
-                var updated = new string[HotUpdatePackage.HotUpdateAssemblies.Length];
-                Array.Copy(HotUpdatePackage.HotUpdateAssemblies, updated, updated.Length);
-                assembliesField.SetValue(settings, updated);
-                type.GetMethod("Save", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, null);
-            }
-
+            HotUpdateBuildEngine.ConfigureHotUpdateAssemblies(HotUpdatePackage.HotUpdateAssemblies);
             return 0;
-        }
-
-        private static bool MatchesCanonicalOrder(string[] actual)
-        {
-            if (actual.Length != HotUpdatePackage.HotUpdateAssemblies.Length)
-            {
-                return false;
-            }
-
-            for (int i = 0; i < actual.Length; i++)
-            {
-                if (!string.Equals(actual[i], HotUpdatePackage.HotUpdateAssemblies[i], StringComparison.Ordinal))
-                {
-                    return false;
-                }
-            }
-
-            return true;
         }
 
         internal static bool SetBuildEnabled(bool enabled)
         {
-            object settings = GetSettings();
-            Type type = settings.GetType();
-            FieldInfo field = type.GetField("enable")!;
-            bool previous = (bool)field.GetValue(settings)!;
-            if (previous != enabled)
-            {
-                field.SetValue(settings, enabled);
-                type.GetMethod("Save", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, null);
-            }
-            return previous;
+            return HotUpdateBuildEngine.SetHybridClrEnabled(enabled);
         }
 
         // ------------------------------------------------------------------ 平台映射
@@ -125,70 +87,23 @@ namespace AIFramework.Demo.Editor
         /// <summary>把 Unity 构建目标映射为 HotUpdatePackage 协议中的平台标识。</summary>
         public static string ToHotUpdateTarget(BuildTarget target)
         {
-            switch (target)
-            {
-                case BuildTarget.StandaloneWindows64:
-                    return HotUpdateTarget.Windows64;
-                case BuildTarget.Android:
-                    return HotUpdateTarget.AndroidArm64;
-                default:
-                    throw new NotSupportedException("不支持的 HybridCLR 构建目标：" + target + "（仅支持 StandaloneWindows64 与 Android）。");
-            }
+            return HotUpdateBuildEngine.ToHotUpdateTarget(target);
         }
 
         /// <summary>把 Unity 构建目标映射为 PlayerSettings 使用的 NamedBuildTarget。</summary>
         public static NamedBuildTarget ToNamedBuildTarget(BuildTarget target)
         {
-            switch (target)
-            {
-                case BuildTarget.StandaloneWindows64:
-                    return NamedBuildTarget.Standalone;
-                case BuildTarget.Android:
-                    return NamedBuildTarget.Android;
-                default:
-                    throw new NotSupportedException("不支持的 HybridCLR 构建目标：" + target + "（仅支持 StandaloneWindows64 与 Android）。");
-            }
-        }
-
-        private static string GetUnityBuildTargetFlag(BuildTarget target)
-        {
-            switch (target)
-            {
-                case BuildTarget.StandaloneWindows64:
-                    return "Win64";
-                case BuildTarget.Android:
-                    return "Android";
-                default:
-                    return target.ToString();
-            }
+            return HotUpdateBuildEngine.ToNamedBuildTarget(target);
         }
 
         // ------------------------------------------------------------------ 母包前置生成
 
         /// <summary>
         /// 在指定目标上生成 HybridCLR 全部前置产物（编译热更 DLL、生成 AOT 裁剪元数据与补充元数据）。
-        /// <para>
-        /// HybridCLR 的 <c>PrebuildCommand.GenerateAll</c> 固定读取编辑器当前活动平台，因此这里先校验
-        /// <c>EditorUserBuildSettings.activeBuildTarget</c> 与目标一致，不一致直接报错，避免静默产出错误平台的产物。
-        /// </para>
         /// </summary>
         public static void GeneratePlayerFiles(BuildTarget target)
         {
-            ToHotUpdateTarget(target);
-            if (EditorUserBuildSettings.activeBuildTarget != target)
-            {
-                throw new InvalidOperationException(
-                    "HybridCLR 生成要求当前活动构建目标为 " + target
-                    + "（当前为 " + EditorUserBuildSettings.activeBuildTarget
-                    + "）。batchmode 请传 -buildTarget " + GetUnityBuildTargetFlag(target) + "。");
-            }
-
-            if (!IsInstalled() && InstallAndVerify() != 0)
-            {
-                throw new InvalidOperationException("HybridCLR 本地 IL2CPP 安装失败。");
-            }
-
-            InvokeCommand("HybridCLR.Commands.PrebuildCommand", "GenerateAll", Type.EmptyTypes, Array.Empty<object>());
+            HotUpdateBuildEngine.GenerateAll(target);
         }
 
         // ------------------------------------------------------------------ 母包锚点与档案
@@ -505,124 +420,17 @@ namespace AIFramework.Demo.Editor
 
         private static List<HotUpdateAssemblyPayload> ReadHotUpdatePayloads(BuildTarget target)
         {
-            string sourceDir = GetTargetDirectory("GetHotUpdateDllsOutputDirByTarget", target);
-            var payloads = new List<HotUpdateAssemblyPayload>(HotUpdatePackage.HotUpdateAssemblies.Length);
-            for (int i = 0; i < HotUpdatePackage.HotUpdateAssemblies.Length; i++)
-            {
-                string assemblyName = HotUpdatePackage.HotUpdateAssemblies[i];
-                string dllPath = Path.Combine(sourceDir, assemblyName + ".dll");
-                if (!File.Exists(dllPath))
-                {
-                    throw new FileNotFoundException(
-                        "找不到已编译的热更程序集（" + target + "）：" + dllPath + "。请先执行 GeneratePlayerFiles。",
-                        dllPath);
-                }
-
-                payloads.Add(new HotUpdateAssemblyPayload(assemblyName, File.ReadAllBytes(dllPath)));
-            }
-
-            return payloads;
+            return HotUpdateBuildEngine.ReadHotUpdatePayloads(target, HotUpdatePackage.HotUpdateAssemblies);
         }
 
         private static List<AotAssemblyPayload> ReadAotPayloads(BuildTarget target)
         {
-            string aotReferencesPath = GetAotReferencesPath();
-            if (!File.Exists(aotReferencesPath))
-            {
-                throw new FileNotFoundException(
-                    "找不到 HybridCLR 生成的 AOT 引用清单：" + aotReferencesPath + "。请先执行 GeneratePlayerFiles。",
-                    aotReferencesPath);
-            }
-
-            string source = File.ReadAllText(aotReferencesPath);
-            Match list = Regex.Match(source, @"PatchedAOTAssemblyList\s*=\s*new List<string>\s*\{([^}]*)\};");
-            if (!list.Success)
-            {
-                throw new InvalidDataException("无法读取 HybridCLR 生成的 AOT 程序集清单：" + aotReferencesPath);
-            }
-
-            string aotSourceDir = GetTargetDirectory("GetAssembliesPostIl2CppStripDir", target);
-            var aotPayloads = new List<AotAssemblyPayload>();
-            foreach (Match match in Regex.Matches(list.Groups[1].Value, @"""([A-Za-z0-9_.-]+\.dll)"""))
-            {
-                string fileName = match.Groups[1].Value;
-                string dllPath = Path.Combine(aotSourceDir, fileName);
-                if (!File.Exists(dllPath))
-                {
-                    throw new FileNotFoundException(
-                        "找不到裁剪后的 AOT 元数据程序集（" + target + "）：" + dllPath, dllPath);
-                }
-
-                aotPayloads.Add(new AotAssemblyPayload(fileName, File.ReadAllBytes(dllPath)));
-            }
-
-            if (aotPayloads.Count == 0)
-            {
-                throw new InvalidDataException("AOT 程序集清单为空：" + aotReferencesPath);
-            }
-
-            return aotPayloads;
+            return HotUpdateBuildEngine.ReadAotPayloads(target);
         }
 
         private static void VerifyPatchAgainstPlayer(BuildTarget target)
         {
-            string stripped = GetTargetDirectory("GetAssembliesPostIl2CppStripDir", target);
-            if (!File.Exists(Path.Combine(stripped, "mscorlib.dll")))
-            {
-                Debug.LogWarning("[HybridCLR] 未找到 " + target + " 母包裁剪程序集，无法检查补丁兼容性：" + stripped);
-                return;
-            }
-
-            const string typeName = "HybridCLR.HotUpdate.MissingMetadataChecker";
-            Type checkerType = FindType(typeName) ?? throw new TypeLoadException(typeName);
-            // netstandard 是类型转发门面，Unity 裁剪目录只有实际实现程序集。
-            var excluded = new List<string>(HotUpdatePackage.HotUpdateAssemblies) { "netstandard" };
-            object checker = Activator.CreateInstance(checkerType, stripped, excluded)!;
-            var available = new HashSet<string>(StringComparer.Ordinal);
-            foreach (string dll in Directory.GetFiles(stripped, "*.dll"))
-            {
-                ReadMetadataTypes(dll, false, available);
-            }
-            MethodInfo check = checkerType.GetMethod("Check", new[] { typeof(string) })
-                ?? throw new MissingMethodException(typeName, "Check");
-            string source = GetTargetDirectory("GetHotUpdateDllsOutputDirByTarget", target);
-            foreach (string name in HotUpdatePackage.HotUpdateAssemblies)
-            {
-                string path = Path.Combine(source, name + ".dll");
-                ReadMetadataTypes(path, true, available);
-                if (!(bool)check.Invoke(checker, new object[] { path })!)
-                {
-                    throw new InvalidDataException("补丁引用了母包缺失的 AOT 元数据：" + name
-                        + "。请检查 Missing Type/Method/Field 日志，调整补丁或重打母包。");
-                }
-            }
-            Debug.Log("[HybridCLR] " + HotUpdatePackage.HotUpdateAssemblies.Length + " 个热更程序集通过 AOT 元数据检查 target=" + target + "：" + stripped);
-        }
-
-        private static void ReadMetadataTypes(string path, bool references, HashSet<string> available)
-        {
-            Type moduleType = FindType("dnlib.DotNet.ModuleDefMD") ?? throw new TypeLoadException("dnlib.DotNet.ModuleDefMD");
-            Type options = FindType("dnlib.DotNet.ModuleCreationOptions") ?? throw new TypeLoadException("dnlib.DotNet.ModuleCreationOptions");
-            MethodInfo load = moduleType.GetMethod("Load", new[] { typeof(byte[]), options })!;
-            using var module = (IDisposable)load.Invoke(null, new object?[] { File.ReadAllBytes(path), null })!;
-            string method = references ? "GetTypeRefs" : "GetTypes";
-            var types = (System.Collections.IEnumerable)moduleType.GetMethod(method, Type.EmptyTypes)!.Invoke(module, null)!;
-            foreach (object type in types)
-            {
-                string name = type.ToString()!;
-                if (!references)
-                {
-                    available.Add(name);
-                    continue;
-                }
-
-                object? assembly = type.GetType().GetProperty("DefinitionAssembly")!.GetValue(type);
-                if (assembly?.ToString()?.StartsWith("netstandard,", StringComparison.Ordinal) == true
-                    && !available.Contains(name))
-                {
-                    throw new InvalidDataException("Missing Type: " + name + " in " + path);
-                }
-            }
+            HotUpdateBuildEngine.VerifyPatchAotCompatibility(target, HotUpdatePackage.HotUpdateAssemblies);
         }
 
         private static void ResetHotUpdateBytesDirectory(string targetDir)
@@ -641,37 +449,11 @@ namespace AIFramework.Demo.Editor
             return Path.Combine(projectRoot, BuildDirectoryName);
         }
 
-        private static string GetAotReferencesPath()
-        {
-            object settings = GetSettings();
-            string references = (string)settings.GetType().GetField("outputAOTGenericReferenceFile")!.GetValue(settings)!;
-            return Path.Combine(Application.dataPath, references);
-        }
-
-        private static string GetTargetDirectory(string method, BuildTarget target)
-        {
-            return (string)InvokeCommand("HybridCLR.SettingsUtil", method, new[] { typeof(BuildTarget) },
-                new object[] { target })!;
-        }
-
-        private static object GetSettings()
-        {
-            Type settings = FindType("HybridCLR.Settings.HybridCLRSettings")
-                ?? throw new InvalidOperationException("找不到 HybridCLRSettings，请检查 Unity Package Manager。");
-            return settings.GetProperty("instance", BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy)!.GetValue(null)!;
-        }
-
         private static object? InvokeCommand(string type, string method, Type[] signature, object[] arguments)
         {
             var command = FindType(type)?.GetMethod(method, signature)
                 ?? throw new MissingMethodException(type, method);
             return command.Invoke(null, arguments);
-        }
-
-        private static bool IsInstalled()
-        {
-            Type installer = FindType(InstallerTypeName) ?? throw new InvalidOperationException("HybridCLR 安装器未加载。");
-            return (bool)installer.GetMethod("HasInstalledHybridCLR")!.Invoke(Activator.CreateInstance(installer), null)!;
         }
 
         /// <summary>供 batchmode 调用：打印诊断 → 安装（幂等）→ 再自检。返回 0 表示通过。</summary>
