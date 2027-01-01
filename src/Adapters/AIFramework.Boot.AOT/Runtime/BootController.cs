@@ -1,10 +1,13 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 using YooAsset;
+using Debug = UnityEngine.Debug;
 
 namespace AIFramework.Boot.AOT
 {
@@ -34,11 +37,44 @@ namespace AIFramework.Boot.AOT
         [SerializeField] private bool showDefaultOverlay = false;
         [SerializeField] private bool allowInteractiveRetry = false;
 
+        private const int MaxTelemetryHistory = 32;
+        private static readonly object TelemetryLock = new object();
+        private static readonly List<BootTelemetryEvent> RecentTelemetry = new List<BootTelemetryEvent>(MaxTelemetryHistory);
+
         private CancellationTokenSource? _bootCts;
         private IBootProgressView? _progressView;
+        private IBootTelemetrySink? _telemetrySink;
+        private Stopwatch? _bootTimer;
 
         /// <summary>启动阶段与下载进度全局事件（供自定义 AOT 启动界面订阅）。</summary>
         public static event Action<BootProgressSnapshot>? ProgressChanged;
+
+        /// <summary>AOT 启动与热更遥测全局事件（供自定义埋点/崩溃上报桥接）。</summary>
+        public static event Action<BootTelemetryEvent>? TelemetryEmitted;
+
+        /// <summary>获取最近一次冷启动以来的遥测事件快照（最多保留 32 条）。</summary>
+        public static BootTelemetryEvent[] GetRecentTelemetryEvents()
+        {
+            lock (TelemetryLock)
+            {
+                return RecentTelemetry.ToArray();
+            }
+        }
+
+        /// <summary>清空内存中的遥测历史（用于自动化测试隔离）。</summary>
+        public static void ClearTelemetryHistory()
+        {
+            lock (TelemetryLock)
+            {
+                RecentTelemetry.Clear();
+            }
+        }
+
+        /// <summary>显式绑定自定义 AOT 遥测接收器。</summary>
+        public void SetTelemetrySink(IBootTelemetrySink? sink)
+        {
+            _telemetrySink = sink;
+        }
 
         /// <summary>是否启用零依赖内置 AOT 启动进度遮罩（消除冷启黑屏）。</summary>
         public bool ShowDefaultOverlay
@@ -126,6 +162,12 @@ namespace AIFramework.Boot.AOT
             }
 
             EnsureProgressView();
+            EnsureTelemetrySink();
+            _bootTimer = Stopwatch.StartNew();
+            EmitTelemetry(new BootTelemetryEvent(
+                BootTelemetryEventKind.BootStarted,
+                0,
+                string.IsNullOrWhiteSpace(packageName) ? HotUpdatePackage.DefaultPackageName : packageName.Trim()));
             ReportProgress(BootStage.ColdStartGuard, "Preparing startup...", 0.05f);
 
             bool keepAliveForRetry = false;
@@ -259,6 +301,17 @@ namespace AIFramework.Boot.AOT
             // 在 AOT 层显式读取 Application.internetReachability，确保 Unity Android 清单生成器自动声明
             // android.permission.ACCESS_NETWORK_STATE（热更 DLL 内的引用不会被母包构建期扫描到）。
             NetworkReachability reachability = Application.internetReachability;
+            EmitTelemetry(new BootTelemetryEvent(
+                BootTelemetryEventKind.ColdStartDecided,
+                GetElapsedMs(),
+                resolvedPackageName,
+                target: target,
+                motherId: motherId,
+                reason: decision.Reason,
+                detail: "reachability=" + reachability,
+                quarantinedCount: ledger.Quarantined.Count,
+                ledgerCorrupted: loadResult.Corrupted,
+                forcedBuiltin: decision.ForceBuiltinOnly));
             Debug.Log(LogPrefix + "冷启动裁决 reason=" + decision.Reason
                 + ", forceBuiltinOnly=" + decision.ForceBuiltinOnly
                 + ", ledgerChanged=" + decision.LedgerChanged
@@ -287,7 +340,20 @@ namespace AIFramework.Boot.AOT
 
             ReportProgress(BootStage.UpdatingResources, "Checking resources...", 0.2f);
             YooAssetUpdateResult updateResult = await RunYooAssetUpdateAsync(
-                config, resolvedPackageName, isVersionAllowed, decision.Reason, ReportProgress, cancellationToken);
+                config, resolvedPackageName, target, motherId, ledger.Quarantined.Count, loadResult.Corrupted, decision.ForceBuiltinOnly,
+                isVersionAllowed, decision.Reason, ReportProgress, EmitTelemetry, GetElapsedMs, cancellationToken);
+            EmitTelemetry(new BootTelemetryEvent(
+                BootTelemetryEventKind.ResourceUpdateSucceeded,
+                GetElapsedMs(),
+                resolvedPackageName,
+                target: target,
+                motherId: motherId,
+                mode: updateResult.IsRemote ? "Remote" : "Builtin",
+                version: updateResult.PackageVersion,
+                reason: decision.Reason,
+                quarantinedCount: ledger.Quarantined.Count,
+                ledgerCorrupted: loadResult.Corrupted,
+                forcedBuiltin: decision.ForceBuiltinOnly));
 
             ReportProgress(BootStage.VerifyingHotUpdate, "Verifying hot-update modules...", 0.7f);
             var context = new HotUpdateActivationContext
@@ -310,6 +376,19 @@ namespace AIFramework.Boot.AOT
                 OnPreloadFailed = failedIdentity =>
                 {
                     ledger = BootHealthGuard.RecordPreloadFailure(ledger, failedIdentity);
+                    EmitTelemetry(new BootTelemetryEvent(
+                        BootTelemetryEventKind.PreloadFailed,
+                        GetElapsedMs(),
+                        resolvedPackageName,
+                        target: failedIdentity.Target,
+                        motherId: failedIdentity.MotherId,
+                        mode: "Remote",
+                        version: failedIdentity.PackageVersion,
+                        reason: decision.Reason,
+                        detail: "remoteUpdatesDisabled=" + ledger.RemoteUpdatesDisabled,
+                        quarantinedCount: ledger.Quarantined.Count,
+                        ledgerCorrupted: loadResult.Corrupted,
+                        forcedBuiltin: decision.ForceBuiltinOnly));
                     Debug.LogWarning(LogPrefix + "PRELOAD_FAILED version=" + failedIdentity.PackageVersion
                         + " quarantined=" + ledger.Quarantined.Count
                         + ", remoteUpdatesDisabled=" + ledger.RemoteUpdatesDisabled);
@@ -329,6 +408,19 @@ namespace AIFramework.Boot.AOT
                 {
                     ledger = BootHealthGuard.BeginActivation(ledger, identity, attemptId);
                     store.Save(ledger);
+                    EmitTelemetry(new BootTelemetryEvent(
+                        BootTelemetryEventKind.ActivationPending,
+                        GetElapsedMs(),
+                        resolvedPackageName,
+                        target: identity.Target,
+                        motherId: identity.MotherId,
+                        mode: "Remote",
+                        version: identity.PackageVersion,
+                        reason: decision.Reason,
+                        detail: "attemptId=" + attemptId,
+                        quarantinedCount: ledger.Quarantined.Count,
+                        ledgerCorrupted: loadResult.Corrupted,
+                        forcedBuiltin: decision.ForceBuiltinOnly));
                     Debug.Log(LogPrefix + "ACTIVATION_PENDING version=" + identity.PackageVersion
                         + " attemptId=" + attemptId);
                 },
@@ -345,6 +437,27 @@ namespace AIFramework.Boot.AOT
                         }
                     }
 
+                    long elapsedMs = GetElapsedMs();
+                    string modeLabel = isBuiltin ? "Builtin" : "Remote";
+                    EmitTelemetry(new BootTelemetryEvent(
+                        BootTelemetryEventKind.BootSucceeded,
+                        elapsedMs,
+                        resolvedPackageName,
+                        target: identity.Target,
+                        motherId: identity.MotherId,
+                        mode: modeLabel,
+                        version: identity.PackageVersion,
+                        reason: decision.Reason,
+                        detail: "aotDigest=" + aotDigest,
+                        quarantinedCount: ledger.Quarantined.Count,
+                        ledgerCorrupted: loadResult.Corrupted,
+                        forcedBuiltin: decision.ForceBuiltinOnly));
+                    Debug.Log(LogPrefix + "TELEMETRY_SUMMARY status=Succeeded elapsedMs=" + elapsedMs
+                        + " mode=" + modeLabel
+                        + " version=" + identity.PackageVersion
+                        + " reason=" + decision.Reason
+                        + " quarantined=" + ledger.Quarantined.Count
+                        + " events=" + GetRecentTelemetryCount());
                     Debug.Log(LogPrefix + "PROBE_READY target=" + identity.Target
                         + " motherId=" + identity.MotherId
                         + " aotDigest=" + aotDigest
@@ -382,9 +495,16 @@ namespace AIFramework.Boot.AOT
         private static async Task<YooAssetUpdateResult> RunYooAssetUpdateAsync(
             YooAssetBootConfig config,
             string resolvedPackageName,
+            string target,
+            string motherId,
+            int quarantinedCount,
+            bool ledgerCorrupted,
+            bool forcedBuiltin,
             Func<string, bool> isVersionAllowed,
             string coldStartReason,
             Action<BootStage, string, float, int, int, long, long>? reportProgress,
+            Action<BootTelemetryEvent>? emitTelemetry,
+            Func<long> getElapsedMs,
             CancellationToken cancellationToken)
         {
             Action<string> stage = s =>
@@ -416,6 +536,18 @@ namespace AIFramework.Boot.AOT
             }
             catch (QuarantinedPatchException quarantined)
             {
+                emitTelemetry?.Invoke(new BootTelemetryEvent(
+                    BootTelemetryEventKind.QuarantinedSkip,
+                    getElapsedMs(),
+                    resolvedPackageName,
+                    target: target,
+                    motherId: motherId,
+                    mode: "Builtin",
+                    version: quarantined.PackageVersion,
+                    reason: coldStartReason,
+                    quarantinedCount: quarantinedCount,
+                    ledgerCorrupted: ledgerCorrupted,
+                    forcedBuiltin: forcedBuiltin));
                 Debug.LogWarning(LogPrefix + "QUARANTINED_SKIP version=" + quarantined.PackageVersion
                     + " reason=" + coldStartReason);
             }
@@ -429,6 +561,18 @@ namespace AIFramework.Boot.AOT
                         StringComparison.Ordinal);
                 if (!fallbackDistinct)
                 {
+                    emitTelemetry?.Invoke(new BootTelemetryEvent(
+                        BootTelemetryEventKind.ResourceUpdateFallback,
+                        getElapsedMs(),
+                        resolvedPackageName,
+                        target: target,
+                        motherId: motherId,
+                        mode: "Builtin",
+                        reason: "PrimaryFailedNoBackup",
+                        detail: primaryError.Message,
+                        quarantinedCount: quarantinedCount,
+                        ledgerCorrupted: ledgerCorrupted,
+                        forcedBuiltin: forcedBuiltin));
                     Debug.LogWarning(LogPrefix + "主站更新失败（未配置独立备用站），切回内置资源包：" + primaryError.Message);
                 }
                 else
@@ -441,11 +585,35 @@ namespace AIFramework.Boot.AOT
                     }
                     catch (QuarantinedPatchException quarantined)
                     {
+                        emitTelemetry?.Invoke(new BootTelemetryEvent(
+                            BootTelemetryEventKind.QuarantinedSkip,
+                            getElapsedMs(),
+                            resolvedPackageName,
+                            target: target,
+                            motherId: motherId,
+                            mode: "Builtin",
+                            version: quarantined.PackageVersion,
+                            reason: coldStartReason,
+                            quarantinedCount: quarantinedCount,
+                            ledgerCorrupted: ledgerCorrupted,
+                            forcedBuiltin: forcedBuiltin));
                         Debug.LogWarning(LogPrefix + "QUARANTINED_SKIP version=" + quarantined.PackageVersion
                             + " reason=" + coldStartReason);
                     }
                     catch (Exception backupError) when (!(backupError is OperationCanceledException))
                     {
+                        emitTelemetry?.Invoke(new BootTelemetryEvent(
+                            BootTelemetryEventKind.ResourceUpdateFallback,
+                            getElapsedMs(),
+                            resolvedPackageName,
+                            target: target,
+                            motherId: motherId,
+                            mode: "Builtin",
+                            reason: "PrimaryAndBackupFailed",
+                            detail: backupError.Message,
+                            quarantinedCount: quarantinedCount,
+                            ledgerCorrupted: ledgerCorrupted,
+                            forcedBuiltin: forcedBuiltin));
                         Debug.LogWarning(LogPrefix + "备用站更新失败，切回内置资源包：" + backupError.Message);
                     }
                 }
@@ -465,6 +633,16 @@ namespace AIFramework.Boot.AOT
 
         private async Task FailStopAsync(string reason, bool allowRetry = false)
         {
+            long elapsedMs = GetElapsedMs();
+            EmitTelemetry(new BootTelemetryEvent(
+                BootTelemetryEventKind.BootFailed,
+                elapsedMs,
+                string.IsNullOrWhiteSpace(packageName) ? HotUpdatePackage.DefaultPackageName : packageName.Trim(),
+                reason: allowRetry ? "RetryableFailure" : "FatalFailure",
+                detail: reason));
+            Debug.LogError(LogPrefix + "TELEMETRY_SUMMARY status=Failed elapsedMs=" + elapsedMs
+                + " allowRetry=" + allowRetry
+                + " events=" + GetRecentTelemetryCount());
             Debug.LogError(LogPrefix + "BOOT_ABORT " + reason);
             var snapshot = new BootProgressSnapshot(
                 BootStage.Failed,
@@ -543,6 +721,73 @@ namespace AIFramework.Boot.AOT
             {
                 _progressView = gameObject.AddComponent<BootStatusOverlay>();
             }
+        }
+
+        private void EnsureTelemetrySink()
+        {
+            if (_telemetrySink != null)
+            {
+                return;
+            }
+
+            MonoBehaviour[] candidates = GetComponentsInChildren<MonoBehaviour>(true);
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                if (candidates[i] is IBootTelemetrySink found)
+                {
+                    _telemetrySink = found;
+                    return;
+                }
+            }
+        }
+
+        private long GetElapsedMs()
+        {
+            return _bootTimer != null ? _bootTimer.ElapsedMilliseconds : 0L;
+        }
+
+        private static int GetRecentTelemetryCount()
+        {
+            lock (TelemetryLock)
+            {
+                return RecentTelemetry.Count;
+            }
+        }
+
+        public static void PublishTelemetry(in BootTelemetryEvent telemetryEvent, IBootTelemetrySink? sink = null)
+        {
+            lock (TelemetryLock)
+            {
+                if (RecentTelemetry.Count >= MaxTelemetryHistory)
+                {
+                    RecentTelemetry.RemoveAt(0);
+                }
+
+                RecentTelemetry.Add(telemetryEvent);
+            }
+
+            try
+            {
+                sink?.Record(in telemetryEvent);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning(LogPrefix + "IBootTelemetrySink.Record 抛出异常（已吞并避免阻断启动）：" + ex.Message);
+            }
+
+            try
+            {
+                TelemetryEmitted?.Invoke(telemetryEvent);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning(LogPrefix + "TelemetryEmitted 回调抛出异常（已吞并避免阻断启动）：" + ex.Message);
+            }
+        }
+
+        private void EmitTelemetry(BootTelemetryEvent telemetryEvent)
+        {
+            PublishTelemetry(in telemetryEvent, _telemetrySink);
         }
 
         private void ReportProgress(BootStage stage, string statusText, float progress01)

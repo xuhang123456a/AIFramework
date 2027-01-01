@@ -63,6 +63,74 @@ namespace AIFramework.Boot.AOT
         void OnFailure(string errorMessage, Action? retryAction);
     }
 
+    /// <summary>AOT 启动与热更可观测性事件类型（零第三方 SDK 依赖）。</summary>
+    public enum BootTelemetryEventKind
+    {
+        BootStarted = 0,
+        ColdStartDecided = 1,
+        ResourceUpdateSucceeded = 2,
+        ResourceUpdateFallback = 3,
+        QuarantinedSkip = 4,
+        PreloadFailed = 5,
+        ActivationPending = 6,
+        BootSucceeded = 7,
+        BootFailed = 8
+    }
+
+    /// <summary>AOT 启动/热更遥测事件快照（值类型，供外部埋点/Crash 监控桥接）。</summary>
+    public readonly struct BootTelemetryEvent
+    {
+        public BootTelemetryEvent(
+            BootTelemetryEventKind kind,
+            long elapsedMs,
+            string packageName,
+            string target = "",
+            string motherId = "",
+            string mode = "",
+            string version = "",
+            string reason = "",
+            string detail = "",
+            int quarantinedCount = 0,
+            bool ledgerCorrupted = false,
+            bool forcedBuiltin = false)
+        {
+            Kind = kind;
+            ElapsedMs = elapsedMs < 0 ? 0 : elapsedMs;
+            PackageName = packageName ?? string.Empty;
+            Target = target ?? string.Empty;
+            MotherId = motherId ?? string.Empty;
+            Mode = mode ?? string.Empty;
+            Version = version ?? string.Empty;
+            Reason = reason ?? string.Empty;
+            Detail = detail ?? string.Empty;
+            QuarantinedCount = quarantinedCount < 0 ? 0 : quarantinedCount;
+            LedgerCorrupted = ledgerCorrupted;
+            ForcedBuiltin = forcedBuiltin;
+        }
+
+        public BootTelemetryEventKind Kind { get; }
+        public long ElapsedMs { get; }
+        public string PackageName { get; }
+        public string Target { get; }
+        public string MotherId { get; }
+        public string Mode { get; }
+        public string Version { get; }
+        public string Reason { get; }
+        public string Detail { get; }
+        public int QuarantinedCount { get; }
+        public bool LedgerCorrupted { get; }
+        public bool ForcedBuiltin { get; }
+    }
+
+    /// <summary>
+    /// 可插拔的 AOT 启动遥测接收器：产品可在 BootScene 上挂接实现类对接自有埋点或 Crash SDK；
+    /// 同时 <see cref="BootController.GetRecentTelemetryEvents"/> 保留最近启动事件供后续查询。
+    /// </summary>
+    public interface IBootTelemetrySink
+    {
+        void Record(in BootTelemetryEvent telemetryEvent);
+    }
+
     /// <summary>
     /// 零第三方 UI 依赖的内置 AOT 启动进度遮罩（纯 IMGUI，不引入 UGUI/TMP 依赖）。
     /// 适用于冷启动加载 HybridCLR / YooAsset 期间展示阶段、进度条、下载字节及可重试失败提示。

@@ -31,6 +31,63 @@ try
         return 0;
     }
 
+    if (args is ["product-doctor", "--config", var docConfig])
+    {
+        var report = ExternalProductScaffolder.Doctor(docConfig, options);
+        Console.WriteLine($"=== AIFramework 外部产品体检：{report.ProductName} ===");
+        foreach (var item in report.Items)
+        {
+            string tag = item.Severity switch
+            {
+                DoctorSeverity.Pass => "PASS",
+                DoctorSeverity.Warn => "WARN",
+                _ => "FAIL"
+            };
+            Console.WriteLine($"  [{tag}] {item.Name}：{item.Detail}");
+        }
+
+        Console.WriteLine($"汇总：PASS={report.PassCount}, WARN={report.WarnCount}, FAIL={report.FailCount}");
+        return report.Passed ? 0 : 1;
+    }
+
+    if (args.Length >= 1 && args[0] == "product-init")
+    {
+        string? dir = null;
+        string? name = null;
+        string? framework = null;
+        bool force = false;
+        for (int i = 1; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--dir" when i + 1 < args.Length:
+                    dir = args[++i];
+                    break;
+                case "--name" when i + 1 < args.Length:
+                    name = args[++i];
+                    break;
+                case "--framework" when i + 1 < args.Length:
+                    framework = args[++i];
+                    break;
+                case "--force":
+                    force = true;
+                    break;
+                default:
+                    throw new ArgumentException("未知参数：" + args[i] + "。用法：product-init --dir <目录> --name <产品名> [--framework <AIFramework根>] [--force]");
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(dir) || string.IsNullOrWhiteSpace(name))
+        {
+            throw new ArgumentException("用法：product-init --dir <目录> --name <产品名> [--framework <AIFramework根>] [--force]");
+        }
+
+        string resolvedFramework = string.IsNullOrWhiteSpace(framework) ? Directory.GetCurrentDirectory() : framework!;
+        var initResult = ExternalProductScaffolder.Init(dir!, name!, resolvedFramework, options, force);
+        Console.WriteLine($"外部产品 {initResult.ProductName} 脚手架创建完成（{initResult.TargetDirectory}），共生成 {initResult.CreatedFiles.Length} 个文件。");
+        return 0;
+    }
+
     var registrations = Registration.ReadAll(options);
     Registration.Sync(registrations, args is ["generate"]);
     if (args is ["generate"]) return 0;

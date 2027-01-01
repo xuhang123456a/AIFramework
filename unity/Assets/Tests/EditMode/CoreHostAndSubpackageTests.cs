@@ -120,6 +120,66 @@ namespace AIFramework.Tests.EditMode
             }
         }
 
+        [Test]
+        public void BootTelemetry_RecordsBoundedHistoryAndDispatchesEventWithoutThrowing()
+        {
+            BootController.ClearTelemetryHistory();
+            int received = 0;
+            void Handler(BootTelemetryEvent evt)
+            {
+                received++;
+                if (received == 1)
+                {
+                    throw new InvalidOperationException("simulated analytics sink crash");
+                }
+            }
+
+            var sink = new ProbeTelemetrySink();
+            BootController.TelemetryEmitted += Handler;
+            try
+            {
+                for (int i = 0; i < 40; i++)
+                {
+                    var evt = new BootTelemetryEvent(
+                        i == 39 ? BootTelemetryEventKind.BootSucceeded : BootTelemetryEventKind.BootStarted,
+                        elapsedMs: i * 10L,
+                        packageName: "DefaultPackage",
+                        target: "AndroidArm64",
+                        motherId: "mother-1",
+                        mode: "Remote",
+                        version: "0.1." + i);
+                    BootController.PublishTelemetry(in evt, sink);
+                }
+
+                BootTelemetryEvent[] history = BootController.GetRecentTelemetryEvents();
+                Assert.AreEqual(32, history.Length);
+                Assert.AreEqual("0.1.8", history[0].Version);
+                Assert.AreEqual("0.1.39", history[31].Version);
+                Assert.AreEqual(BootTelemetryEventKind.BootSucceeded, history[31].Kind);
+                Assert.AreEqual(40, received);
+                Assert.AreEqual(40, sink.Count);
+            }
+            finally
+            {
+                BootController.TelemetryEmitted -= Handler;
+                BootController.ClearTelemetryHistory();
+            }
+        }
+
+        private sealed class ProbeTelemetrySink : IBootTelemetrySink
+        {
+            public int Count { get; private set; }
+
+            public void Record(in BootTelemetryEvent telemetryEvent)
+            {
+                Count++;
+                if (Count == 1)
+                {
+                    throw new InvalidOperationException("simulated sink failure");
+                }
+            }
+        }
+
         private sealed class ProbeModule : IFrameworkModule
         {
             public string Name => "Probe.CoreHost";

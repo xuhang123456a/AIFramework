@@ -102,6 +102,82 @@ namespace AIFramework.ArchTests
             ExternalProductGuard.Check(repoRoot, cfg, JsonOptions);
         }
 
+        [Fact]
+        public void ProductInit_CreatesValidSkeleton_ThatImmediatelyPassesCheckAndDoctor()
+        {
+            string frameworkRoot = LocateFrameworkRoot();
+            string targetDir = Path.Combine(_root.FullName, "NewCommercialGame");
+
+            ProductInitResult init = ExternalProductScaffolder.Init(
+                targetDir,
+                "StarQuest",
+                frameworkRoot,
+                JsonOptions);
+
+            Assert.Equal("StarQuest", init.ProductName);
+            Assert.True(init.CreatedFiles.Length >= 10);
+
+            string configPath = Path.Combine(targetDir, "aiframework.slices.json");
+            ExternalProductConfig cfg = ExternalProductGuard.LoadConfig(configPath, JsonOptions, out string repoRoot);
+            ExternalCheckReport check = ExternalProductGuard.Check(repoRoot, cfg, JsonOptions);
+            Assert.Equal(new[] { "Sample" }, check.GameplaySlices);
+            Assert.Equal(1, check.RegisteredModules);
+
+            ProductDoctorReport doctor = ExternalProductScaffolder.Doctor(configPath, JsonOptions);
+            Assert.True(doctor.Passed, "Fresh product-init skeleton must pass product-doctor with 0 FAILs.");
+            Assert.Equal(0, doctor.FailCount);
+
+            // Re-running without --force must refuse to overwrite existing files
+            Assert.Throws<IOException>(() =>
+                ExternalProductScaffolder.Init(targetDir, "StarQuest", frameworkRoot, JsonOptions, force: false));
+        }
+
+        [Fact]
+        public void ProductDoctor_FailsOnMissingEditorConfigOrUnwiredAnalyzerCsproj()
+        {
+            string frameworkRoot = LocateFrameworkRoot();
+            string targetDir = Path.Combine(_root.FullName, "BrokenGame");
+            ExternalProductScaffolder.Init(targetDir, "BrokenGame", frameworkRoot, JsonOptions);
+            string configPath = Path.Combine(targetDir, "aiframework.slices.json");
+
+            // Remove .editorconfig -> doctor must FAIL
+            string editorConfig = Path.Combine(targetDir, "unity", ".editorconfig");
+            string savedEditorConfig = File.ReadAllText(editorConfig);
+            File.Delete(editorConfig);
+            ProductDoctorReport report1 = ExternalProductScaffolder.Doctor(configPath, JsonOptions);
+            Assert.False(report1.Passed);
+            Assert.Contains(report1.Items, i => i.Severity == DoctorSeverity.Fail && i.Name.Contains(".editorconfig"));
+            File.WriteAllText(editorConfig, savedEditorConfig);
+
+            // Strip AIFrameworkPureLogic from csproj -> doctor must FAIL
+            string csproj = Path.Combine(targetDir, "src", "BrokenGame.Gameplay.Sample.csproj");
+            string savedCsproj = File.ReadAllText(csproj);
+            File.WriteAllText(csproj, savedCsproj.Replace("<AIFrameworkPureLogic>true</AIFrameworkPureLogic>", ""));
+            ProductDoctorReport report2 = ExternalProductScaffolder.Doctor(configPath, JsonOptions);
+            Assert.False(report2.Passed);
+            Assert.Contains(report2.Items, i => i.Severity == DoctorSeverity.Fail && i.Name.Contains("Analyzer"));
+            File.WriteAllText(csproj, savedCsproj);
+
+            // Restored -> PASS
+            Assert.True(ExternalProductScaffolder.Doctor(configPath, JsonOptions).Passed);
+        }
+
+        private static string LocateFrameworkRoot()
+        {
+            DirectoryInfo? current = new DirectoryInfo(AppContext.BaseDirectory);
+            while (current != null)
+            {
+                if (File.Exists(Path.Combine(current.FullName, "AIFramework.Pure.sln")))
+                {
+                    return current.FullName;
+                }
+
+                current = current.Parent;
+            }
+
+            throw new DirectoryNotFoundException("Could not locate AIFramework.Pure.sln from test base directory.");
+        }
+
         private string CreateValidExternalProduct(bool withModules)
         {
             Write("AGENTS.md", "# Sample\nSee [Alpha](unity/Assets/Gameplay/Alpha/CONTRACT.md).\n");
