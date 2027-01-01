@@ -186,6 +186,9 @@ namespace AIFramework.Boot.AOT
         /// <summary>兼容与可读性保留的 AOT 程序集名清单文件。</summary>
         public const string MetadataList = "AotAssemblies.txt";
 
+        /// <summary>默认热更入口程序集名。</summary>
+        public const string EntryAssemblyName = "AIFramework.Adapters.Unity";
+
         /// <summary>热更入口类全名（位于 <c>AIFramework.Adapters.Unity</c>，由 AOT 反射拉起）。</summary>
         public const string EntryTypeName = "AIFramework.Adapters.Unity.HotUpdateEntry";
 
@@ -193,8 +196,10 @@ namespace AIFramework.Boot.AOT
         public const string EntryMethodName = "StartAsync";
 
         /// <summary>
-        /// 全部热更程序集按拓扑加载顺序排列：
-        /// <c>Contracts</c> → <c>Core / Kernel.Turn / Kernel.Realtime / Features</c> → <c>Adapters.Unity</c>。
+        /// AIFramework 默认热更程序集按拓扑加载顺序排列：
+        /// <c>Contracts</c> → <c>Core / Kernel.Turn / Kernel.Realtime / Features</c> → <c>Adapters.Unity.Core</c> → <c>Adapters.Unity</c>。
+        /// 外部产品可通过 <see cref="WriteMotherAnchor"/> / <see cref="WritePatchBundle"/> 的
+        /// <c>expectedHotUpdateAssemblies</c> 参数声明自有热更程序集拓扑。
         /// </summary>
         public static readonly string[] HotUpdateAssemblies =
         {
@@ -203,14 +208,17 @@ namespace AIFramework.Boot.AOT
             "AIFramework.Kernel.Turn",
             "AIFramework.Kernel.Realtime",
             "AIFramework.Features",
+            "AIFramework.Adapters.Unity.Core",
             "AIFramework.Adapters.Unity"
         };
 
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
 
         /// <summary>
-        /// 写入母包锚点（v2）：全部 AOT 补充元数据（<c>AOT/&lt;name&gt;.bytes</c>）、6 个热更 DLL、
+        /// 写入母包锚点（v2）：全部 AOT 补充元数据（<c>AOT/&lt;name&gt;.bytes</c>）、按拓扑顺序排列的热更 DLL、
         /// <c>hotupdate-manifest.json</c> 与 <c>AotAssemblies.txt</c>。
+        /// <paramref name="expectedHotUpdateAssemblies"/> 为 <c>null</c> 时按 <see cref="HotUpdateAssemblies"/> 校验；
+        /// 外部产品可传入自有有序热更程序集清单。
         /// </summary>
         public static HotUpdateBundleManifest WriteMotherAnchor(
             string destination,
@@ -218,7 +226,8 @@ namespace AIFramework.Boot.AOT
             string version,
             IReadOnlyList<AotAssemblyPayload> aotPayloads,
             IReadOnlyList<HotUpdateAssemblyPayload> hotUpdatePayloads,
-            string? explicitMotherId = null)
+            string? explicitMotherId = null,
+            IReadOnlyList<string>? expectedHotUpdateAssemblies = null)
         {
             if (string.IsNullOrWhiteSpace(destination))
             {
@@ -256,7 +265,8 @@ namespace AIFramework.Boot.AOT
             }
 
             // 先完成全部校验，再落盘，避免半写状态。
-            ValidateCanonicalAssemblyOrder(hotUpdatePayloads.Count, i => hotUpdatePayloads[i].AssemblyName);
+            IReadOnlyList<string> expectedOrder = ResolveExpectedAssemblyOrder(expectedHotUpdateAssemblies);
+            ValidateExpectedAssemblyOrder(expectedOrder, hotUpdatePayloads.Count, i => hotUpdatePayloads[i].AssemblyName);
             var cleanAotPayloads = new List<AotAssemblyPayload>(aotPayloads.Count);
             var seenAotNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < aotPayloads.Count; i++)
@@ -307,7 +317,7 @@ namespace AIFramework.Boot.AOT
         }
 
         /// <summary>
-        /// 写入补丁包（v2）：6 个热更 DLL 与清单；清单的 <c>aotAssemblies</c> 为空数组，
+        /// 写入补丁包（v2）：热更 DLL 与清单；清单的 <c>aotAssemblies</c> 为空数组，
         /// 并绑定目标母包 ID 与 AOT 摘要。
         /// </summary>
         public static HotUpdateBundleManifest WritePatchBundle(
@@ -316,7 +326,8 @@ namespace AIFramework.Boot.AOT
             string motherId,
             string version,
             string aotDigest,
-            IReadOnlyList<HotUpdateAssemblyPayload> hotUpdatePayloads)
+            IReadOnlyList<HotUpdateAssemblyPayload> hotUpdatePayloads,
+            IReadOnlyList<string>? expectedHotUpdateAssemblies = null)
         {
             if (string.IsNullOrWhiteSpace(destination))
             {
@@ -332,7 +343,8 @@ namespace AIFramework.Boot.AOT
                 throw new ArgumentNullException(nameof(hotUpdatePayloads));
             }
 
-            ValidateCanonicalAssemblyOrder(hotUpdatePayloads.Count, i => hotUpdatePayloads[i].AssemblyName);
+            IReadOnlyList<string> expectedOrder = ResolveExpectedAssemblyOrder(expectedHotUpdateAssemblies);
+            ValidateExpectedAssemblyOrder(expectedOrder, hotUpdatePayloads.Count, i => hotUpdatePayloads[i].AssemblyName);
             List<HotUpdateAssemblyEntry> hotEntries = BuildHotUpdateEntries(hotUpdatePayloads);
             string bundleDigest = ComputeBundleDigest(ProtocolVersion, target, motherId, cleanVersion, aotDigest, hotEntries);
 
@@ -545,6 +557,26 @@ namespace AIFramework.Boot.AOT
             {
                 throw new InvalidDataException(
                     "候选补丁版本不匹配：期望 '" + expectedPackageVersion + "'，实际 '" + candidate.Version + "'。");
+            }
+
+            if (candidate.HotUpdateAssemblies.Count != motherAnchor.HotUpdateAssemblies.Count)
+            {
+                throw new InvalidDataException(
+                    "候选补丁热更程序集数量与母包锚点不一致：母包 "
+                    + motherAnchor.HotUpdateAssemblies.Count + "，候选 "
+                    + candidate.HotUpdateAssemblies.Count + "。");
+            }
+
+            for (int i = 0; i < motherAnchor.HotUpdateAssemblies.Count; i++)
+            {
+                string expectedName = motherAnchor.HotUpdateAssemblies[i].Name;
+                string actualName = candidate.HotUpdateAssemblies[i].Name;
+                if (!string.Equals(actualName, expectedName, StringComparison.Ordinal))
+                {
+                    throw new InvalidDataException(
+                        "候选补丁热更程序集拓扑顺序与母包锚点不一致：位置 " + i
+                        + " 期望 '" + expectedName + "'，实际 '" + actualName + "'。");
+                }
             }
         }
 
@@ -932,7 +964,7 @@ namespace AIFramework.Boot.AOT
                 hot.Add(new HotUpdateAssemblyEntry(name, fileName, sha256, byteLength));
             }
 
-            ValidateCanonicalAssemblyOrder(hot.Count, i => hot[i].Name);
+            ValidateHotUpdateAssemblyList(hot.Count, i => hot[i].Name);
 
             string bundleDigest = parser.ReadRequiredString(root, "bundleDigest");
             if (!IsHexDigest(bundleDigest))
@@ -1016,7 +1048,7 @@ namespace AIFramework.Boot.AOT
                 }
             }
 
-            ValidateCanonicalAssemblyOrder(manifest.HotUpdateAssemblies.Count, i =>
+            ValidateHotUpdateAssemblyList(manifest.HotUpdateAssemblies.Count, i =>
             {
                 HotUpdateAssemblyEntry? entry = manifest.HotUpdateAssemblies[i];
                 if (entry == null
@@ -1264,21 +1296,55 @@ namespace AIFramework.Boot.AOT
             }
         }
 
-        private static void ValidateCanonicalAssemblyOrder(int count, Func<int, string> getName)
+        private static IReadOnlyList<string> ResolveExpectedAssemblyOrder(IReadOnlyList<string>? expectedHotUpdateAssemblies)
         {
-            if (count != HotUpdateAssemblies.Length)
+            if (expectedHotUpdateAssemblies == null)
             {
-                throw new InvalidDataException(
-                    "热更程序集数量不匹配：期望 " + HotUpdateAssemblies.Length + "，实际 " + count + "。");
+                return HotUpdateAssemblies;
             }
 
-            for (int i = 0; i < HotUpdateAssemblies.Length; i++)
+            ValidateHotUpdateAssemblyList(expectedHotUpdateAssemblies.Count, i => expectedHotUpdateAssemblies[i]);
+            return expectedHotUpdateAssemblies;
+        }
+
+        private static void ValidateHotUpdateAssemblyList(int count, Func<int, string> getName)
+        {
+            if (count <= 0)
+            {
+                throw new InvalidDataException("热更程序集清单不能为空。");
+            }
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < count; i++)
+            {
+                string name = getName(i);
+                if (IsUnsafeFileName(name) || !IsSafeToken(name))
+                {
+                    throw new InvalidDataException("热更程序集名称无效：" + (name ?? "<null>"));
+                }
+
+                if (!seen.Add(name))
+                {
+                    throw new InvalidDataException("热更程序集清单包含重复项：" + name);
+                }
+            }
+        }
+
+        private static void ValidateExpectedAssemblyOrder(IReadOnlyList<string> expected, int count, Func<int, string> getName)
+        {
+            if (count != expected.Count)
+            {
+                throw new InvalidDataException(
+                    "热更程序集数量不匹配：期望 " + expected.Count + "，实际 " + count + "。");
+            }
+
+            for (int i = 0; i < expected.Count; i++)
             {
                 string actual = getName(i);
-                if (!string.Equals(actual, HotUpdateAssemblies[i], StringComparison.Ordinal))
+                if (!string.Equals(actual, expected[i], StringComparison.Ordinal))
                 {
                     throw new InvalidDataException(
-                        "热更程序集拓扑顺序错误：位置 " + i + " 期望 '" + HotUpdateAssemblies[i] + "'，实际 '" + actual + "'。");
+                        "热更程序集拓扑顺序错误：位置 " + i + " 期望 '" + expected[i] + "'，实际 '" + actual + "'。");
                 }
             }
         }

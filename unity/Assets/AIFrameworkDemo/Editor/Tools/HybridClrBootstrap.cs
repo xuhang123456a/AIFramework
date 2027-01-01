@@ -596,7 +596,7 @@ namespace AIFramework.Demo.Editor
                         + "。请检查 Missing Type/Method/Field 日志，调整补丁或重打母包。");
                 }
             }
-            Debug.Log("[HybridCLR] 6 个热更程序集通过 AOT 元数据检查 target=" + target + "：" + stripped);
+            Debug.Log("[HybridCLR] " + HotUpdatePackage.HotUpdateAssemblies.Length + " 个热更程序集通过 AOT 元数据检查 target=" + target + "：" + stripped);
         }
 
         private static void ReadMetadataTypes(string path, bool references, HashSet<string> available)

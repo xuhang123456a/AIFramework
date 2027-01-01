@@ -66,7 +66,7 @@ namespace AIFramework.Adapters.Unity
         {
         }
 
-        internal UnitySpatialQuery ForScene(PhysicsScene scene) => new UnitySpatialQuery(_buffer.Length, _layerMask, scene);
+        public UnitySpatialQuery ForScene(PhysicsScene scene) => new UnitySpatialQuery(_buffer.Length, _layerMask, scene);
 
         private UnitySpatialQuery(int bufferCapacity, int layerMask, PhysicsScene scene)
         {

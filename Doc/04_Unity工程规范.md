@@ -10,10 +10,10 @@
 | 场景控制器 | 通过 `AIFrameworkApp.EnsureHost()` 借用宿主 | 本场景的会话 `Lease`、UI 绑定、事件订阅、异步任务与场景资源作用域 | 退出/销毁时全部归还，**禁止调用 `host.Dispose()`** |
 | 会话 `Lease` | 由 `Sessions.BeginOwned(...)` 签发 | 本次开局的纯逻辑会话、独立物理/碰撞体映射与回放状态 | 结算用 `Lease.EndAndCollect()`（失败仍有效）；放弃或销毁调用 `Lease.Dispose()`（幂等） |
 | UI 或池化对象 | 借用视图引用与对象池实例 | 本次展示的数据绑定、回调与控件状态 | 归还前取消旧回调、解绑事件并复位可见性与交互状态 |
-| 资源使用方 | 经宿主注入的 `IUnityAssetProvider` / `IAsyncAssetLoader` 获取 | 对应的资产对象、YooAsset 句柄与释放责任 | 无论成功、失败、取消或切场景都须成对 `Release`；[ScopedUnityAssetProvider](../src/Adapters/AIFramework.Adapters.Unity/Runtime/Assets/ScopedUnityAssetProvider.cs) 将每次加载/实例化登记到宿主根级 `AssetScope` 的 `AssetLease`，`ActiveHandleCount` 用于泄漏审计，宿主 `Dispose` 逆序兜底释放尚未归还的句柄 |
+| 资源使用方 | 经宿主注入的 `IUnityAssetProvider` / `IAsyncAssetLoader` 获取 | 对应的资产对象、YooAsset 句柄与释放责任 | 无论成功、失败、取消或切场景都须成对 `Release`；[ScopedUnityAssetProvider](../src/Adapters/AIFramework.Adapters.Unity.Core/Runtime/Assets/ScopedUnityAssetProvider.cs) 将每次加载/实例化登记到宿主根级 `AssetScope` 的 `AssetLease`，`ActiveHandleCount` 用于泄漏审计，宿主 `Dispose` 逆序兜底释放尚未归还的句柄 |
 
 - 跨帧、异步加载、插件回调与场景切换时，必须检查取消令牌、对象存活和结果归属；场景异步回调须捕获开局时的 `Lease` 并核对 `Lease.IsCurrent`，不得重读可能已指向新局的实例字段。短生命周期订阅方必须在销毁时注销自己注册的委托，不得在输入派发中销毁仍参与派发的容器。
-- **资源运行时上下文：** YooAsset 正式包与编辑器预览之间的差异由启动入口创建 [UnityAssetRuntimeContext](../src/Adapters/AIFramework.Adapters.Unity/Runtime/Assets/UnityAssetRuntimeContext.cs) 并通过 [AIFrameworkHostOptions](../src/Adapters/AIFramework.Adapters.Unity/Runtime/AIFrameworkHostOptions.cs) 注入；宿主按不可变 `IUnityAssetRuntimeContext` 创建资源加载器、场景加载器和 `IUnityAssetProvider`。旧 `UnityAssetRuntime` 静态入口已移除，业务场景与切片代码不得恢复静态包选择开关，也不得直接调用旧静态资源方法。
+- **资源运行时上下文：** YooAsset 正式包与编辑器预览之间的差异由启动入口创建 [UnityAssetRuntimeContext](../src/Adapters/AIFramework.Adapters.Unity.Core/Runtime/Assets/UnityAssetRuntimeContext.cs) 并通过 [AIFrameworkHostOptions](../src/Adapters/AIFramework.Adapters.Unity/Runtime/AIFrameworkHostOptions.cs) 注入；宿主按不可变 `IUnityAssetRuntimeContext` 创建资源加载器、场景加载器和 `IUnityAssetProvider`。旧 `UnityAssetRuntime` 静态入口已移除，业务场景与切片代码不得恢复静态包选择开关，也不得直接调用旧静态资源方法。
 
 ## 规则、表现与演示隔离
 

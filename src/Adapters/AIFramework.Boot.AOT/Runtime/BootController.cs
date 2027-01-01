@@ -28,6 +28,9 @@ namespace AIFramework.Boot.AOT
         [SerializeField] private string packageName = HotUpdatePackage.DefaultPackageName;
         [SerializeField] private string hostServerUrl = string.Empty;
         [SerializeField] private string fallbackHostServerUrl = string.Empty;
+        [SerializeField] private string entryAssemblyName = HotUpdatePackage.EntryAssemblyName;
+        [SerializeField] private string entryTypeName = HotUpdatePackage.EntryTypeName;
+        [SerializeField] private string entryMethodName = HotUpdatePackage.EntryMethodName;
 
         private CancellationTokenSource? _bootCts;
 
@@ -36,6 +39,41 @@ namespace AIFramework.Boot.AOT
         {
             get { return nextScene; }
             set { nextScene = string.IsNullOrEmpty(value) ? string.Empty : value; }
+        }
+
+        /// <summary>反射拉起的热更入口程序集名（留空时回退到框架默认 <see cref="HotUpdatePackage.EntryAssemblyName"/>）。</summary>
+        public string EntryAssemblyName
+        {
+            get { return entryAssemblyName; }
+            set { entryAssemblyName = string.IsNullOrWhiteSpace(value) ? HotUpdatePackage.EntryAssemblyName : value.Trim(); }
+        }
+
+        /// <summary>反射拉起的热更入口类全名（留空时回退到框架默认 <see cref="HotUpdatePackage.EntryTypeName"/>）。</summary>
+        public string EntryTypeName
+        {
+            get { return entryTypeName; }
+            set { entryTypeName = string.IsNullOrWhiteSpace(value) ? HotUpdatePackage.EntryTypeName : value.Trim(); }
+        }
+
+        /// <summary>反射拉起的热更入口静态方法名（留空时回退到框架默认 <see cref="HotUpdatePackage.EntryMethodName"/>）。</summary>
+        public string EntryMethodName
+        {
+            get { return entryMethodName; }
+            set { entryMethodName = string.IsNullOrWhiteSpace(value) ? HotUpdatePackage.EntryMethodName : value.Trim(); }
+        }
+
+        /// <summary>YooAsset 资源包名。</summary>
+        public string PackageName
+        {
+            get { return packageName; }
+            set { packageName = string.IsNullOrWhiteSpace(value) ? HotUpdatePackage.DefaultPackageName : value.Trim(); }
+        }
+
+        /// <summary>启动资源运行模式。</summary>
+        public BootPlayMode PlayMode
+        {
+            get { return playMode; }
+            set { playMode = value; }
         }
 
         private async void Start()
@@ -224,6 +262,15 @@ namespace AIFramework.Boot.AOT
                 IsRemoteUpdate = updateResult.IsRemote,
                 RemotePackageVersion = updateResult.PackageVersion,
                 PreloadedMotherAnchor = motherAnchor,
+                EntryAssemblyName = string.IsNullOrWhiteSpace(entryAssemblyName)
+                    ? HotUpdatePackage.EntryAssemblyName
+                    : entryAssemblyName.Trim(),
+                EntryTypeName = string.IsNullOrWhiteSpace(entryTypeName)
+                    ? HotUpdatePackage.EntryTypeName
+                    : entryTypeName.Trim(),
+                EntryMethodName = string.IsNullOrWhiteSpace(entryMethodName)
+                    ? HotUpdatePackage.EntryMethodName
+                    : entryMethodName.Trim(),
                 OnProbe = line => Debug.Log(LogPrefix + line),
                 OnPreloadFailed = failedIdentity =>
                 {

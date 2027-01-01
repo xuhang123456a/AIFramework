@@ -21,11 +21,16 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $bootAotRuntime = Join-Path $repoRoot 'src/Adapters/AIFramework.Boot.AOT/Runtime'
+$adapterCoreRuntime = Join-Path $repoRoot 'src/Adapters/AIFramework.Adapters.Unity.Core/Runtime'
 $adapterRuntime = Join-Path $repoRoot 'src/Adapters/AIFramework.Adapters.Unity/Runtime'
 $shimDir = Join-Path $PSScriptRoot 'shims'
 
 if (-not (Test-Path $bootAotRuntime)) {
     throw "找不到 Boot.AOT 源码目录：$bootAotRuntime"
+}
+
+if (-not (Test-Path $adapterCoreRuntime)) {
+    throw "找不到通用适配层源码目录：$adapterCoreRuntime"
 }
 
 if (-not (Test-Path $adapterRuntime)) {
@@ -43,6 +48,7 @@ try {
     $srcRoot = (Join-Path $repoRoot 'src') -replace '\\', '/'
     $shimGlob = ($shimDir -replace '\\', '/') + '/*.cs'
     $bootGlob = ($bootAotRuntime -replace '\\', '/') + '/**/*.cs'
+    $coreRuntimeGlob = ($adapterCoreRuntime -replace '\\', '/') + '/**/*.cs'
     $runtimeGlob = ($adapterRuntime -replace '\\', '/') + '/**/*.cs'
     $editorRootGlob = ((Join-Path $repoRoot 'unity/Assets') -replace '\\', '/') + '/**/Editor/**/*.cs'
     $installerPath = ((Join-Path $repoRoot 'unity/Assets/Editor/AnalyzerLabelInstaller.cs') -replace '\\', '/')
@@ -50,6 +56,7 @@ try {
     $shimsProj = Join-Path $tempRoot 'UnityShims.csproj'
     $bootProj = Join-Path $tempRoot 'AIFramework.Boot.AOT.csproj'
     $bootIl2CppProj = Join-Path $tempRoot 'AIFramework.Boot.AOT.Il2Cpp.csproj'
+    $adapterCoreProj = Join-Path $tempRoot 'AIFramework.Adapters.Unity.Core.csproj'
     $adapterProj = Join-Path $tempRoot 'AIFramework.Adapters.Unity.csproj'
     $editorProj = Join-Path $tempRoot 'AIFramework.Demo.Editor.csproj'
 
@@ -101,6 +108,20 @@ $commonProps
 </Project>
 "@
 
+    Set-Content -LiteralPath $adapterCoreProj -Encoding utf8NoBOM -Value @"
+<Project Sdk="Microsoft.NET.Sdk">
+$commonProps
+  <ItemGroup>
+    <Compile Include="$coreRuntimeGlob" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="$shimsProj" />
+    <ProjectReference Include="$srcRoot/AIFramework.Contracts/AIFramework.Contracts.csproj" />
+    <ProjectReference Include="$srcRoot/AIFramework.Core/AIFramework.Core.csproj" />
+  </ItemGroup>
+</Project>
+"@
+
     Set-Content -LiteralPath $adapterProj -Encoding utf8NoBOM -Value @"
 <Project Sdk="Microsoft.NET.Sdk">
 $commonProps
@@ -109,6 +130,7 @@ $commonProps
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$shimsProj" />
+    <ProjectReference Include="$adapterCoreProj" />
     <ProjectReference Include="$srcRoot/AIFramework.Contracts/AIFramework.Contracts.csproj" />
     <ProjectReference Include="$srcRoot/AIFramework.Core/AIFramework.Core.csproj" />
     <ProjectReference Include="$srcRoot/AIFramework.Kernel.Turn/AIFramework.Kernel.Turn.csproj" />
@@ -127,6 +149,7 @@ $commonProps
   <ItemGroup>
     <ProjectReference Include="$shimsProj" />
     <ProjectReference Include="$bootProj" />
+    <ProjectReference Include="$adapterCoreProj" />
     <ProjectReference Include="$adapterProj" />
     <ProjectReference Include="$srcRoot/AIFramework.Contracts/AIFramework.Contracts.csproj" />
     <ProjectReference Include="$srcRoot/AIFramework.Core/AIFramework.Core.csproj" />

@@ -1,7 +1,6 @@
 #nullable enable
 using System;
 using AIFramework.Contracts.Input;
-using AIFramework.Adapters.Unity.Battle;
 using UnityEngine;
 
 namespace AIFramework.Adapters.Unity.Inputs
@@ -21,8 +20,8 @@ namespace AIFramework.Adapters.Unity.Inputs
     /// （这是对需求里"一个类 + 两个字段"设计的<b>唯一偏离</b>，原因写在这里，便于一次看懂）：
     /// 场景生成流程末尾会调 <c>SceneVerifier.VerifyAll()</c>，它把<b>所有</b>非值类型、非字符串、
     /// 非数组的序列化引用字段都判成"漏注入"（见 <c>SceneVerifier.VerifySerializedReferences</c>），
-    /// 而 RunnerScene 里不存在 <see cref="PlatformerController"/>、PlatformerScene 里不存在
-    /// <see cref="RunnerController"/>——两个字段必然有一个是 null，场景生成会在校验阶段直接中止。
+    /// 而 RunnerScene 里不存在 <c>PlatformerController</c>、PlatformerScene 里不存在
+    /// <c>RunnerController</c>——两个字段必然有一个是 null，场景生成会在校验阶段直接中止。
     /// 校验器是"漏注入"的核心保护，不在本轮可改范围；因此用"每个子类只声明一个<b>必定被注入</b>的
     /// 按类型引用字段"来同时满足：按类型注入、Inspector 可读、场景校验全绿、不碰 SceneVerifier。
     /// 若将来允许给 SceneVerifier 加"可选引用"白名单，可以合并回单个类，两个字段的语义完全一致。

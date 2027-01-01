@@ -51,6 +51,15 @@ namespace AIFramework.Boot.AOT
         /// <summary>本地调试补丁目录（等价于命令行 <c>-aifw-hot-update-dir</c>）。</summary>
         public string? OverrideDirectory { get; set; }
 
+        /// <summary>热更入口程序集名；留空时使用 <see cref="HotUpdatePackage.EntryAssemblyName"/>。</summary>
+        public string EntryAssemblyName { get; set; } = HotUpdatePackage.EntryAssemblyName;
+
+        /// <summary>热更入口类全名；留空时使用 <see cref="HotUpdatePackage.EntryTypeName"/>。</summary>
+        public string EntryTypeName { get; set; } = HotUpdatePackage.EntryTypeName;
+
+        /// <summary>热更入口静态异步方法名；留空时使用 <see cref="HotUpdatePackage.EntryMethodName"/>。</summary>
+        public string EntryMethodName { get; set; } = HotUpdatePackage.EntryMethodName;
+
         /// <summary>结构化探针日志回显（默认写到 <see cref="Debug.Log"/>）。</summary>
         public Action<string>? OnProbe { get; set; }
 
@@ -278,6 +287,7 @@ namespace AIFramework.Boot.AOT
                 }
 
                 await InvokeHotUpdateEntryAsync(
+                    context,
                     resolvedPackageName,
                     resolvedNextScene,
                     useYooAsset,
@@ -304,6 +314,7 @@ namespace AIFramework.Boot.AOT
             };
 
             await InvokeHotUpdateEntryAsync(
+                context,
                 resolvedPackageName,
                 resolvedNextScene,
                 useYooAsset,
@@ -314,20 +325,31 @@ namespace AIFramework.Boot.AOT
 
 #if ENABLE_IL2CPP && !UNITY_EDITOR
         private static async Task InvokeHotUpdateEntryAsync(
+            HotUpdateActivationContext context,
             string packageName,
             string nextScene,
             bool useYooAsset,
             Action commitHealthy,
             CancellationToken cancellationToken)
         {
-            Assembly adapterAssembly = FindLoadedAssembly("AIFramework.Adapters.Unity")
-                ?? throw new InvalidOperationException("找不到已加载的 AIFramework.Adapters.Unity 程序集。");
+            string assemblyName = string.IsNullOrWhiteSpace(context.EntryAssemblyName)
+                ? HotUpdatePackage.EntryAssemblyName
+                : context.EntryAssemblyName.Trim();
+            string typeName = string.IsNullOrWhiteSpace(context.EntryTypeName)
+                ? HotUpdatePackage.EntryTypeName
+                : context.EntryTypeName.Trim();
+            string methodName = string.IsNullOrWhiteSpace(context.EntryMethodName)
+                ? HotUpdatePackage.EntryMethodName
+                : context.EntryMethodName.Trim();
 
-            Type entryType = adapterAssembly.GetType(HotUpdatePackage.EntryTypeName, throwOnError: true)!;
+            Assembly entryAssembly = FindLoadedAssembly(assemblyName)
+                ?? throw new InvalidOperationException("找不到已加载的热更入口程序集：" + assemblyName + "。");
+
+            Type entryType = entryAssembly.GetType(typeName, throwOnError: true)!;
             MethodInfo startMethod = entryType.GetMethod(
-                HotUpdatePackage.EntryMethodName,
+                methodName,
                 BindingFlags.Public | BindingFlags.Static)
-                ?? throw new MissingMethodException(HotUpdatePackage.EntryTypeName, HotUpdatePackage.EntryMethodName);
+                ?? throw new MissingMethodException(typeName, methodName);
 
             // 参数数量必须为 5：(string packageName, string nextScene, bool useYooAsset, Action? commitHealthy, CancellationToken)
             ParameterInfo[] parameters = startMethod.GetParameters();
@@ -499,20 +521,31 @@ namespace AIFramework.Boot.AOT
         }
 #else
         private static async Task InvokeHotUpdateEntryAsync(
+            HotUpdateActivationContext context,
             string packageName,
             string nextScene,
             bool useYooAsset,
             Action commitHealthy,
             CancellationToken cancellationToken)
         {
-            Assembly adapterAssembly = FindLoadedAssembly("AIFramework.Adapters.Unity")
-                ?? throw new InvalidOperationException("找不到已加载的 AIFramework.Adapters.Unity 程序集。");
+            string assemblyName = string.IsNullOrWhiteSpace(context.EntryAssemblyName)
+                ? HotUpdatePackage.EntryAssemblyName
+                : context.EntryAssemblyName.Trim();
+            string typeName = string.IsNullOrWhiteSpace(context.EntryTypeName)
+                ? HotUpdatePackage.EntryTypeName
+                : context.EntryTypeName.Trim();
+            string methodName = string.IsNullOrWhiteSpace(context.EntryMethodName)
+                ? HotUpdatePackage.EntryMethodName
+                : context.EntryMethodName.Trim();
 
-            Type entryType = adapterAssembly.GetType(HotUpdatePackage.EntryTypeName, throwOnError: true)!;
+            Assembly entryAssembly = FindLoadedAssembly(assemblyName)
+                ?? throw new InvalidOperationException("找不到已加载的热更入口程序集：" + assemblyName + "。");
+
+            Type entryType = entryAssembly.GetType(typeName, throwOnError: true)!;
             MethodInfo startMethod = entryType.GetMethod(
-                HotUpdatePackage.EntryMethodName,
+                methodName,
                 BindingFlags.Public | BindingFlags.Static)
-                ?? throw new MissingMethodException(HotUpdatePackage.EntryTypeName, HotUpdatePackage.EntryMethodName);
+                ?? throw new MissingMethodException(typeName, methodName);
 
             // 参数数量必须为 5：与 ENABLE_IL2CPP 分支保持同一反射契约，避免 Editor 与真机分叉。
             ParameterInfo[] parameters = startMethod.GetParameters();

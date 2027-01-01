@@ -8,7 +8,7 @@ using UnityEngine;
 namespace AIFramework.Adapters.Unity.Assets
 {
     /// <summary>把资源提供器的每次加载/实例化登记到宿主根级 <see cref="AssetScope"/>，计数与回收走单一出口。</summary>
-    internal sealed class ScopedUnityAssetProvider : IUnityAssetProvider
+    public sealed class ScopedUnityAssetProvider : IUnityAssetProvider
     {
         private readonly object _gate = new object();
         private readonly IUnityAssetProvider _inner;

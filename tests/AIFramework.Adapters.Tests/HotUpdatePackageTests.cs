@@ -45,7 +45,7 @@ namespace AIFramework.Adapters.Tests
             Assert.Equal(PackageVersion, written.Version);
             Assert.True(written.IsMotherAnchor);
             Assert.Equal(3, written.AotAssemblies.Count);
-            Assert.Equal(6, written.HotUpdateAssemblies.Count);
+            Assert.Equal(HotUpdatePackage.HotUpdateAssemblies.Length, written.HotUpdateAssemblies.Count);
             Assert.Matches("^mother-androidarm64-[0-9a-f]{12}$", written.MotherId);
             Assert.Equal(HotUpdatePackage.ComputeMotherId(HotUpdateTarget.AndroidArm64, written.AotDigest), written.MotherId);
             Assert.Equal(64, written.AotDigest.Length);
@@ -523,7 +523,7 @@ namespace AIFramework.Adapters.Tests
             LoadedHotUpdateBundle candidate = await HotUpdatePackage.ReadAndVerifyCandidateAsync(
                 mother.Manifest, PatchVersion, patchReader);
             Assert.Equal(PatchVersion, candidate.Manifest.Version);
-            Assert.Equal(7, requests.Count);
+            Assert.Equal(HotUpdatePackage.HotUpdateAssemblies.Length + 1, requests.Count);
             Assert.Equal("HotUpdate/hotupdate-manifest.json", requests[0]);
             AssertAssembliesEqual(patchPayloads, candidate.Assemblies);
             Assert.Empty(candidate.AotPayloads);
@@ -569,6 +569,7 @@ namespace AIFramework.Adapters.Tests
             Assert.Equal("AOT", HotUpdatePackage.AotDirectoryName);
             Assert.Equal("hotupdate-manifest.json", HotUpdatePackage.ManifestFileName);
             Assert.Equal("AotAssemblies.txt", HotUpdatePackage.MetadataList);
+            Assert.Equal("AIFramework.Adapters.Unity", HotUpdatePackage.EntryAssemblyName);
             Assert.Equal("AIFramework.Adapters.Unity.HotUpdateEntry", HotUpdatePackage.EntryTypeName);
             Assert.Equal("StartAsync", HotUpdatePackage.EntryMethodName);
             Assert.Equal(
@@ -579,6 +580,7 @@ namespace AIFramework.Adapters.Tests
                     "AIFramework.Kernel.Turn",
                     "AIFramework.Kernel.Realtime",
                     "AIFramework.Features",
+                    "AIFramework.Adapters.Unity.Core",
                     "AIFramework.Adapters.Unity"
                 },
                 HotUpdatePackage.HotUpdateAssemblies);
@@ -591,6 +593,107 @@ namespace AIFramework.Adapters.Tests
             Assert.False(HotUpdateTarget.IsSupported(null));
             Assert.Equal("mscorlib.dll.bytes", HotUpdatePackage.GetAotFileName("mscorlib.dll"));
             Assert.Equal("AIFramework.Core.dll.bytes", HotUpdatePackage.GetAssemblyFileName("AIFramework.Core"));
+        }
+
+        [Fact]
+        public async Task ExternalProductCustomAssemblies_RoundTripsAndRejectsMismatchedCandidate()
+        {
+            string[] productAssemblies =
+            {
+                "AIFramework.Contracts",
+                "AIFramework.Core",
+                "GameHub.Product.Abstractions",
+                "GameHub.Gameplay.Mahjong",
+                "GameHub.Composition"
+            };
+
+            HotUpdateAssemblyPayload[] motherPayloads = productAssemblies
+                .Select((name, idx) => new HotUpdateAssemblyPayload(name, new byte[] { (byte)(idx + 10), 0x42, 0x99 }))
+                .ToArray();
+            HotUpdateAssemblyPayload[] patchPayloads = productAssemblies
+                .Select((name, idx) => new HotUpdateAssemblyPayload(name, new byte[] { (byte)(idx + 20), 0x43, 0x88 }))
+                .ToArray();
+
+            HotUpdateBundleManifest mother = HotUpdatePackage.WriteMotherAnchor(
+                _motherDir,
+                HotUpdateTarget.AndroidArm64,
+                PackageVersion,
+                BuildAotPayloads(),
+                motherPayloads,
+                expectedHotUpdateAssemblies: productAssemblies);
+
+            Assert.Equal(productAssemblies, mother.HotUpdateAssemblies.Select(x => x.Name).ToArray());
+
+            LoadedHotUpdateBundle readMother = HotUpdatePackage.ReadBundle(_motherDir, readAotPayloads: true);
+            AssertAssembliesEqual(motherPayloads, readMother.Assemblies);
+
+            HotUpdateBundleManifest patch = HotUpdatePackage.WritePatchBundle(
+                _patchDir,
+                HotUpdateTarget.AndroidArm64,
+                mother.MotherId,
+                PatchVersion,
+                mother.AotDigest,
+                patchPayloads,
+                expectedHotUpdateAssemblies: productAssemblies);
+
+            HotUpdatePackage.ValidateCandidateAgainstMother(mother, patch, PatchVersion);
+
+            LoadedHotUpdateBundle verifiedCandidate = await HotUpdatePackage.ReadAndVerifyCandidateAsync(
+                mother,
+                PatchVersion,
+                (rel, _) => Task.FromResult(ReadUnderRoot(_patchDir, rel)));
+            AssertAssembliesEqual(patchPayloads, verifiedCandidate.Assemblies);
+
+            // 补丁缺少程序集或顺序改变必须被母包锚点拒绝
+            string[] reordered = productAssemblies.Reverse().ToArray();
+            HotUpdateAssemblyPayload[] reorderedPayloads = reordered
+                .Select((name, idx) => new HotUpdateAssemblyPayload(name, new byte[] { (byte)(idx + 30), 0x44 }))
+                .ToArray();
+            HotUpdateBundleManifest reorderedPatch = HotUpdatePackage.WritePatchBundle(
+                Path.Combine(_root.FullName, "patch-reordered"),
+                HotUpdateTarget.AndroidArm64,
+                mother.MotherId,
+                PatchVersion,
+                mother.AotDigest,
+                reorderedPayloads,
+                expectedHotUpdateAssemblies: reordered);
+            Assert.Throws<InvalidDataException>(() =>
+                HotUpdatePackage.ValidateCandidateAgainstMother(mother, reorderedPatch, PatchVersion));
+
+            string[] subset = productAssemblies.Take(productAssemblies.Length - 1).ToArray();
+            HotUpdateAssemblyPayload[] subsetPayloads = subset
+                .Select((name, idx) => new HotUpdateAssemblyPayload(name, new byte[] { (byte)(idx + 40), 0x45 }))
+                .ToArray();
+            HotUpdateBundleManifest subsetPatch = HotUpdatePackage.WritePatchBundle(
+                Path.Combine(_root.FullName, "patch-subset"),
+                HotUpdateTarget.AndroidArm64,
+                mother.MotherId,
+                PatchVersion,
+                mother.AotDigest,
+                subsetPayloads,
+                expectedHotUpdateAssemblies: subset);
+            Assert.Throws<InvalidDataException>(() =>
+                HotUpdatePackage.ValidateCandidateAgainstMother(mother, subsetPatch, PatchVersion));
+
+            // 非法自定义列表（空或重复）必须拒绝
+            Assert.Throws<InvalidDataException>(() => HotUpdatePackage.WriteMotherAnchor(
+                Path.Combine(_root.FullName, "empty-custom"),
+                HotUpdateTarget.AndroidArm64,
+                PackageVersion,
+                BuildAotPayloads(),
+                Array.Empty<HotUpdateAssemblyPayload>(),
+                expectedHotUpdateAssemblies: Array.Empty<string>()));
+            Assert.Throws<InvalidDataException>(() => HotUpdatePackage.WriteMotherAnchor(
+                Path.Combine(_root.FullName, "dup-custom"),
+                HotUpdateTarget.AndroidArm64,
+                PackageVersion,
+                BuildAotPayloads(),
+                new[]
+                {
+                    new HotUpdateAssemblyPayload("GameHub.A", new byte[] { 1 }),
+                    new HotUpdateAssemblyPayload("GameHub.A", new byte[] { 2 })
+                },
+                expectedHotUpdateAssemblies: new[] { "GameHub.A", "GameHub.A" }));
         }
 
         public void Dispose()

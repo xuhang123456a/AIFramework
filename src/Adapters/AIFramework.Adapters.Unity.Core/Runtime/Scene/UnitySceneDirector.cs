@@ -18,8 +18,8 @@ namespace AIFramework.Adapters.Unity.Scene
     /// <list type="bullet">
     /// <item>本类<b>不持有宿主</b>（<c>AIFrameworkUnityHost</c>）、<b>不注册总线</b>、不引用任何切片；
     /// 它只负责切换场景。</item>
-    /// <item>跨场景宿主由常驻容器 <see cref="AIFrameworkApp"/>（<c>DontDestroyOnLoad</c>）统一持有与释放；
-    /// 各场景控制器在 <c>Awake</c> 里通过 <see cref="AIFrameworkApp.EnsureHost"/> 借用宿主，
+    /// <item>跨场景宿主由常驻容器 <c>AIFrameworkApp</c>（<c>DontDestroyOnLoad</c>）统一持有与释放；
+    /// 各场景控制器在 <c>Awake</c> 里通过 <c>AIFrameworkApp.EnsureHost</c> 借用宿主，
     /// 在 <c>OnDestroy</c> 里只清理本场景的局内会话与 UI 绑定，严禁销毁共享宿主。</item>
     /// </list>
     /// </para>

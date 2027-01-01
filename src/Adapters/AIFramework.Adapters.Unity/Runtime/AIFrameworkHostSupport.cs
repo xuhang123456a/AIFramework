@@ -1,8 +1,6 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
-using System.Threading;
-using System.Threading.Tasks;
 using AIFramework.Contracts.Ports;
 using AIFramework.Features.DailySignIn;
 
@@ -80,101 +78,6 @@ namespace AIFramework.Adapters.Unity
             {
                 handler(dayIndexOrSlotIndex);
             }
-        }
-    }
-
-    /// <summary>
-    /// StreamingAssets 子表加载器：把表名映射成 <c>&lt;relativeDirectory&gt;/&lt;tableName&gt;.bin</c> 再交给资源端口。
-    /// <para>
-    /// <b>缺表返回 <c>null</c> 而不是抛异常</b>：这是 <see cref="IBinaryTableLoader"/> 的契约——
-    /// 缺表由切片显式判定失败（签到切片会抛 <c>InvalidOperationException</c>），
-    /// 适配层既不能替它决定"用空表继续"，也不能自己造一张假表。
-    /// </para>
-    /// </summary>
-    internal sealed class UnityStreamingAssetsTableLoader : IBinaryTableLoader, IAsyncBinaryTableLoader
-    {
-        /// <summary>子表文件后缀（约定 <c>.bin</c>，与 Luban cs-bin 导出一致）。</summary>
-        private const string TableFileExtension = ".bin";
-
-        /// <summary>资源端口。</summary>
-        private readonly IAssetLoader _assets;
-        private readonly IAsyncAssetLoader? _asyncAssets;
-
-        /// <summary>子目录前缀（不含首尾斜杠）；空串表示直接放在 StreamingAssets 根。</summary>
-        private readonly string _relativeDirectory;
-
-        /// <summary>注入资源端口与子目录。</summary>
-        /// <param name="assets">资源端口。</param>
-        /// <param name="relativeDirectory">子目录，可为空串。</param>
-        /// <exception cref="ArgumentNullException"><paramref name="assets"/> 为 <c>null</c>。</exception>
-        public UnityStreamingAssetsTableLoader(IAssetLoader assets, string relativeDirectory)
-            : this(assets, assets as IAsyncAssetLoader, relativeDirectory)
-        {
-        }
-
-        /// <summary>注入同步与异步资源端口与子目录。</summary>
-        public UnityStreamingAssetsTableLoader(
-            IAssetLoader assets,
-            IAsyncAssetLoader? asyncAssets,
-            string relativeDirectory)
-        {
-            if (assets == null)
-            {
-                throw new ArgumentNullException(nameof(assets));
-            }
-
-            _assets = assets;
-            _asyncAssets = asyncAssets ?? (assets as IAsyncAssetLoader);
-            _relativeDirectory = relativeDirectory ?? string.Empty;
-        }
-
-        /// <inheritdoc />
-        public byte[]? Load(string tableName)
-        {
-            if (tableName == null)
-            {
-                throw new ArgumentNullException(nameof(tableName));
-            }
-
-            string fileName = tableName + TableFileExtension;
-            string key = _relativeDirectory.Length == 0
-                ? fileName
-                : _relativeDirectory + "/" + fileName;
-
-            if (!_assets.Exists(key))
-            {
-                return null;
-            }
-
-            return _assets.LoadBytes(key);
-        }
-
-        /// <inheritdoc />
-        public async Task<byte[]?> LoadAsync(string tableName, CancellationToken cancellationToken = default)
-        {
-            if (tableName == null)
-            {
-                throw new ArgumentNullException(nameof(tableName));
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-
-            if (_asyncAssets == null)
-            {
-                return Load(tableName);
-            }
-
-            string fileName = tableName + TableFileExtension;
-            string key = _relativeDirectory.Length == 0
-                ? fileName
-                : _relativeDirectory + "/" + fileName;
-
-            if (!await _asyncAssets.ExistsAsync(key, cancellationToken).ConfigureAwait(false))
-            {
-                return null;
-            }
-
-            return await _asyncAssets.LoadBytesAsync(key, cancellationToken).ConfigureAwait(false);
         }
     }
 }

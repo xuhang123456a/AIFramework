@@ -136,12 +136,31 @@ namespace AIFramework.ArchTests
         }
 
         [Fact]
+        public void AdaptersUnityCoreAsmdef_MustReferenceOnlyContractsCoreAndYooAsset()
+        {
+            string repoRoot = FindRepoRoot();
+            string path = Path.Combine(repoRoot, "src", "Adapters", "AIFramework.Adapters.Unity.Core", "AIFramework.Adapters.Unity.Core.asmdef");
+            string[] references = ReadAsmdefReferences(path);
+            Array.Sort(references, StringComparer.Ordinal);
+
+            string[] expected =
+            {
+                "AIFramework.Contracts",
+                "AIFramework.Core",
+                "YooAsset"
+            };
+
+            Assert.Equal(expected, references);
+        }
+
+        [Fact]
         public void AdaptersUnityAsmdef_MustReferenceYooAssetAndNotHybridClr()
         {
             string repoRoot = FindRepoRoot();
             string path = Path.Combine(repoRoot, "src", "Adapters", "AIFramework.Adapters.Unity", "AIFramework.Adapters.Unity.asmdef");
             string[] references = ReadAsmdefReferences(path);
 
+            Assert.Contains("AIFramework.Adapters.Unity.Core", references);
             Assert.Contains("YooAsset", references);
             Assert.DoesNotContain("HybridCLR.Runtime", references);
             Assert.DoesNotContain("AIFramework.Boot.AOT", references);
@@ -199,14 +218,17 @@ namespace AIFramework.ArchTests
         public void UnityRuntime_MustNotCallLegacyUnityAssetRuntimeStaticMethods()
         {
             string root = FindRepoRoot();
-            string runtimeDirectory = Path.Combine(
-                root,
-                "src",
-                "Adapters",
-                "AIFramework.Adapters.Unity",
-                "Runtime");
-            string[] files = Directory.GetFiles(runtimeDirectory, "*.cs", SearchOption.AllDirectories);
-            Array.Sort(files, StringComparer.Ordinal);
+            string[] runtimeDirectories =
+            {
+                Path.Combine(root, "src", "Adapters", "AIFramework.Adapters.Unity.Core", "Runtime"),
+                Path.Combine(root, "src", "Adapters", "AIFramework.Adapters.Unity", "Runtime")
+            };
+            var files = new List<string>();
+            foreach (string dir in runtimeDirectories)
+            {
+                files.AddRange(Directory.GetFiles(dir, "*.cs", SearchOption.AllDirectories));
+            }
+            files.Sort(StringComparer.Ordinal);
             var forbiddenMethods = new HashSet<string>(StringComparer.Ordinal)
             {
                 "UseYooAsset",
@@ -237,7 +259,7 @@ namespace AIFramework.ArchTests
         }
 
         [Fact]
-        public void HybridClrSettings_MustDeclareAllSixHotUpdateAssembliesInOrder()
+        public void HybridClrSettings_MustDeclareAllHotUpdateAssembliesInOrder()
         {
             string repoRoot = FindRepoRoot();
             string path = Path.Combine(repoRoot, "unity", "ProjectSettings", "HybridCLRSettings.asset");
@@ -259,6 +281,7 @@ namespace AIFramework.ArchTests
                 "AIFramework.Kernel.Turn",
                 "AIFramework.Kernel.Realtime",
                 "AIFramework.Features",
+                "AIFramework.Adapters.Unity.Core",
                 "AIFramework.Adapters.Unity"
             };
 
