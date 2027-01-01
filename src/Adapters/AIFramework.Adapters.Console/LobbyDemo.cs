@@ -69,7 +69,7 @@ namespace AIFramework.Adapters.Console
             var shop = new ShopHandler(_bus, _tables);
             shop.Register(_bus);
 
-            var quest = new QuestHandler(_bus, _tables);
+            var quest = new QuestHandler(_bus, _tables, _inventory);
             quest.Register(_bus);
 
             var mail = new MailHandler(_bus, _time, _tables);

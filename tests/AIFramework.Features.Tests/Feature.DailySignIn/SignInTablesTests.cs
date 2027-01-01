@@ -30,7 +30,7 @@ namespace AIFramework.Features.Tests.DailySignIn
             InvalidOperationException fromHandler = Assert.Throws<InvalidOperationException>(
                 () =>
                 {
-                    new SignInHandler(new RecordingBus(), new FakeTimeProvider(StartUtc), loader, new SignInTransactionStub());
+                    new SignInHandler(new RecordingBus(), new FakeTimeProvider(StartUtc), loader, new ImmediateInventoryTransaction());
                 });
             Assert.Contains(FakeTableLoader.SignInRewardTableName, fromHandler.Message);
 
@@ -57,7 +57,7 @@ namespace AIFramework.Features.Tests.DailySignIn
             InvalidDataException fromHandler = Assert.Throws<InvalidDataException>(
                 () =>
                 {
-                    new SignInHandler(new RecordingBus(), new FakeTimeProvider(StartUtc), loader, new SignInTransactionStub());
+                    new SignInHandler(new RecordingBus(), new FakeTimeProvider(StartUtc), loader, new ImmediateInventoryTransaction());
                 });
             Assert.Contains("长度", fromHandler.Message);
         }
@@ -80,7 +80,7 @@ namespace AIFramework.Features.Tests.DailySignIn
             Assert.Throws<InvalidDataException>(
                 () =>
                 {
-                    new SignInHandler(new RecordingBus(), new FakeTimeProvider(StartUtc), loader, new SignInTransactionStub());
+                    new SignInHandler(new RecordingBus(), new FakeTimeProvider(StartUtc), loader, new ImmediateInventoryTransaction());
                 });
         }
 

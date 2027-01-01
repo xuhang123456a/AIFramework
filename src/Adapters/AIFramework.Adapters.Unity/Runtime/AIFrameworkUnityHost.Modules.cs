@@ -265,7 +265,7 @@ namespace AIFramework.Adapters.Unity
         {
             _modules.Register(new OptionalFeatureModule<QuestHandler>(
                 "Feature.Quest",
-                ctx => { var h = new QuestHandler(ctx.Bus, ctx.Tables); h.Register(ctx.Bus); return h; },
+                ctx => { var h = new QuestHandler(ctx.Bus, ctx.Tables, _inventory); h.Register(ctx.Bus); return h; },
                 h => _quests = h,
                 _ => _quests = null));
         }

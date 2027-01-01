@@ -29,6 +29,8 @@ namespace AIFramework.Features.Quest
         public const int MaxTrackedSessionIds = 1024;
 
         private readonly ICqeBus _bus;
+        private readonly IInventoryTransaction _transaction;
+        private readonly bool[] _claiming;
         private readonly QuestTables _tables;
         private readonly QuestState[] _states;
         private readonly HashSet<ulong> _consumedSessionIds = new HashSet<ulong>();
@@ -38,7 +40,7 @@ namespace AIFramework.Features.Quest
         /// <exception cref="ArgumentNullException"><paramref name="bus"/> 或 <paramref name="loader"/> 为 <c>null</c>。</exception>
         /// <exception cref="InvalidOperationException">任务子表缺失。</exception>
         /// <exception cref="System.IO.InvalidDataException">任务子表数据非法。</exception>
-        public QuestHandler(ICqeBus bus, IBinaryTableLoader loader)
+        public QuestHandler(ICqeBus bus, IBinaryTableLoader loader, IInventoryTransaction transaction)
         {
             if (bus == null)
             {
@@ -51,7 +53,9 @@ namespace AIFramework.Features.Quest
             }
 
             _bus = bus;
+            _transaction = transaction ?? throw new ArgumentNullException(nameof(transaction));
             _tables = new QuestTables(loader);
+            _claiming = new bool[_tables.Count];
 
             QuestState[] states = new QuestState[_tables.Count];
             for (int i = 0; i < states.Length; i++)
@@ -143,15 +147,36 @@ namespace AIFramework.Features.Quest
             }
 
             QuestDef def = _tables.Get(index);
-            if (state.Progress < def.TargetCount)
+            if (_claiming[index] || state.Progress < def.TargetCount)
             {
                 return;
             }
 
-            _bus.Send(new GrantItemCommand(def.RewardItemId, def.RewardCount, ClaimRewardReasonTagId));
-            _bus.Publish(new QuestClaimedEvent(def.QuestId, def.RewardItemId, def.RewardCount));
-            _bus.Send(new RedDotDeltaCommand(RedDotNodeIds.Quest, -1));
-            state.Claimed = true;
+            _claiming[index] = true;
+            try
+            {
+                _transaction.Execute(OperationId.None,
+                    () => _bus.Send(new GrantItemCommand(def.RewardItemId, def.RewardCount, ClaimRewardReasonTagId)),
+                    () => CommitClaim(state, def));
+            }
+            finally
+            {
+                _claiming[index] = false;
+            }
+        }
+
+        private void CommitClaim(QuestState state, QuestDef def)
+        {
+            // 背包已提交，通知失败不能重新开放领取。
+            try
+            {
+                _bus.Publish(new QuestClaimedEvent(def.QuestId, def.RewardItemId, def.RewardCount));
+            }
+            finally
+            {
+                try { _bus.Send(new RedDotDeltaCommand(RedDotNodeIds.Quest, -1)); }
+                finally { state.Claimed = true; }
+            }
         }
 
         /// <summary>按 questId 升序返回全部任务的展示快照（含未完成 / 已领取）。</summary>

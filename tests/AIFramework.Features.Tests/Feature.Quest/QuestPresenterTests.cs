@@ -6,6 +6,7 @@ using AIFramework.Contracts.Meta;
 using AIFramework.Contracts.Ports;
 using AIFramework.Core.Cqe;
 using AIFramework.Features.Quest;
+using AIFramework.Features.Tests.Fakes;
 using Xunit;
 
 namespace AIFramework.Features.Tests.Quest
@@ -461,7 +462,7 @@ namespace AIFramework.Features.Tests.Quest
                 bus.RegisterCommandHandler<RedDotDeltaCommand>(new CommandSpy<RedDotDeltaCommand>(messages));
                 bus.Subscribe<QuestClaimedEvent>(new EventSpy<QuestClaimedEvent>(messages));
 
-                QuestHandler handler = new QuestHandler(bus, loader);
+                QuestHandler handler = new QuestHandler(bus, loader, new ImmediateInventoryTransaction());
                 handler.Register(bus);
 
                 FakeQuestView view = new FakeQuestView();

@@ -204,6 +204,34 @@ namespace AIFramework.Tests.EditMode
         }
 
         [Test]
+        public void Quest_RejectedGrantKeepsClaimAndRedDotUntilSuccessfulRetry()
+        {
+            using AIFrameworkUnityHost host = CreateHost();
+            QuestViewData First() => host.Bus.Query<QuestListQueryRequest, QuestListSnapshot>(
+                new QuestListQueryRequest()).Quests[0];
+            int Badges() => host.Bus.Query<RedDotQueryRequest, RedDotSnapshot>(
+                new RedDotQueryRequest(RedDotNodeIds.Quest)).Count;
+            var quest = First();
+            for (int i = 0; i < quest.TargetCount; i++)
+                host.PublishGameFinished(GameSessionId.None, GameplayCartridgeId.Turn, 1, true);
+            int before = Badges();
+            Assert.Greater(before, 0);
+            int item = quest.RewardItemId;
+            host.Bus.Send(new GrantItemCommand(item, int.MaxValue - host.Inventory.GetCount(item), 1));
+            var claim = new ClaimQuestRewardCommand(quest.QuestId);
+            host.Bus.Send(claim);
+            Assert.IsFalse(First().Claimed);
+            Assert.AreEqual(before, Badges());
+
+            host.Bus.Send(new ConsumeItemCommand(item, quest.RewardCount, 1));
+            host.Bus.Send(claim);
+            host.Bus.Send(claim);
+            Assert.IsTrue(First().Claimed);
+            Assert.AreEqual(before - 1, Badges());
+            Assert.AreEqual(int.MaxValue, host.Inventory.GetCount(item));
+        }
+
+        [Test]
         public void Quest_Progresses_FromGameFinishedEvent()
         {
             using AIFrameworkUnityHost host = CreateHost();

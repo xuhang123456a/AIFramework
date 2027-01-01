@@ -4,16 +4,6 @@ using AIFramework.Features.DailySignIn;
 
 namespace AIFramework.Features.Tests.Fakes
 {
-    internal sealed class SignInTransactionStub : IInventoryTransaction
-    {
-        public bool Execute(OperationId operationId, Action commands, Action committed)
-        {
-            commands();
-            committed();
-            return true;
-        }
-    }
-
     /// <summary>
     /// 签到切片的一次性装配：真实 <see cref="SignInHandler"/> / <see cref="SignInPresenter"/>
     /// + 真实 <c>CqeBus</c>（经 <see cref="RecordingBus"/> 记录）+ 全部桩端口。
@@ -77,7 +67,7 @@ namespace AIFramework.Features.Tests.Fakes
             bus.RegisterCommandHandler<ConsumeItemCommand>(new NoOpCommandHandler<ConsumeItemCommand>());
             bus.RegisterQueryHandler<InventoryQueryRequest, InventorySnapshot>(inventory);
 
-            SignInHandler handler = new SignInHandler(bus, time, loader, new SignInTransactionStub());
+            SignInHandler handler = new SignInHandler(bus, time, loader, new ImmediateInventoryTransaction());
             handler.Register(bus);
             SignInPresenter presenter = new SignInPresenter(handler, view);
 

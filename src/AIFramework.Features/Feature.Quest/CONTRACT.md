@@ -12,7 +12,7 @@
 * **只读查询（Out）**：`IQuestListQuery`，请求体 `QuestListQueryRequest`（空结构体）
 * **发出指令（Out）**：`GrantItemCommand(rewardItemId, rewardCount, 6201)`、`RedDotDeltaCommand(RedDotNodeIds.Quest, ±1)`
 * **广播事件（Out）**：`QuestProgressedEvent`（进度真变化）、`QuestClaimedEvent`（发奖后）
-* **端口依赖（In）**：`ICqeBus`（构造注入，发送侧）、`IBinaryTableLoader`（加载本切片子表）
+* **端口依赖（In）**：`ICqeBus`（构造注入，发送侧）、`IBinaryTableLoader`（加载本切片子表）、`IInventoryTransaction`（与总线共用同一背包）
 
 ## 3. 独立子表（Config）
 
@@ -26,6 +26,7 @@
 
 1. `GameFinishedEvent` 的有效 `SessionId` 在有界 FIFO 窗口（最近 1024 局）内已消费时直接忽略；首次或 `GameSessionId.None` → **所有未领取任务**进度 +1，封顶 `targetCount`。进度真变化时先 `Publish(QuestProgressedEvent)`、再 `Send(RedDotDeltaCommand(+1))`。
 2. `ClaimQuestRewardCommand` 合法路径顺序固定：`GrantItemCommand` → `QuestClaimedEvent` → `RedDotDeltaCommand(-1)` → `Claimed = true`。
+   同一任务派发期间不接受重复领取。背包拒绝时不广播、不减红点、仍可重试。提交后即使通知抛错也尝试扣减红点并落领取位。使用 `OperationId.None`，不保证跨重启防重。
 3. 未知 questId / 未完成（`progress < target`）/ 已领取 → **静默拒绝**：不发任何指令、不发事件、状态不变（命令通道不抛异常）。
 4. `GetState(questId)` 未知 ID → `ArgumentOutOfRangeException`：那是调用方编程错误，不是业务拒绝。
 5. 查询按 `questId` 升序返回全量任务（含未完成、已领取）；已领取任务不再推进进度。

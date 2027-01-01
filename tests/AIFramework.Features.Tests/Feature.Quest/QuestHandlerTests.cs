@@ -7,6 +7,7 @@ using AIFramework.Contracts.Meta;
 using AIFramework.Contracts.Ports;
 using AIFramework.Core.Cqe;
 using AIFramework.Features.Quest;
+using AIFramework.Features.Tests.Fakes;
 using Xunit;
 
 namespace AIFramework.Features.Tests.Quest
@@ -135,6 +136,41 @@ namespace AIFramework.Features.Tests.Quest
             Assert.Single(harness.MessagesOf<RedDotDeltaCommand>());
             Assert.False(harness.Handler.GetState(6101).Claimed);
             Assert.Equal(1, harness.Handler.GetState(6101).Progress);
+        }
+
+        private sealed class ClaimListener : IEventHandler<QuestClaimedEvent>
+        {
+            private readonly Action _callback;
+            private bool _called;
+            public ClaimListener(Action callback) => _callback = callback;
+            public void Handle(in QuestClaimedEvent evt)
+            {
+                if (_called) return;
+                _called = true;
+                _callback();
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ClaimNotification_ReentryOrFaultCannotPayTwice(bool fail)
+        {
+            var harness = QuestHarness.Create(QuestTableStub.WithRows(new QuestRowSpec(6201, 1, 4010, 7)));
+            harness.FinishGame();
+            harness.Bus.Subscribe(new ClaimListener(() =>
+            {
+                if (fail) throw new InvalidOperationException("listener");
+                harness.Claim(6201);
+            }));
+
+            if (fail) Assert.Throws<InvalidOperationException>(() => harness.Claim(6201));
+            else harness.Claim(6201);
+            harness.Claim(6201);
+            Assert.Single(harness.MessagesOf<GrantItemCommand>());
+            Assert.Single(harness.MessagesOf<QuestClaimedEvent>());
+            Assert.Equal(2, harness.MessagesOf<RedDotDeltaCommand>().Count);
+            Assert.True(harness.Handler.GetState(6201).Claimed);
         }
 
         [Fact]
@@ -272,7 +308,7 @@ namespace AIFramework.Features.Tests.Quest
         public void MissingTable_ThrowsInvalidOperationException()
         {
             InvalidOperationException exception = Assert.Throws<InvalidOperationException>(
-                () => new QuestHandler(new CqeBus(), QuestTableStub.WithoutTable()));
+                () => new QuestHandler(new CqeBus(), QuestTableStub.WithoutTable(), new ImmediateInventoryTransaction()));
 
             Assert.Contains("TbQuest", exception.Message, StringComparison.Ordinal);
         }
@@ -512,7 +548,7 @@ namespace AIFramework.Features.Tests.Quest
                 bus.Subscribe<QuestProgressedEvent>(new EventSpy<QuestProgressedEvent>(messages));
                 bus.Subscribe<QuestClaimedEvent>(new EventSpy<QuestClaimedEvent>(messages));
 
-                QuestHandler handler = new QuestHandler(bus, loader);
+                QuestHandler handler = new QuestHandler(bus, loader, new ImmediateInventoryTransaction());
                 handler.Register(bus);
                 return new QuestHarness(bus, messages, handler);
             }
