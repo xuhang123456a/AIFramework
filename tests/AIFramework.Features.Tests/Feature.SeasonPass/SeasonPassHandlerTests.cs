@@ -212,6 +212,85 @@ namespace AIFramework.Features.Tests.SeasonPass
             Assert.Equal(4, harness.LevelUpCount());
         }
 
+        private sealed class RewardCallback : AIFramework.Contracts.Cqe.IEventHandler<SeasonRewardClaimedEvent>
+        {
+            private readonly Action _onFirst;
+            private bool _called;
+            public RewardCallback(Action onFirst) => _onFirst = onFirst;
+            public void Handle(in SeasonRewardClaimedEvent evt)
+            {
+                if (_called) return;
+                _called = true;
+                _onFirst();
+            }
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ClaimCallback_RejectsSameTrackButAllowsOtherTrack(bool paid)
+        {
+            var harness = SeasonPassHarness.Create(SeasonPassTableStub.WithStandardRows());
+            harness.UnlockPaid();
+            harness.Bus.Subscribe(new RewardCallback(() =>
+            {
+                var during = harness.Query();
+                Assert.Equal(1, during.ClaimableCount);
+                Assert.False(during.Items[0].FreeClaimed);
+                Assert.False(during.Items[0].PaidClaimed);
+                harness.Claim(1, paid);
+                harness.Claim(1, !paid);
+            }));
+            harness.Claim(1, paid);
+            Assert.Equal(2, harness.MessagesOf<GrantItemCommand>().Count);
+            var events = harness.MessagesOf<SeasonRewardClaimedEvent>();
+            Assert.Equal(2, events.Count);
+            Assert.Equal(paid, events[0].PaidTrack);
+            Assert.Equal(!paid, events[1].PaidTrack);
+            Assert.Equal(0, harness.Query().ClaimableCount);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ClaimCallback_ThrowingAfterGrantCannotDuplicateReward(bool paid)
+        {
+            var harness = SeasonPassHarness.Create(SeasonPassTableStub.WithStandardRows());
+            harness.UnlockPaid();
+            harness.Bus.Subscribe(new RewardCallback(() => throw new InvalidOperationException("listener")));
+            Assert.Throws<InvalidOperationException>(() => harness.Claim(1, paid));
+            harness.Claim(1, paid);
+            Assert.Single(harness.MessagesOf<GrantItemCommand>());
+            Assert.Equal(1, harness.Query().ClaimableCount);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void MissingGrantHandler_RestoresClaimabilityAndAllowsRetry(bool paid)
+        {
+            var bus = new CqeBus();
+            var now = SeasonPassHarness.DefaultNow;
+            var handler = new SeasonPassHandler(bus, new FakeTimeProvider(now),
+                SeasonPassTableStub.WithStandardRows(), SeasonPassHarness.ToUnixSeconds(now.AddDays(1)));
+            handler.Register(bus);
+            bus.Send(new UnlockPaidTrackCommand());
+            int notifications = 0;
+            bus.Subscribe(new RewardCallback(() => notifications++));
+            var claim = new ClaimSeasonRewardCommand(1, paid);
+            Assert.Throws<InvalidOperationException>(() => bus.Send(claim));
+            Assert.Equal(0, notifications);
+            Assert.Equal(2, handler.Handle(new SeasonPassQueryRequest()).ClaimableCount);
+
+            bus.RegisterCommandHandler(new SeasonPassCommandSpy<GrantItemCommand>(new SeasonPassMessageRecorder()));
+            bus.Send(claim);
+            var state = handler.Handle(new SeasonPassQueryRequest());
+            Assert.Equal(1, notifications);
+            Assert.Equal(1, state.ClaimableCount);
+            Assert.Equal(paid, state.Items[0].PaidClaimed);
+            Assert.Equal(!paid, state.Items[0].FreeClaimed);
+        }
+
         [Fact]
         public void ClaimFree_UnlockedLevel_GrantsItemThenPublishesClaimedEvent()
         {

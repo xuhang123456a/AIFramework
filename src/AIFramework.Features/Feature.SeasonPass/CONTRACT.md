@@ -31,6 +31,7 @@
 * 领取拒绝条件（全部静默：不发指令、不广播、不改状态）：等级越界、等级未到达、重复领取、
   付费轨未解锁、该级无付费奖励、赛季已过期。命令无返回值，拒绝原因由快照字段自解释。
 * 成功领取顺序固定：先 `GrantItemCommand`，再广播 `SeasonRewardClaimedEvent`，最后落领取位。
+  派发期间仅锁定当前等级的当前轨道，从可领数中扣除，领取位仍为未领。发奖指令正常返回后，通知异常也不重发。指令抛错则恢复可领。
 * 付费轨解锁只认 `UnlockPaidTrackCommand`（由 IAP 适配层发出），重复调用幂等、不广播事件。
 * 过期判定：注入 `ITimeProvider` + 构造参数 `seasonEndUnixSeconds`，`now >= end` 即过期，
   过期后 `RemainingSeconds = 0`、`ClaimableCount = 0`、所有领取被拒；经验累计不因过期停止（过期只冻结领取）。

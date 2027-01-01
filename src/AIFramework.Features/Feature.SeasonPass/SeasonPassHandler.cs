@@ -14,7 +14,7 @@ namespace AIFramework.Features.SeasonPass
     /// 不碰背包、不碰红点树、不碰 UI、不落存档。
     /// </para>
     /// <para>
-    /// 内存策略：经验/等级用 3 个标量，领取位用与子表同长的两个 <c>bool[]</c>；
+    /// 内存策略：经验/等级用 3 个标量，领取位用与子表同长的两个 <c>ClaimState[]</c>；
     /// 查询时才分配一份 <see cref="SeasonPassSnapshot"/>，内部不缓存快照。
     /// </para>
     /// <para>
@@ -40,10 +40,12 @@ namespace AIFramework.Features.SeasonPass
         private readonly long _seasonEndUnixSeconds;
 
         /// <summary>与子表行对齐的免费轨领取位。</summary>
-        private readonly bool[] _freeClaimed;
+        private readonly ClaimState[] _freeClaimed;
+
+        private enum ClaimState : byte { Available, Dispatching, Claimed }
 
         /// <summary>与子表行对齐的付费轨领取位。</summary>
-        private readonly bool[] _paidClaimed;
+        private readonly ClaimState[] _paidClaimed;
 
         /// <summary>赛季累计经验（饱和累加，满级后继续累加）。</summary>
         private int _currentXp;
@@ -84,8 +86,8 @@ namespace AIFramework.Features.SeasonPass
             _time = time;
             _tables = new SeasonPassTables(loader);
             _seasonEndUnixSeconds = seasonEndUnixSeconds;
-            _freeClaimed = new bool[_tables.Count];
-            _paidClaimed = new bool[_tables.Count];
+            _freeClaimed = new ClaimState[_tables.Count];
+            _paidClaimed = new ClaimState[_tables.Count];
         }
 
         /// <summary>
@@ -160,33 +162,26 @@ namespace AIFramework.Features.SeasonPass
             int index = command.Level - 1;
             SeasonPassDef def = _tables.Get(index);
 
-            if (!command.PaidTrack)
+            bool paid = command.PaidTrack;
+            if (paid && (!_paidUnlocked || def.PaidItemId == 0)) return;
+
+            ClaimState[] track = paid ? _paidClaimed : _freeClaimed;
+            if (track[index] != ClaimState.Available) return;
+
+            int itemId = paid ? def.PaidItemId : def.FreeItemId;
+            int count = paid ? def.PaidCount : def.FreeCount;
+            track[index] = ClaimState.Dispatching;
+            bool dispatched = false;
+            try
             {
-                if (_freeClaimed[index])
-                {
-                    return;
-                }
-
-                _bus.Send(new GrantItemCommand(def.FreeItemId, def.FreeCount, ClaimReasonTagId));
-                _bus.Publish(new SeasonRewardClaimedEvent(command.Level, false, def.FreeItemId, def.FreeCount));
-                _freeClaimed[index] = true;
-                return;
+                _bus.Send(new GrantItemCommand(itemId, count, ClaimReasonTagId));
+                dispatched = true;
+                _bus.Publish(new SeasonRewardClaimedEvent(command.Level, paid, itemId, count));
             }
-
-            if (!_paidUnlocked || _paidClaimed[index])
+            finally
             {
-                return;
+                track[index] = dispatched ? ClaimState.Claimed : ClaimState.Available;
             }
-
-            if (def.PaidItemId == 0)
-            {
-                // 该等级没有付费奖励：不是错误，只是无奖可领（配置允许付费列整对为 0）。
-                return;
-            }
-
-            _bus.Send(new GrantItemCommand(def.PaidItemId, def.PaidCount, ClaimReasonTagId));
-            _bus.Publish(new SeasonRewardClaimedEvent(command.Level, true, def.PaidItemId, def.PaidCount));
-            _paidClaimed[index] = true;
         }
 
         /// <summary>解锁付费轨；重复调用幂等（不广播事件、不改其它状态）。</summary>
@@ -223,8 +218,8 @@ namespace AIFramework.Features.SeasonPass
                     def.FreeCount,
                     def.PaidItemId,
                     def.PaidCount,
-                    _freeClaimed[i],
-                    _paidClaimed[i],
+                    _freeClaimed[i] == ClaimState.Claimed,
+                    _paidClaimed[i] == ClaimState.Claimed,
                     i < level);
             }
 
@@ -263,12 +258,12 @@ namespace AIFramework.Features.SeasonPass
             int count = 0;
             for (int i = 0; i < level; i++)
             {
-                if (!_freeClaimed[i])
+                if (_freeClaimed[i] == ClaimState.Available)
                 {
                     count++;
                 }
 
-                if (_paidUnlocked && !_paidClaimed[i] && _tables.Get(i).PaidItemId > 0)
+                if (_paidUnlocked && _paidClaimed[i] == ClaimState.Available && _tables.Get(i).PaidItemId > 0)
                 {
                     count++;
                 }
