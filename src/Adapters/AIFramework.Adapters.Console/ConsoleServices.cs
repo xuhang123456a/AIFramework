@@ -387,64 +387,6 @@ namespace AIFramework.Adapters.Console
             analytics.Track(new AnalyticsEvent(AnalyticsEventIds.BattleEnd, 1f, 12.5f, 0f, "Arena"));
             analytics.Flush();
             writer.WriteLine("[Track] 接受=" + analytics.AcceptedCount + " 丢弃=" + analytics.DroppedCount);
-            var iapLedger = new IapPurchaseLedger(new AcceptAllReceiptValidator());
-            var iap = new ConsoleIapService(iapLedger);
-            IapPurchaseResult goldPurchase = iap.Purchase(ConsoleIapService.ProductGold60);
-            IapPurchaseResult goldRepeat = iap.Purchase(ConsoleIapService.ProductGold60);
-            IapPurchaseResult noAds = iap.Purchase(ConsoleIapService.ProductNoAds);
-            IapPurchaseResult noAdsRepeat = iap.Purchase(ConsoleIapService.ProductNoAds);
-            writer.WriteLine(
-                "[Iap] 金币=" + goldPurchase.State + " 再买金币=" + goldRepeat.State
-                + " 去广告=" + noAds.State + " 重复购买=" + noAdsRepeat.State
-                + " 恢复=" + iap.RestorePurchases().Length + " 台账=" + iapLedger.RecordCount);
-
-            var leaderboard = new ConsoleLeaderboardService(capacity: 4);
-            leaderboard.Submit(new LeaderboardEntry(1, 1200, 10));
-            leaderboard.Submit(new LeaderboardEntry(2, 3400, 11));
-            leaderboard.Submit(new LeaderboardEntry(3, 800, 12));
-            LeaderboardSnapshot top = leaderboard.QueryTop(2, playerId: 1);
-            writer.WriteLine(
-                "[Leaderboard] 第一=" + top.Top[0].PlayerId + "(" + top.Top[0].Score + ")"
-                + " 第二=" + top.Top[1].PlayerId + "(" + top.Top[1].Score + ")"
-                + " 自己名次=" + top.OwnRank + " 总数=" + top.TotalEntries);
-
-            var adTime = new SystemTimeProvider();
-            var adScheduler = new AdShowScheduler(adTime);
-            var ads = new ConsoleAdService(adScheduler, adTime);
-            AdShowResult adCompleted = ads.Show(new AdShowRequest(AdPlacement.RewardedVideo, 1));
-            AdShowResult adCooling = ads.Show(new AdShowRequest(AdPlacement.RewardedVideo, 1));
-            ads.SetNextCompletion(false);
-            AdShowResult adSkipped = ads.Show(new AdShowRequest(AdPlacement.RewardedVideo, 2));
-            writer.WriteLine(
-                "[Ad] 完播=" + adCompleted.State + "(奖=" + adCompleted.IsRewarded + ")"
-                + " 冷却=" + adCooling.State
-                + " 跳过=" + adSkipped.State + "(奖=" + adSkipped.IsRewarded + ")"
-                + " 剩余=" + adScheduler.RemainingRewardedToday
-                + " 事件=" + JoinEvents(ads.DrainLog()));
-
-            var ledger = new MatchValidationLedger();
-            var normal = new MatchSummary(
-                kernelType: 2, levelId: 1, randomSeed: 20261120, frameCount: 600, stateFingerprint: 0x5EEDL, score: 1200);
-            ValidationResponse accepted = ledger.Validate(in normal);
-            ValidationResponse duplicate = ledger.Validate(in normal);
-            var absurd = new MatchSummary(
-                kernelType: 2, levelId: 1, randomSeed: 20261120, frameCount: 600, stateFingerprint: 0x5EEEL, score: 6001);
-            ValidationResponse rejected = ledger.Validate(in absurd);
-
-            writer.WriteLine(
-                "[Validate] 正常=" + accepted.Result + "(分=" + accepted.ServerScore + ")"
-                + " 重复=" + duplicate.Result + "(" + duplicate.Reason + ")"
-                + " 离谱分数=" + rejected.Result + "(" + rejected.Reason + ")"
-                + " 已登记=" + ledger.Count + "/" + ledger.Capacity);
-        }
-
-        /// <summary>自检用"收据恒真"校验器：只验证链路，不冒充真实验签。</summary>
-        private sealed class AcceptAllReceiptValidator : IReceiptValidator
-        {
-            public bool Validate(string productId, string receipt)
-            {
-                return !string.IsNullOrEmpty(productId) && !string.IsNullOrEmpty(receipt);
-            }
         }
 
         /// <summary>格式化音量（固定两位小数、固定不变文化，保证 CI 输出可比对）。</summary>

@@ -32,35 +32,8 @@ namespace AIFramework.Adapters.Unity
         /// <summary>资源运行上下文；为 <c>null</c> 时使用编辑器预览上下文。</summary>
         public IUnityAssetRuntimeContext? AssetRuntimeContext { get; set; }
 
-        /// <summary>可选的 IAP 服务；为 <c>null</c> 时不装配。</summary>
-        public UnityIapService? Iap { get; set; }
-
-        /// <summary>可选的广告服务；为 <c>null</c> 时不装配。</summary>
-        public UnityAdService? Ads { get; set; }
-
-        /// <summary>可选账号会话；为 <c>null</c> 时不装配。</summary>
-        public AccountSessionManager? Account { get; set; }
-
-        /// <summary>可选社交服务；为 <c>null</c> 时不装配。</summary>
-        public UnitySocialService? Social { get; set; }
-
-        /// <summary>可选好友服务；为 <c>null</c> 时不装配。</summary>
-        public FriendService? Friends { get; set; }
-
-        /// <summary>可选推送服务；为 <c>null</c> 时不装配。</summary>
-        public UnityPushService? Push { get; set; }
-
-        /// <summary>可选推送排期器；为 <c>null</c> 时不装配。</summary>
-        public PushScheduler? PushScheduler { get; set; }
-
         /// <summary>可选错误上报器；为 <c>null</c> 时不装配。</summary>
         public ErrorReportAggregator? ErrorReporter { get; set; }
-
-        /// <summary>可选排行榜服务；为 <c>null</c> 时不装配。</summary>
-        public UnityLeaderboardService? Leaderboard { get; set; }
-
-        /// <summary>可选云存档服务；为 <c>null</c> 时不装配。</summary>
-        public UnityCloudSaveService? CloudSave { get; set; }
 
         /// <summary>可选关联上下文；为 <c>null</c> 时宿主创建默认确定性 <see cref="CorrelationContext"/>。</summary>
         public ICorrelationContext? Correlation { get; set; }
@@ -70,6 +43,5 @@ namespace AIFramework.Adapters.Unity
 
         /// <summary>可选最小通用 HTTP 传输端口；未配置时为 <c>null</c>，由项目或测试显式装配。</summary>
         public IHttpTransport? Http { get; set; }
-
     }
 }

@@ -47,15 +47,6 @@ namespace AIFramework.Tests.EditMode
             Assert.IsTrue(host.IsInitialized, "最小宿主应完成装配。");
             Assert.AreEqual(0, host.Modules.InstalledCount, "通用宿主不得自动安装任何模块。");
             Assert.AreEqual(0, host.Cartridges.RegisteredIds.Count, "通用宿主不得自动注册任何卡带。");
-            Assert.IsNull(host.Account, "Account Mock 默认应为 null。");
-            Assert.IsNull(host.Iap, "Iap Mock 默认应为 null。");
-            Assert.IsNull(host.Social, "Social Mock 默认应为 null。");
-            Assert.IsNull(host.Friends, "Friends Mock 默认应为 null。");
-            Assert.IsNull(host.Push, "Push Mock 默认应为 null。");
-            Assert.IsNull(host.PushScheduler, "PushScheduler Mock 默认应为 null。");
-            Assert.IsNull(host.CloudSave, "CloudSave Mock 默认应为 null。");
-            Assert.IsNull(host.Leaderboard, "Leaderboard Mock 默认应为 null。");
-            Assert.IsNull(host.Ads, "Ads 端口默认应为 null。");
             Assert.IsNull(host.ErrorReporter, "ErrorReporter 默认应为 null。");
             Assert.IsFalse(host.SignInAvailable, "Demo 签到切片不应被装配。");
             Assert.IsFalse(host.GachaAvailable, "Demo 抽卡切片不应被装配。");
@@ -134,12 +125,6 @@ namespace AIFramework.Tests.EditMode
             Assert.IsTrue(host.Cartridges.IsRegistered(GameplayCartridgeId.Turn));
             Assert.IsTrue(host.Cartridges.IsRegistered(GameplayCartridgeId.Realtime));
             Assert.IsTrue(host.Cartridges.IsRegistered(GameplayCartridgeId.MineSweeper));
-            Assert.IsNotNull(host.Account);
-            Assert.IsNotNull(host.Iap);
-            Assert.IsNotNull(host.Social);
-            Assert.IsNotNull(host.Push);
-            Assert.IsNotNull(host.CloudSave);
-            Assert.IsNotNull(host.Leaderboard);
             Assert.IsNotNull(host.ErrorReporter);
         }
 

@@ -36,11 +36,7 @@ namespace AIFramework.Tests.EditMode
                 Assert.IsTrue(demoHost.IsInitialized);
                 Assert.AreEqual(3, demoHost.Cartridges.RegisteredIds.Count, "EnsureHost 默认应装 Demo 卡带。");
                 Assert.IsTrue(demoHost.SignInAvailable, "Demo 宿主应装配签到切片。");
-                Assert.IsNotNull(demoHost.Account);
-                Assert.IsNotNull(demoHost.Iap);
-                Assert.IsNotNull(demoHost.Social);
-                Assert.IsNotNull(demoHost.Push);
-                Assert.IsNotNull(demoHost.CloudSave);
+                Assert.IsNotNull(demoHost.ErrorReporter);
                 Assert.AreSame(demoHost, AIFrameworkApp.CurrentHost);
 
                 // 已启动 Demo 宿主后，请求冲突的 minimal 模式或不同资源后端必须显式拒绝，不得静默丢弃。
@@ -83,11 +79,7 @@ namespace AIFramework.Tests.EditMode
                 Assert.IsTrue(minimal.IsInitialized);
                 Assert.AreEqual(0, minimal.Modules.InstalledCount);
                 Assert.AreEqual(0, minimal.Cartridges.RegisteredIds.Count);
-                Assert.IsNull(minimal.Account);
-                Assert.IsNull(minimal.Iap);
-                Assert.IsNull(minimal.Social);
-                Assert.IsNull(minimal.Push);
-                Assert.IsNull(minimal.CloudSave);
+                Assert.IsNull(minimal.ErrorReporter);
 
                 // 直接销毁后，托管宿主的作用域也必须已释放。
                 AIFrameworkApp.ShutdownForTests();

@@ -522,7 +522,7 @@ namespace AIFramework.Adapters.Tests.E2e
 
                 Assert.True(report.Passed, report.ToReportLine());
                 Assert.Equal(0, report.FailedCount);
-                Assert.Equal(8, report.Results.Length);
+                Assert.Equal(5, report.Results.Length);
 
                 for (int i = 0; i < report.Results.Length; i++)
                 {
@@ -531,9 +531,8 @@ namespace AIFramework.Adapters.Tests.E2e
                     Assert.True(result.Passed, result.StepName + " → " + result.Message);
                 }
 
-                // 三笔真实到账都落在同一个背包账本上：购买 60 + 结算战利品 1 + 对账补发 60。
-                Assert.Equal(121, fixture.Inventory.GetCount(ConsoleIapService.GoldItemId));
-                Assert.Equal(1, fixture.Inventory.GetCount(ConsoleIapService.NoAdsItemId));
+                // 两笔真实到账都落在同一个背包账本上：命令发放 60 + 结算战利品 1。
+                Assert.Equal(61, fixture.Inventory.GetCount(ConsoleE2eScenarios.GoldItemId));
             }
         }
 
@@ -564,38 +563,30 @@ namespace AIFramework.Adapters.Tests.E2e
             {
                 string line = fixture.Run().ToReportLine();
 
-                Assert.StartsWith("[E2E] 场景=console-main-flow 步骤=8 通过=8 失败=0 耗时=", line);
+                Assert.StartsWith("[E2E] 场景=console-main-flow 步骤=5 通过=5 失败=0 耗时=", line);
                 Assert.EndsWith("ms 结论=通过", line);
             }
         }
 
         [Fact]
-        public void MainFlow_MissingGrantHandler_FailsAtPurchaseAndAbortsRest()
+        public void MainFlow_MissingGrantHandler_FailsAtGrantAndAbortsRest()
         {
-            // 负向验收：总线没注册 GrantItemCommand 处理器（装配遗漏）时，端到端场景必须红灯。
-            // 这条用例就是"绿灯可信"的证明——冒烟不会因为链路断了而假装通过。
             using (var fixture = new MainFlowFixture(registerGrantHandler: false))
             {
                 E2eReport report = fixture.Run();
 
                 Assert.False(report.Passed);
+                Assert.True(report.Results[0].Executed);
+                Assert.False(report.Results[0].Passed);
 
-                // 登录不依赖总线，仍然通过。
-                Assert.True(report.Results[0].Passed);
-
-                // 购买动作执行了但没到账：失败于断言，而不是"被中止"。
-                Assert.True(report.Results[1].Executed);
-                Assert.False(report.Results[1].Passed);
-
-                // 后续步骤（背包/战斗/结算/存档/对账）全部被中止。
-                for (int i = 2; i < report.Results.Length; i++)
+                for (int i = 1; i < report.Results.Length; i++)
                 {
                     Assert.False(report.Results[i].Executed, report.Results[i].StepName);
                     Assert.Equal(E2eRunner.MessageAborted, report.Results[i].Message);
                 }
 
-                Assert.Equal(1, report.PassedCount);
-                Assert.Equal(7, report.FailedCount);
+                Assert.Equal(0, report.PassedCount);
+                Assert.Equal(5, report.FailedCount);
             }
         }
 
@@ -611,7 +602,7 @@ namespace AIFramework.Adapters.Tests.E2e
         }
 
         /// <summary>
-        /// 主流程夹具：真 <see cref="CqeBus"/> + 真 <see cref="InventoryHandler"/> + 真商店闭环 +
+        /// 主流程夹具：真 <see cref="CqeBus"/> + 真 <see cref="InventoryHandler"/> +
         /// 真回合内核宿主 + 真 <see cref="SaveService"/>（落在本用例独占的临时目录）。
         /// </summary>
         private sealed class MainFlowFixture : IDisposable
@@ -628,7 +619,6 @@ namespace AIFramework.Adapters.Tests.E2e
                     Inventory.Register(Bus);
                 }
 
-                PurchaseFlow = new ConsoleStorePurchaseFlow(Bus);
                 Host = new GameplaySessionHost(
                     new DemoKernelFactory(new MockSpatialWorld(), DemoKernelFactory.DefaultPhases()));
 
@@ -637,7 +627,7 @@ namespace AIFramework.Adapters.Tests.E2e
                 Directory.CreateDirectory(_directory);
 
                 Save = new SaveService(new FileSystemStoragePort(_directory), "e2e");
-                Scenario = ConsoleE2eScenarios.MainFlow(Time, Bus, PurchaseFlow, Inventory, Host, Save);
+                Scenario = ConsoleE2eScenarios.MainFlow(Time, Bus, Inventory, Host, Save);
             }
 
             internal FakeTime Time { get; }
@@ -645,8 +635,6 @@ namespace AIFramework.Adapters.Tests.E2e
             internal CqeBus Bus { get; }
 
             internal InventoryHandler Inventory { get; }
-
-            internal ConsoleStorePurchaseFlow PurchaseFlow { get; }
 
             internal GameplaySessionHost Host { get; }
 

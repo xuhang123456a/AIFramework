@@ -53,16 +53,9 @@ namespace AIFramework.Adapters.Unity
         private readonly IAsyncAssetLoader _asyncAssets;
         private readonly UnitySpatialQuery _spatial;
         private readonly UnityVfxService _vfx;
-        private readonly UnityIapService? _iap;
         private readonly UnityAudioService _audio;
-        private readonly UnityAdService? _ads;
         private readonly UnityToastPresenter _toastPresenter;
         private readonly ErrorToastRouter _toastRouter;
-        private readonly AccountSessionManager? _accountSession;
-        private readonly UnitySocialService? _social;
-        private readonly FriendService? _friends;
-        private readonly UnityPushService? _push;
-        private readonly PushScheduler? _pushScheduler;
         private readonly ErrorReportAggregator? _errorReporter;
         private readonly SaveMigrationService _saveMigration;
         private readonly IBinaryTableLoader _tableLoader;
@@ -76,8 +69,6 @@ namespace AIFramework.Adapters.Unity
         private readonly IUnitySceneLoader _sceneLoader;
         private readonly AssetScope _assetsScope;
         private readonly IUnityAssetProvider _unityAssets;
-        private readonly UnityLeaderboardService? _leaderboard;
-        private readonly UnityCloudSaveService? _cloudSave;
         private readonly IHttpTransport? _http;
         private bool _initialized;
         private bool _disposed;
@@ -110,9 +101,7 @@ namespace AIFramework.Adapters.Unity
                 _assetsScope);
             _spatial = new UnitySpatialQuery(options.SpatialBufferCapacity, options.SpatialLayerMask);
             _vfx = new UnityVfxService(_logger, _unityAssets, options.ServiceRoot);
-            _iap = options.Iap;
             _audio = new UnityAudioService(_assets, _logger, _unityAssets, options.ServiceRoot);
-            _ads = options.Ads;
             _tableLoader = options.TableLoader ?? _assets as IBinaryTableLoader
                 ?? new UnityStreamingAssetsTableLoader(_assets, TableRelativeDirectory);
 
@@ -133,15 +122,8 @@ namespace AIFramework.Adapters.Unity
             _ui = new UIManager(_unityAssets);
             _toastPresenter = new UnityToastPresenter(_logger);
             _toastRouter = new ErrorToastRouter(_bus, _toastPresenter);
-            _accountSession = options.Account;
-            _social = options.Social;
-            _friends = options.Friends ?? (_social != null ? new FriendService(_social, _time) : null);
-            _push = options.Push;
-            _pushScheduler = options.PushScheduler ?? (_push != null ? new PushScheduler(_push, _time, maxScheduled: 8) : null);
             _errorReporter = options.ErrorReporter;
             _saveMigration = new SaveMigrationService(_storage, _time);
-            _leaderboard = options.Leaderboard;
-            _cloudSave = options.CloudSave;
             _http = options.Http;
             _inventory = new InventoryHandler(_diagnostics);
             _redDots = new RedDotTree();
@@ -197,14 +179,8 @@ namespace AIFramework.Adapters.Unity
         /// <summary>特效服务端口：业务只发"播什么"，池/资源/回收由适配层决定。</summary>
         public UnityVfxService Vfx { get { return _vfx; } }
 
-        /// <summary>IAP 端口。</summary>
-        public UnityIapService? Iap { get { return _iap; } }
-
         /// <summary>音频服务（全局共享一个实例）。</summary>
         public UnityAudioService Audio { get { return _audio; } }
-
-        /// <summary>广告端口；接真实 SDK 前 IsAvailable 恒为 false，调用方必须先判 IsAvailable。</summary>
-        public UnityAdService? Ads { get { return _ads; } }
 
         /// <summary>空间查询端口：场景对象要靠它把 <c>Collider</c> 绑成战场句柄。</summary>
         public UnitySpatialQuery Spatial { get { return _spatial; } }
@@ -262,27 +238,6 @@ namespace AIFramework.Adapters.Unity
 
         /// <summary>错误上报器。</summary>
         public ErrorReportAggregator? ErrorReporter { get { return _errorReporter; } }
-
-        /// <summary>推送后端。</summary>
-        public UnityPushService? Push { get { return _push; } }
-
-        /// <summary>推送排期器。</summary>
-        public PushScheduler? PushScheduler { get { return _pushScheduler; } }
-
-        /// <summary>好友服务。</summary>
-        public FriendService? Friends { get { return _friends; } }
-
-        /// <summary>社交后端。</summary>
-        public UnitySocialService? Social { get { return _social; } }
-
-        /// <summary>账号会话。</summary>
-        public AccountSessionManager? Account { get { return _accountSession; } }
-
-        /// <summary>可选排行榜服务。</summary>
-        public UnityLeaderboardService? Leaderboard { get { return _leaderboard; } }
-
-        /// <summary>可选云存档服务。</summary>
-        public UnityCloudSaveService? CloudSave { get { return _cloudSave; } }
 
         /// <summary>Toast 表现层。</summary>
         public UnityToastPresenter ToastPresenter { get { return _toastPresenter; } }

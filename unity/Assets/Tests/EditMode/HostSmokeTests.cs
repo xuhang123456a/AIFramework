@@ -373,38 +373,23 @@ namespace AIFramework.Tests.EditMode
             // 新手引导：TbGuideStep.bin 必须装配成功。
             Assert.IsTrue(host.GuideAvailable, "新手引导缺表：TbGuideStep.bin。");
 
-            // A/B 实验表必须装配成功；账号会话必须能静默登录（假后端）。
+            // A/B 实验表必须装配成功。
             Assert.IsTrue(host.ExperimentAvailable, "A/B 实验缺表：TbExperiment.bin。");
-            Assert.IsTrue(host.Account.EnsureSignedIn().IsSuccess, "游客静默登录应成功。");
             Assert.IsNotNull(host.ToastPresenter, "Toast 表现层必须已装配。");
 
-            // 限时礼包表必须装配；社交假后端要能赠送/领取（本地模拟）。
+            // 限时礼包表必须装配。
             Assert.IsTrue(host.LimitedOfferAvailable, "限时礼包缺表：TbLimitedOffer.bin。");
 
             // 语音字幕表必须装配；迁移服务必须可构造（游客档缺失时返回失败而不是抛）。
             Assert.IsTrue(host.VoiceOverAvailable, "语音字幕缺表：TbVoiceLine.bin。");
             Assert.IsNotNull(host.SaveMigration, "存档迁移服务必须已装配。");
-            Assert.Greater(host.Friends.Social.GetFriends().Length, 0, "假社交后端应至少有 1 个好友。");
-
-            // 推送：假后端能授权、登记 token、排一条每日提醒。
-            Assert.AreEqual(PushPermissionState.Granted, host.Push.RequestPermission(), "假推送后端应直接授权。");
-            Assert.AreEqual(PushRegisterResult.Success, host.PushScheduler.EnsureRegistered("editmode-token-1"), "推送 token 登记应成功。");
-            Assert.IsTrue(host.PushScheduler.ScheduleDaily(1, "体力已满", "回来看看吧", 9, 0), "每日提醒应排期成功。");
 
             // 错误上报：聚合器必须在；上报一条后待发队列应为 1，flush 成功后清零。
             host.ErrorReporter.Report(ErrorReportLevel.Warning, "editmode.probe", "host smoke");
             Assert.AreEqual(1, host.ErrorReporter.PendingCount, "上报一条后待发队列应为 1。");
             Assert.IsTrue(host.ErrorReporter.TryFlush(), "假上报通道应能 flush 成功。");
             Assert.AreEqual(0, host.ErrorReporter.PendingCount, "flush 成功后待发队列应清空。");
-            // 领取/赠送按 UTC 日落盘（同机器同一天重跑会 AlreadyClaimed），所以只断言后端可用，
-            // 不断言"今天还能领"——那会变成与运行时段相关的 flaky 测试。
-            Assert.IsTrue(host.Friends.Social.IsAvailable, "假社交后端应可用。");
 
-            // 广告端口：未接真实 SDK 时必须如实不可用。
-            Assert.IsFalse(host.Ads.IsAvailable, "广告端口未接 SDK，IsAvailable 必须是 false。");
-
-            // IAP 端口：本地假商店无后端时如实不可用，有存储后端才可用。
-            Assert.IsTrue(host.Iap.IsAvailable, "IAP 端口应接上本地假商店（有存储后端即可用）。");
             Assert.AreEqual(GameLanguage.ChineseSimplified, host.Localization.CurrentLanguage, "默认语言应是简体中文。");
 
             var play = new LocalizationQueryRequest("ui.play");

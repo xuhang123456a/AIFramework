@@ -4,49 +4,40 @@ using AIFramework.Adapters.Unity;
 using AIFramework.Adapters.Unity.Assets;
 using AIFramework.Boot.AOT;
 using AIFramework.Contracts.Gameplay;
-using AIFramework.Contracts.Modules;
+using AIFramework.Core.Gameplay;
 using NUnit.Framework;
 using UnityEngine;
 
 namespace AIFramework.Tests.EditMode
 {
     /// <summary>
-    /// 通用无 Demo 底座原语测试：验证 <see cref="AIFrameworkCoreHost"/>、自定义搜索根的预览资源加载、
-    /// <see cref="YooAssetSubpackageLoader"/> 边界校验与 <see cref="BootStatusOverlay"/> 进度/失败状态机。
+    /// 通用无 Demo 底座原语测试：验证直接组合 <see cref="GameplaySessionHost"/> + <see cref="AssetScope"/>、
+    /// 自定义搜索根的预览资源加载、<see cref="YooAssetSubpackageLoader"/> 边界校验与
+    /// <see cref="BootStatusOverlay"/> / 遥测状态机。
     /// </summary>
     public sealed class CoreHostAndSubpackageTests
     {
         [Test]
-        public void CoreHost_InitializesRegistersCartridgeAndModule_AndDisposesIdempotently()
+        public void DirectSessionHostAndAssetScope_WorkWithoutAllInOneHost()
         {
-            var module = new ProbeModule();
-            using var host = new AIFrameworkCoreHost(new AIFrameworkCoreHostOptions
-            {
-                StorageSubDirectory = "aifw-core-host-" + Guid.NewGuid().ToString("N")
-            });
+            var cartridges = new GameplayCartridgeRegistry();
+            cartridges.Register(new ProbeCartridgeProvider());
+            using var sessions = new GameplaySessionHost(cartridges);
+            using var scope = new AssetScope();
 
-            host.RegisterModule(module);
-            host.Cartridges.Register(new ProbeCartridgeProvider());
-            host.Initialize();
-
-            Assert.IsTrue(host.IsInitialized);
-            Assert.IsTrue(module.Installed);
-            Assert.IsFalse(module.Uninstalled);
-            Assert.IsTrue(host.Cartridges.IsRegistered(new GameplayCartridgeId("ProbeGame")));
+            Assert.IsTrue(cartridges.IsRegistered(new GameplayCartridgeId("ProbeGame")));
 
             var init = new GameplayInitData(1, 42, 0);
-            using (var lease = host.Sessions.BeginOwned(new GameplayCartridgeId("ProbeGame"), in init))
+            using (var lease = sessions.BeginOwned(new GameplayCartridgeId("ProbeGame"), in init))
             {
                 lease.Session.Step(0.1f);
                 GameplayResult result = lease.EndAndCollect();
                 Assert.IsTrue(result.IsVictory);
             }
 
-            host.Dispose();
-            host.Dispose(); // 幂等
-            Assert.IsTrue(module.Uninstalled);
-            Assert.AreEqual(0, host.AssetsScope.ActiveHandleCount);
-            Assert.Throws<ObjectDisposedException>(() => host.Initialize());
+            scope.Dispose();
+            scope.Dispose();
+            Assert.AreEqual(0, scope.ActiveHandleCount);
         }
 
         [Test]
@@ -177,26 +168,6 @@ namespace AIFramework.Tests.EditMode
                 {
                     throw new InvalidOperationException("simulated sink failure");
                 }
-            }
-        }
-
-        private sealed class ProbeModule : IFrameworkModule
-        {
-            public string Name => "Probe.CoreHost";
-            public bool IsOptional => false;
-            public bool Installed { get; private set; }
-            public bool Uninstalled { get; private set; }
-
-            public void Install(IFrameworkModuleContext context)
-            {
-                Assert.IsNotNull(context.Bus);
-                Assert.IsNotNull(context.Cartridges);
-                Installed = true;
-            }
-
-            public void Uninstall()
-            {
-                Uninstalled = true;
             }
         }
 

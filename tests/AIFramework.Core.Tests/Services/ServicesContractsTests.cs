@@ -35,45 +35,5 @@ namespace AIFramework.Core.Tests.Services
             Assert.Equal(AudioChannel.Sfx, requested.Channel);
             Assert.IsAssignableFrom<IEvent>(requested);
         }
-
-        [Fact]
-        public void MatchSummary_RoundTripsAllSixFields()
-        {
-            var summary = new MatchSummary(
-                kernelType: 2,
-                levelId: 7,
-                randomSeed: 20261120,
-                frameCount: 7200,
-                stateFingerprint: 0x0BADF00DL,
-                score: 72000);
-
-            Assert.Equal(2, summary.KernelType);
-            Assert.Equal(7, summary.LevelId);
-            Assert.Equal(20261120, summary.RandomSeed);
-            Assert.Equal(7200, summary.FrameCount);
-            Assert.Equal(0x0BADF00DL, summary.StateFingerprint);
-            Assert.Equal(72000, summary.Score);
-        }
-
-        [Fact]
-        public void MatchSummary_Default_IsAllZero_SoUninitializedStructsFailValidationLoudly()
-        {
-            MatchSummary summary = default;
-
-            Assert.Equal(0, summary.KernelType);
-            Assert.Equal(0, summary.FrameCount);
-            Assert.Equal(0L, summary.StateFingerprint);
-            Assert.Equal(0, summary.Score);
-        }
-
-        [Fact]
-        public void NetworkValidationResult_HasStableUnderlyingValues()
-        {
-            // 数值会被写进日志与本地缓存，顺序不能悄悄改。
-            Assert.Equal(0, (byte)NetworkValidationResult.Accepted);
-            Assert.Equal(1, (byte)NetworkValidationResult.Rejected);
-            Assert.Equal(2, (byte)NetworkValidationResult.Unavailable);
-            Assert.Equal(3, (byte)NetworkValidationResult.Timeout);
-        }
     }
 }

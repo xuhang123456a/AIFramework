@@ -9,11 +9,9 @@ using AIFramework.Adapters.Console.E2e;
 using AIFramework.Core.Cqe;
 using AIFramework.Core.Gameplay;
 using AIFramework.Contracts.Services;
-using AIFramework.Contracts.Testing;
 using AIFramework.Core.Meta;
 using AIFramework.Core.Replay;
 using AIFramework.Core.Save;
-using AIFramework.Core.Testing;
 using AIFramework.Core.Services;
 using AIFramework.Features.Achievement;
 using AIFramework.Features.ActivitySchedule;
@@ -112,27 +110,16 @@ namespace AIFramework.Adapters.Console
             WireGuide();
             WireActivitySchedule();
             WireErrorToast();
-            WireAccount();
             WireExperiment();
             WireLimitedOffers();
-            WireSocial();
-            WirePush();
             WireErrorReport();
-            WireReconcile();
-            WireResourceManifest();
-            WireLeaderboardPager();
             WireVoiceOver();
             WireSaveMigration();
-            WireEconomySim();
-            WirePlayerMetrics();
             WireGuideDemo();
             WireSaveCompression();
-            WireAssetBundles();
             WireReplayBrowser();
-            WireMockGateway();
             WireRichText();
             RunReplayArchiveSmoke();
-            RunStorePurchaseSmoke();
             SignInPresenter presenter = WireDailySignIn(out SignInHandler signIn);
 
             _writer.WriteLine("今天天序号=" + signIn.TodayDayIndex + "，初始道具=" + DescribeInventory());
@@ -282,57 +269,6 @@ namespace AIFramework.Adapters.Console
             }
         }
 
-        /// <summary>
-        /// 存档端口冒烟：把签到状态的 3 个 int（12 字节）写进临时目录，重开一个端口实例读回校验，
-        /// 最后无条件递归删除临时目录。非帧内代码，允许分配。
-        /// </summary>
-        /// <summary>
-        /// 热更资源清单校验：对 DemoTable 目录建清单再逐条校验，演示"全有或全无"的回退结论。
-        /// <para>用真实 .bin 文件做校验对象——空跑假数据的测试没有说服力。</para>
-        /// </summary>
-        private void WireResourceManifest()
-        {
-            string tablesDirectory = ResolveDemoTablesDirectory();
-            string[] files = System.IO.Directory.GetFiles(tablesDirectory, "*.bin");
-            var entries = new AssetManifestEntry[files.Length];
-            for (int i = 0; i < files.Length; i++)
-            {
-                byte[] data = System.IO.File.ReadAllBytes(files[i]);
-                entries[i] = new AssetManifestEntry(
-                    System.IO.Path.GetFileName(files[i]),
-                    ResourceManifestVerifier.Sha256Hex(data),
-                    data.Length);
-            }
-
-            var manifest = new AssetManifest("demo-tables", entries);
-            var verifier = new ResourceManifestVerifier();
-            AssetCheckOutcome[] outcomes = verifier.Verify(in manifest, name =>
-            {
-                string path = System.IO.Path.Combine(tablesDirectory, name);
-                return System.IO.File.Exists(path) ? System.IO.File.ReadAllBytes(path) : null;
-            });
-
-            int failures = ResourceManifestVerifier.CountFailures(outcomes);
-            _writer.WriteLine("[Resource] 清单=" + entries.Length + " 校验=" + outcomes.Length
-                + " 失败=" + failures + " 可回退=" + (!ResourceManifestVerifier.AllOk(outcomes) ? "是" : "否"));
-        }
-
-        /// <summary>Mock 网关演示：注册成功/超时/服务端错误三种规则，打印响应与调用记录。</summary>
-        private void WireMockGateway()
-        {
-            var gateway = new MockGateway(_time);
-            gateway.AddRule(new MockRule("save.write", "slot=1", MockTransportOutcome.Ok, "{\"ok\":true}", 20));
-            gateway.AddRule(new MockRule("leaderboard.submit", null, MockTransportOutcome.ServerError, string.Empty, 0));
-            gateway.AddRule(new MockRule("cloud.load", null, MockTransportOutcome.Timeout, string.Empty, 3000));
-
-            MockResponse ok = gateway.Invoke("save.write", "slot=1&data=AISV");
-            MockResponse error = gateway.Invoke("leaderboard.submit", "score=42");
-            MockResponse timeout = gateway.Invoke("cloud.load", "user=10001");
-
-            _writer.WriteLine("[MockGate] 成功=" + ok.Outcome + " 载荷=" + ok.Payload
-                + " 错误=" + error.Outcome + " 超时=" + timeout.Outcome + " 调用=" + gateway.Calls.Length);
-        }
-
         /// <summary>富文本安全渲染演示：合法标签保留、非法标签剥离并给诊断。</summary>
         private void WireRichText()
         {
@@ -369,20 +305,6 @@ namespace AIFramework.Adapters.Console
             _writer.WriteLine("[ReplayList] " + first.ToReportLine());
             _writer.WriteLine("[ReplayList] 按长度=" + byLength.Entries[0].SlotKey + " 最长帧=" + byLength.Entries[0].FrameCount);
             _writer.WriteLine("[ReplayList] 删除=" + deleted + " 剩余=" + afterDelete.TotalCount);
-        }
-
-        /// <summary>分包清单校验演示：核心包/关卡包/赛季包 + 依赖关系，打印体积与问题汇总。</summary>
-        private void WireAssetBundles()
-        {
-            var bundles = new[]
-            {
-                new AssetBundleSpec("core", new[] { "ui/common.prefab", "audio/common.bnk" }, System.Array.Empty<string>(), 12L * 1024 * 1024),
-                new AssetBundleSpec("levels", new[] { "scenes/lobby.unity", "scenes/arena.unity" }, new[] { "core" }, 24L * 1024 * 1024),
-                new AssetBundleSpec("season", new[] { "ui/season.prefab", "audio/season.bnk" }, new[] { "core" }, 8L * 1024 * 1024),
-            };
-
-            AssetBundleReport report = AssetBundleValidator.Validate(bundles);
-            _writer.WriteLine(report.ToReportLine());
         }
 
         /// <summary>存档压缩演示：对真实 AISV 存档做 deflate，打印体积对比（云存档按字节计费）。</summary>
@@ -443,37 +365,6 @@ namespace AIFramework.Adapters.Console
                 + "/" + script.Steps.Length + " 完成=" + player.IsFinished);
         }
 
-        /// <summary>玩家数据看板：喂几条埋点事件 → 聚合指标 → 导出单行 CSV（真实事件号）。</summary>
-        private void WirePlayerMetrics()
-        {
-            var metrics = new PlayerMetrics(_time);
-            metrics.BeginSession();
-            metrics.MarkActive();
-            metrics.Track(new AIFramework.Contracts.Services.AnalyticsEvent(
-                AIFramework.Contracts.Services.AnalyticsEventIds.BattleStart, 1, 0, 0, null));
-            metrics.Track(new AIFramework.Contracts.Services.AnalyticsEvent(
-                AIFramework.Contracts.Services.AnalyticsEventIds.BattleEnd, 1, 1200, 0, null));
-            metrics.EndSession();
-
-            _writer.WriteLine(metrics.ToCsv().TrimEnd());
-        }
-
-        /// <summary>
-        /// 经济模拟演示：按"每日 20 局、每局掉落 120 金币、商店日消耗 1500"跑 30 天，看通胀判定。
-        /// <para>数字是演示假设，真实数值应来自掉落表/商店表按玩法时长加权。</para>
-        /// </summary>
-        private void WireEconomySim()
-        {
-            var days = new EconomyDay[30];
-            for (int i = 0; i < days.Length; i++)
-            {
-                days[i] = new EconomyDay(earnedCurrency: 20 * 120, spentCurrency: 1500, earnedItems: 20, spentItems: 15);
-            }
-
-            EconomyVerdict verdict = EconomySimulator.Simulate(days);
-            _writer.WriteLine(verdict.ToReportLine());
-        }
-
         /// <summary>
         /// 游客档迁移演示：先造一份"游客档"（备份槽写 AISV 包络），再迁移到账号槽位。
         /// <para>用真实字节（SaveService 写、SaveMigrationService 读）而不是空跑假数据。</para>
@@ -522,56 +413,6 @@ namespace AIFramework.Adapters.Console
                 + " 播放中=" + after.IsPlaying + " 字幕=" + (after.Lines.Length > 0 && after.Lines[0].HasSubtitle));
         }
 
-        /// <summary>排行榜分页接线：假服务端排序 → pager 归一化 → 取自己所在页。</summary>
-        private void WireLeaderboardPager()
-        {
-            var server = new ConsoleLeaderboardServer();
-            server.TrySubmit(1, 10001, 1200);
-            server.TrySubmit(1, 10002, 1500);
-            server.TrySubmit(1, 10003, 1200);
-            server.TrySubmit(1, 10004, 900);
-
-            var pager = new LeaderboardPager(server);
-            var request = new LeaderboardPageRequest(1, LeaderboardSeason.Current, offset: 0, limit: 2, playerId: 10003);
-            LeaderboardPage page = pager.Fetch(in request);
-            LeaderboardPage self = pager.FetchAroundSelf(1, 10003, radius: 1);
-
-            _writer.WriteLine("[Leaderboard] 总数=" + page.TotalCount + " 本页=" + page.Rows.Length
-                + " 首位=" + (page.Rows.Length > 0 ? page.Rows[0].PlayerId + "/" + page.Rows[0].Score : "空")
-                + " 我的名次=" + (page.SelfRow.HasValue ? page.SelfRow.Value.Rank : 0)
-                + " 自己页=" + self.Rows.Length);
-        }
-
-        /// <summary>掉单对账接线：拿一批"商店已成交"的收据对账，Missing 的补发一次。</summary>
-        private void WireReconcile()
-        {
-            var analytics = new ConsoleAnalyticsService(new System.IO.StringWriter());
-            var flow = new ConsoleStorePurchaseFlow(_bus, analytics);
-            var reconciler = new PurchaseReconciler(new IapPurchaseLedgerAdapter(flow.Ledger), _bus);
-
-            var receipts = new[]
-            {
-                new PurchaseReceipt("console-receipt-gold60", ConsoleIapService.ProductGold60,
-                    ConsoleIapService.GoldItemId, 60, 0, "granted"),
-                new PurchaseReceipt("console-receipt-no-ads", ConsoleIapService.ProductNoAds,
-                    2001, 1, 0, "refunded"),
-            };
-
-            ReconcileAction[] actions = reconciler.Reconcile(receipts);
-            int granted = 0;
-            for (int i = 0; i < actions.Length; i++)
-            {
-                if (actions[i].State == ReconcileState.Missing && reconciler.TryGrantMissing(actions[i].ReceiptId))
-                {
-                    granted++;
-                }
-            }
-
-            _writer.WriteLine("[Reconcile] 动作=" + actions.Length + " 补发=" + granted
-                + " 掉单=" + reconciler.MissingCount + " 已发=" + reconciler.GrantedCount
-                + " 退款=" + reconciler.RefundedCount);
-        }
-
         /// <summary>错误上报接线：聚合去重 → 批量上传（假通道），致命错误立即上报。</summary>
         private void WireErrorReport()
         {
@@ -587,38 +428,6 @@ namespace AIFramework.Adapters.Console
                 + " 上报次数=" + reporter.ReportedCount
                 + " 立即上报=" + flushed
                 + " 成功批=" + uploader.Uploaded.Count);
-        }
-
-        /// <summary>推送接线：权限 → token → 每日提醒排期（假推送后端，不联网、不弹系统框）。</summary>
-        private void WirePush()
-        {
-            var push = new ConsolePushService(_time);
-            var scheduler = new PushScheduler(push, _time, maxScheduled: 8);
-
-            PushPermissionState permission = push.RequestPermission();
-            PushRegisterResult registered = scheduler.EnsureRegistered("console-demo-token-0001");
-            bool scheduled = scheduler.ScheduleDaily(1, "体力已满", "回来看看吧", 9, 0);
-            PushNotification[] plan = push.GetScheduled();
-
-            _writer.WriteLine("[Push] 权限=" + permission + " 登记=" + registered
-                + " 排期=" + scheduled + " 计划=" + plan.Length
-                + " 下次触发=" + (plan.Length > 0 ? plan[0].FireAtUnixSeconds : 0));
-        }
-
-        /// <summary>社交接线：赠送/领取体力，跨日重置由时间驱动（假社交后端，不联网）。</summary>
-        private void WireSocial()
-        {
-            var social = new ConsoleSocialService(_time, friendCount: 3);
-            var friends = new FriendService(social, _time, maxGiftPerDay: 2);
-
-            FriendOperationOutcome gift = friends.GiftStamina("friend-1");
-            int claimed = friends.ClaimAllStamina();
-            FriendOperationOutcome duplicate = friends.GiftStamina("friend-1");
-
-            _writer.WriteLine("[Social] 好友=" + social.FriendCount
-                + " 赠送=" + gift.Success + " 领取=" + claimed
-                + " 重复赠送=" + duplicate.Result
-                + " 今日赠送剩余=" + friends.DailyGiftRemaining);
         }
 
         /// <summary>限时礼包接线：窗口/折扣/限购由切片裁决，成交后经 GrantItemCommand 发货。</summary>
@@ -647,19 +456,6 @@ namespace AIFramework.Adapters.Console
             _writer.WriteLine("[LimitedOffer] 可买=" + snapshot.OpenCount + "/" + snapshot.Offers.Length
                 + " 首单=" + bought.Result + " 价=" + bought.FinalPrice + "x" + bought.GrantCount
                 + " 再买=" + again.Result);
-        }
-
-        /// <summary>账号接线：游客静默登录 + 会话 TTL 过期演示（假后端，不联网）。</summary>
-        private void WireAccount()
-        {
-            var accounts = new ConsoleAccountService(_time);
-            var session = new AccountSessionManager(accounts, _time);
-            AccountLoginOutcome signIn = session.EnsureSignedIn();
-            session.TryGetAccount(out AccountInfo info);
-            AccountLoginOutcome again = session.EnsureSignedIn();
-
-            _writer.WriteLine("[Account] 登录=" + signIn.IsSuccess + " 玩家=" + info.PlayerId
-                + " 类型=" + info.Kind + " 重复登录=" + again.Result + " 状态=" + session.State);
         }
 
         /// <summary>A/B 实验接线：按玩家 id 确定性分桶并曝光（同一玩家只曝光一次）。</summary>
@@ -763,25 +559,6 @@ namespace AIFramework.Adapters.Console
                 + " 已到条件=" + snapshot.Reached
                 + " 进度=" + snapshot.CompletedCount + "/" + snapshot.TotalCount
                 + " 完成=" + snapshot.IsCompleted);
-        }
-
-        /// <summary>商店 → IAP → 发货 → 埋点闭环冒烟（假商店，不发真实货币）。</summary>
-        private void RunStorePurchaseSmoke()
-        {
-            var analytics = new ConsoleAnalyticsService(new System.IO.StringWriter());
-            var flow = new ConsoleStorePurchaseFlow(_bus, analytics);
-
-            StorePurchaseOutcome gold = flow.Buy(ConsoleIapService.ProductGold60);
-            StorePurchaseOutcome goldAgain = flow.Buy(ConsoleIapService.ProductGold60);
-            StorePurchaseOutcome noAds = flow.Buy(ConsoleIapService.ProductNoAds);
-            StorePurchaseOutcome noAdsAgain = flow.Buy(ConsoleIapService.ProductNoAds);
-            int restored = flow.Restore();
-
-            _writer.WriteLine(
-                "[Shop/IAP] 金币=" + gold.Granted + "(" + gold.ItemId + "x" + gold.Count + ")"
-                + " 再买=" + goldAgain.Granted + "(" + goldAgain.Reason + ")"
-                + " 去广告=" + noAds.Granted + " 重复=" + noAdsAgain.Granted + "(" + noAdsAgain.Reason + ")"
-                + " 恢复=" + restored + " 埋点=" + analytics.AcceptedCount);
         }
 
         /// <summary>赛季通行证接线：战斗结算经验由适配层桥接注入（切片间不互相引用）。</summary>
@@ -1094,10 +871,8 @@ namespace AIFramework.Adapters.Console
         /// </summary>
         private void RunE2e()
         {
-            var purchaseFlow = new ConsoleStorePurchaseFlow(
-                _bus, new ConsoleAnalyticsService(new System.IO.StringWriter()));
             var save = new SaveService(_storage, "e2e");
-            E2eScenario scenario = ConsoleE2eScenarios.MainFlow(_time, _bus, purchaseFlow, _inventory, _host, save);
+            E2eScenario scenario = ConsoleE2eScenarios.MainFlow(_time, _bus, _inventory, _host, save);
             E2eReport report = new E2eRunner(_time).Run(in scenario);
 
             _writer.WriteLine(report.ToReportLine());
