@@ -12,11 +12,16 @@ namespace AIFramework.Core.Services
     /// </summary>
     public sealed class MockHttpRawTransport : IHttpRawTransport
     {
+        private readonly object _gate = new object();
         private readonly Queue<Func<HttpTransportRequest, CancellationToken, Task<HttpTransportResponse>>> _handlers =
             new Queue<Func<HttpTransportRequest, CancellationToken, Task<HttpTransportResponse>>>();
         private readonly List<HttpTransportRequest> _recorded = new List<HttpTransportRequest>();
 
-        public IReadOnlyList<HttpTransportRequest> RecordedRequests => _recorded;
+        /// <summary>读取时的请求序列快照，顺序与处理器出队一致。</summary>
+        public IReadOnlyList<HttpTransportRequest> RecordedRequests
+        {
+            get { lock (_gate) return _recorded.ToArray(); }
+        }
 
         public void EnqueueResponse(HttpTransportResponse response)
         {
@@ -25,7 +30,7 @@ namespace AIFramework.Core.Services
                 throw new ArgumentNullException(nameof(response));
             }
 
-            _handlers.Enqueue((_, _) => Task.FromResult(response));
+            EnqueueHandler((_, _) => Task.FromResult(response));
         }
 
         public void EnqueueHandler(Func<HttpTransportRequest, CancellationToken, Task<HttpTransportResponse>> handler)
@@ -35,7 +40,7 @@ namespace AIFramework.Core.Services
                 throw new ArgumentNullException(nameof(handler));
             }
 
-            _handlers.Enqueue(handler);
+            lock (_gate) _handlers.Enqueue(handler);
         }
 
         public Task<HttpTransportResponse> SendOnceAsync(
@@ -43,15 +48,21 @@ namespace AIFramework.Core.Services
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            _recorded.Add(request);
-            if (_handlers.Count == 0)
+            Func<HttpTransportRequest, CancellationToken, Task<HttpTransportResponse>>? handler;
+            lock (_gate)
+            {
+                _recorded.Add(request);
+                handler = _handlers.Count == 0 ? null : _handlers.Dequeue();
+            }
+            if (handler == null)
             {
                 return Task.FromResult(new HttpTransportResponse(
                     503, HttpErrorKind.ServerError, "No mock response queued.", null, null,
                     request.CorrelationId, 1, 0));
             }
 
-            return _handlers.Dequeue()(request, cancellationToken);
+            // 处理器可阻塞或再次发送请求，不能在队列锁内调用。
+            return handler(request, cancellationToken);
         }
     }
 }

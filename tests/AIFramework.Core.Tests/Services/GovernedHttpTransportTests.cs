@@ -15,6 +15,40 @@ namespace AIFramework.Core.Tests.Services
     public sealed class GovernedHttpTransportTests
     {
         [Fact]
+        public async Task MockTransport_ConcurrentConsumersTakeEachResponseOnceAndKeepStableHistory()
+        {
+            const int count = 512;
+            var raw = new MockHttpRawTransport();
+            var before = raw.RecordedRequests;
+            var start = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var tasks = new Task<HttpTransportResponse>[count];
+            for (int i = 0; i < count; i++)
+            {
+                raw.EnqueueResponse(new HttpTransportResponse(200, HttpErrorKind.None, null,
+                    BitConverter.GetBytes(i), null, default, 1, 0));
+                var request = new HttpTransportRequest(HttpMethodKind.Get, "/mock/" + i);
+                tasks[i] = Task.Run(async () =>
+                {
+                    await start.Task;
+                    return await raw.SendOnceAsync(request);
+                });
+            }
+            start.SetResult(true);
+            var results = await Task.WhenAll(tasks);
+            var seen = new HashSet<int>();
+            foreach (var response in results)
+            {
+                Assert.True(response.IsSuccess);
+                Assert.True(seen.Add(BitConverter.ToInt32(response.Body, 0)));
+            }
+            var history = raw.RecordedRequests;
+            Assert.Equal(count, history.Count);
+            var paths = new HashSet<string>();
+            foreach (var request in history) Assert.True(paths.Add(request.Path));
+            Assert.Empty(before);
+        }
+
+        [Fact]
         public async Task RetryableErrors_ReuseExactSameIdempotencyKeyAndCorrelationId()
         {
             var raw = new MockHttpRawTransport();
