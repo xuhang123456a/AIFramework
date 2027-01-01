@@ -26,11 +26,9 @@
 
 ## UI 绑定
 
-Presenter 和 View 接口属于 `Features` 切片，业务条件在无头测试中验证。Unity 的 `ViewBinder` 只负责显示和转发事件，禁止写入业务状态判定或文案分支。调度层通过视图接口刷新，避免直接操作子节点。
+Presenter、纯逻辑会话与 View 接口（如 `I<Panel>View`）或值类型反馈队列（`IPresentationFeedbackSource<T>`）属于纯逻辑层，业务条件在无头测试中验证。Unity 视图组件只负责序列化引用 Prefab 控件、展示状态与转发交互，禁止写入业务状态判定或文案分支；并通过 Unity EditMode 守卫校验 Prefab 必填字段与零 `Missing Script`。
 
-1. 面板根使用 `UIViewDescriptor`，控件以 `UIBindNode` 标记，`semanticName` 在面板内唯一。选择 `AIFramework/导出 UI 绑定描述` 后核对暂存文件，未激活节点也参与导出。
-2. [UIBindExporter](../unity/Assets/AIFrameworkDemo/Editor/Tools/UIBindExporter.cs) 写入 `Assets/AIFrameworkDemo/Bindings/`。核对语义和参数后，将正式描述保存在切片的 `<Panel>.bindings.json`。列表元素类型等无法推断的字段须显式提供。
-3. 用 [viewgen](../tools/viewgen/README.md) 同步生成切片的 `I<Panel>View.g.cs` 和 Unity 的 `<Panel>ViewBinder.g.cs`。禁止手改生成物。验收同时覆盖 Presenter 行为、生成一致性和实际场景绑定。
+> 历史遗留的 `UIBindExporter` / `tools/viewgen` 代码生成器仅覆盖极简旧版 UGUI 控件且全仓无运行时调用，已移除；商业 UI 统一采用纯逻辑契约 + 序列化 Prefab 绑定 + EditMode 完整性测试。
 
 ## 场景和资产
 

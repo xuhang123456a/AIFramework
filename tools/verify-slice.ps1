@@ -107,10 +107,6 @@ try {
         pwsh -NoProfile -NonInteractive -File tools/verify-all.ps1 -Unity:$Unity
         if ($LASTEXITCODE) { throw '扩大验收失败' }
     } else {
-        if ($slice.Data -match '\.bindings\.json$') {
-            dotnet run --project tools/viewgen -- --all
-            if ($LASTEXITCODE) { throw 'UI 绑定不一致' }
-        }
         if ($slice.Data -match '^tables/') {
             dotnet run --project tools/tablegen -- --check-code
             if ($LASTEXITCODE) { throw '表读取器不一致' }

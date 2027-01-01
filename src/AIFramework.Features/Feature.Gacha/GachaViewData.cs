@@ -4,8 +4,7 @@ namespace AIFramework.Features.Gacha
     /// <summary>
     /// 抽卡面板的一次渲染快照：金币 + 最近一次抽卡结果的结构化描述。
     /// <para>
-    /// 视图接口 <c>IGachaView</c> 由 <c>tools/viewgen</c> 从本切片的 <c>Gacha.bindings.json</c>
-    /// 生成为 <c>IGachaView.g.cs</c>（禁止手改）；面板没有列表，所以本结构不参与接口签名，
+    /// 本结构不参与 <c>IGachaView</c> 接口签名，
     /// 只作为"刚才到底推了什么给视图"的可断言副本（与 <c>NullSignInView.LastRendered</c> 同一定位）。
     /// </para>
     /// <para>

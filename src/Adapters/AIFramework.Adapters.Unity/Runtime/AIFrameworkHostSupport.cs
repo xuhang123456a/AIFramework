@@ -9,7 +9,7 @@ namespace AIFramework.Adapters.Unity
     /// <summary>
     /// 无头签到视图：只把"渲染了多少格"记进日志，并把最近一次渲染结果留成快照，
     /// 供控制台打印与自动化断言使用。<b>它不是 UI 实现</b>——真机 UI 由 <c>ISignInView</c> 的
-    /// 生成式实现（<c>SignInViewBinder</c>）接，本类只在没有 UI 的场景里占位。
+    /// 具体视图类实现，本类只在没有 UI 的场景里占位。
     /// </summary>
     public sealed class NullSignInView : ISignInView
     {

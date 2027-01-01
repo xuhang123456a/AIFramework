@@ -45,7 +45,7 @@ namespace AIFramework.TableGen
     /// <summary>
     /// 命令行入口：<c>dotnet run --project tools/tablegen -- [选项]</c>。
     /// <para>
-    /// 退出码与 <c>tools/viewgen</c> 对齐：<c>0</c> 成功、<c>1</c> 漂移（<c>--check</c> 不一致）、
+    /// 退出码：<c>0</c> 成功、<c>1</c> 漂移（<c>--check</c> 不一致）、
     /// <c>2</c> 用法/环境错误、<c>3</c> 表定义不合法。CI 只关心 <c>0</c> 与非 <c>0</c>。
     /// </para>
     /// </summary>

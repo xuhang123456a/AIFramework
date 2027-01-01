@@ -147,14 +147,6 @@ public sealed class SliceIndex(string id)
                 item.Data.Add($"tables/{table}.json");
                 item.Generated.Add($"{output}/{table}Reader.g.cs");
             }
-            foreach (string path in Directory.GetFiles(dir, "*.bindings.json"))
-            {
-                using var binding = JsonDocument.Parse(File.ReadAllText(path));
-                string panel = binding.RootElement.GetProperty("panel").GetString()!;
-                item.Data.Add(path.Replace('\\','/'));
-                item.Generated.Add($"{Unity}/Views/{panel}ViewBinder.g.cs");
-                item.Generated.Add($"{dir}/I{panel}View.g.cs");
-            }
             foreach (var r in registrations.Where(r => r.Slice == item.Id))
                 item.Assembly.Add($"{Registration.DirectoryName}/{r.Id}.json");
             string extra = dir + "/slice.json";
