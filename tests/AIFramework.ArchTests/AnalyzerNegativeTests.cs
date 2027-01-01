@@ -609,6 +609,109 @@ namespace KernelProbe
                 "干净切片代码不允许产生任何分析器诊断，实际：" + Environment.NewLine + Describe(diagnostics));
         }
 
+        [Theory]
+        [InlineData("build_property.AIFrameworkPureLogic", "true")]
+        [InlineData("aiframework.pure_logic", "true")]
+        [InlineData("aiframework.pure_logic_assemblies", "GameHub.Gameplay.*")]
+        [InlineData("build_property.AIFrameworkPureLogicAssemblies", "Other.Asm;GameHub.Gameplay.Mahjong")]
+        public async Task ExternalPureLogicAssembly_ConfiguredViaOptions_ReportsAIF002AndAIF003(
+            string optionKey,
+            string optionValue)
+        {
+            const string externalSource = @"
+namespace UnityEngine
+{
+    public sealed class MonoBehaviour { }
+}
+
+namespace GameHub.Gameplay.Mahjong
+{
+    using UnityEngine;
+
+    public static class BadRule
+    {
+        public static MonoBehaviour? View;
+        public static System.DateTime Now() => System.DateTime.Now;
+        public static System.Guid NextId() => System.Guid.NewGuid();
+    }
+}
+";
+            var compilation = TestCompilation.Create("GameHub.Gameplay.Mahjong", externalSource);
+            TestCompilation.AssertNoCompilerErrors(compilation);
+
+            var options = new Dictionary<string, string> { [optionKey] = optionValue };
+            ImmutableArray<Diagnostic> diagnostics = await TestCompilation.GetAnalyzerDiagnosticsAsync(
+                compilation,
+                options,
+                new PureLogicAnalyzer());
+
+            AssertDiagnosticCount(diagnostics, DiagnosticIds.EngineReference, 2);
+            AssertDiagnosticCount(diagnostics, DiagnosticIds.NonDeterministicApi, 2);
+        }
+
+        [Fact]
+        public async Task ExternalPureLogicPattern_DoesNotTrigger_ForNonMatchingPresentationAssembly()
+        {
+            var compilation = TestCompilation.Create("GameHub.Presentation.Mahjong", DateTimeNowProbeSource);
+            TestCompilation.AssertNoCompilerErrors(compilation);
+
+            var options = new Dictionary<string, string>
+            {
+                ["aiframework.pure_logic_assemblies"] = "GameHub.Gameplay.*"
+            };
+            ImmutableArray<Diagnostic> diagnostics = await TestCompilation.GetAnalyzerDiagnosticsAsync(
+                compilation,
+                options,
+                new PureLogicAnalyzer());
+
+            Assert.Empty(diagnostics);
+        }
+
+        [Fact]
+        public async Task ExternalSliceAssembly_ConfiguredViaOptions_ReportsAIF001AndAIF004()
+        {
+            const string externalSliceSource = @"
+namespace AIFramework.Core
+{
+    public sealed class CqeBus { }
+}
+
+namespace MyGame.Features.Shop
+{
+    using MyGame.Features.Mail;
+    using AIFramework.Core;
+
+    public sealed class ShopHandler
+    {
+        public MailService? Mail;
+        public CqeBus? Bus;
+    }
+}
+
+namespace MyGame.Features.Mail
+{
+    public sealed class MailService { }
+}
+";
+            var compilation = TestCompilation.Create("MyGame.Features", externalSliceSource);
+            TestCompilation.AssertNoCompilerErrors(compilation);
+
+            var options = new Dictionary<string, string>
+            {
+                ["aiframework.slice_root_namespace"] = "MyGame.Features",
+                ["aiframework.slice_assemblies"] = "MyGame.Features"
+            };
+            ImmutableArray<Diagnostic> diagnostics = await TestCompilation.GetAnalyzerDiagnosticsAsync(
+                compilation,
+                options,
+                new FeaturesLayoutAnalyzer());
+
+            // 跨切片 using + 字段类型 (2) + AIFramework.Core.CqeBus 不在 MyGame.Features.<切片> 中 (1)
+            AssertDiagnosticCount(diagnostics, DiagnosticIds.CrossSlice, 3);
+            // 越层 using + 字段类型 (2)
+            AssertDiagnosticCount(diagnostics, DiagnosticIds.ForbiddenLayerReference, 2);
+        }
+
         private static Task<ImmutableArray<Diagnostic>> AnalyzeFeaturesAsync(string source)
         {
             var compilation = TestCompilation.Create(FeaturesAssemblyName, source);

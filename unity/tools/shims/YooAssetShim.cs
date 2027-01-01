@@ -25,6 +25,16 @@ namespace YooAsset
         Failed = 3
     }
 
+    public enum EFileClearMode
+    {
+        ClearAllBundleFiles,
+        ClearUnusedBundleFiles,
+        ClearBundleFilesByLocations,
+        ClearBundleFilesByTags,
+        ClearAllManifestFiles,
+        ClearUnusedManifestFiles
+    }
+
     public interface IRemoteServices
     {
         string GetRemoteMainURL(string fileName);
@@ -209,6 +219,10 @@ namespace YooAsset
     {
     }
 
+    public sealed class ClearCacheFilesOperation : AsyncOperationBase
+    {
+    }
+
     public sealed class InstantiateOperation : AsyncOperationBase
     {
         public GameObject? Result;
@@ -334,6 +348,8 @@ namespace YooAsset
         public ResourceDownloaderOperation CreateResourceDownloader(int downloadingMaxNumber, int failedTryAgain) => new ResourceDownloaderOperation();
         public UnloadUnusedAssetsOperation UnloadUnusedAssetsAsync(int loopCount = 10) => new UnloadUnusedAssetsOperation();
         public UnloadAllAssetsOperation UnloadAllAssetsAsync() => new UnloadAllAssetsOperation();
+        public ClearCacheFilesOperation ClearCacheFilesAsync(EFileClearMode clearMode, object? clearParam = null) => new ClearCacheFilesOperation();
+        public string GetPackageVersion() => "1.0.0";
         public bool CheckLocationValid(string location) => true;
 
         public RawFileHandle LoadRawFileSync(string location) => new RawFileHandle();

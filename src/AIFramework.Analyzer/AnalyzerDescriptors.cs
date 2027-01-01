@@ -23,7 +23,7 @@ namespace AIFramework.Analyzer
         internal static readonly DiagnosticDescriptor UnassignedSlice = new DiagnosticDescriptor(
             id: DiagnosticIds.CrossSlice,
             title: "Features 类型需要切片归属",
-            messageFormat: "类型 '{0}' 必须声明在 AIFramework.Features.<切片> 命名空间中",
+            messageFormat: "类型 '{0}' 必须声明在 {1}.<切片> 命名空间中",
             category: Category,
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);

@@ -119,6 +119,17 @@ namespace UnityEditor
         {
         }
 
+        /// <summary>获取资源标签（桩）。</summary>
+        public static string[] GetLabels(UnityEngine.Object obj)
+        {
+            return Array.Empty<string>();
+        }
+
+        /// <summary>设置资源标签（桩）。</summary>
+        public static void SetLabels(UnityEngine.Object obj, string[] labels)
+        {
+        }
+
         /// <summary>保存资产（桩）。</summary>
         public static void SaveAssets()
         {

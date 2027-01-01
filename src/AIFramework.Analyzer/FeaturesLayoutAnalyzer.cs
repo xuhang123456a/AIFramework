@@ -37,22 +37,27 @@ namespace AIFramework.Analyzer
 
         private static void OnCompilationStart(CompilationStartAnalysisContext context)
         {
-            if (!string.Equals(context.Compilation.AssemblyName, SliceNamespaces.FeaturesAssemblyName, StringComparison.Ordinal))
+            if (!SliceNamespaces.TryResolveSliceRootNamespace(
+                    context.Compilation.AssemblyName,
+                    context.Options.AnalyzerConfigOptionsProvider.GlobalOptions,
+                    out string sliceRootNamespace))
             {
                 return;
             }
 
             // 标识符 / 泛型名 / using 指令走同一个解析入口：using 指令在解析内部独占处理，
             // 其内部的标识符会被跳过，因此同一处引用只会产生一条诊断。
-            context.RegisterSymbolAction(AnalyzeSliceDeclaration, SymbolKind.NamedType);
+            context.RegisterSymbolAction(
+                symbolContext => AnalyzeSliceDeclaration(symbolContext, sliceRootNamespace),
+                SymbolKind.NamedType);
             context.RegisterSyntaxNodeAction(
-                AnalyzeReferenceNode,
+                nodeContext => AnalyzeReferenceNode(nodeContext, sliceRootNamespace),
                 SyntaxKind.IdentifierName,
                 SyntaxKind.GenericName,
                 SyntaxKind.UsingDirective);
         }
 
-        private static void AnalyzeSliceDeclaration(SymbolAnalysisContext context)
+        private static void AnalyzeSliceDeclaration(SymbolAnalysisContext context, string sliceRootNamespace)
         {
             INamespaceSymbol ns = context.Symbol.ContainingNamespace;
             string name = ns.ToDisplayString();
@@ -63,15 +68,18 @@ namespace AIFramework.Analyzer
                 return;
             }
 
-            if (!SliceNamespaces.IsNamespaceWithin(name, SliceNamespaces.FeaturesRootNamespace)
-                || name == SliceNamespaces.FeaturesRootNamespace)
+            if (!SliceNamespaces.IsNamespaceWithin(name, sliceRootNamespace)
+                || name == sliceRootNamespace)
             {
                 context.ReportDiagnostic(Diagnostic.Create(
-                    AnalyzerDescriptors.UnassignedSlice, context.Symbol.Locations[0], context.Symbol.Name));
+                    AnalyzerDescriptors.UnassignedSlice,
+                    context.Symbol.Locations[0],
+                    context.Symbol.Name,
+                    sliceRootNamespace));
             }
         }
 
-        private static void AnalyzeReferenceNode(SyntaxNodeAnalysisContext context)
+        private static void AnalyzeReferenceNode(SyntaxNodeAnalysisContext context, string sliceRootNamespace)
         {
             NamespaceReference? reference = SliceNamespaces.ResolveReference(context.Node, context.SemanticModel);
             if (!(reference is NamespaceReference resolved))
@@ -79,20 +87,25 @@ namespace AIFramework.Analyzer
                 return;
             }
 
-            ReportCrossSlice(context, resolved);
+            ReportCrossSlice(context, resolved, sliceRootNamespace);
             ReportForbiddenLayer(context, resolved);
         }
 
-        private static void ReportCrossSlice(SyntaxNodeAnalysisContext context, NamespaceReference reference)
+        private static void ReportCrossSlice(
+            SyntaxNodeAnalysisContext context,
+            NamespaceReference reference,
+            string sliceRootNamespace)
         {
-            string? targetSlice = SliceNamespaces.GetSliceName(reference.NamespaceName);
+            string? targetSlice = SliceNamespaces.GetSliceName(reference.NamespaceName, sliceRootNamespace);
             if (targetSlice == null)
             {
                 return;
             }
 
             string? currentNamespace = SliceNamespaces.GetCurrentNamespaceName(context.SemanticModel, context.Node, context.CancellationToken);
-            string? currentSlice = currentNamespace == null ? null : SliceNamespaces.GetSliceName(currentNamespace);
+            string? currentSlice = currentNamespace == null
+                ? null
+                : SliceNamespaces.GetSliceName(currentNamespace, sliceRootNamespace);
             if (currentSlice == targetSlice
                 || (currentNamespace != null && InteractionReferences.TryGetValue(currentNamespace, out string[] slices)
                     && Array.IndexOf(slices, targetSlice) >= 0))

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     在副本工程中按显式目标平台构建 Player（Windows64 / Android），或导出对应平台的热更补丁。
 
@@ -238,6 +238,7 @@ try {
     Write-Host "在副本工程执行 $entry（target=$Target，Unity -buildTarget $($targetInfo.UnityBuildTarget)），日志 $logPath"
     $beforeEditor = $buildTimer.Elapsed.TotalSeconds
     $editor = Start-Process -FilePath $UnityPath -ArgumentList $arguments -WindowStyle Hidden -PassThru
+    try { $editor.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch { }
     $editor.WaitForExit()
     $afterEditor = $buildTimer.Elapsed.TotalSeconds
 } finally {

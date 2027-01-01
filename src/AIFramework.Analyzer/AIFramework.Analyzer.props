@@ -1,0 +1,21 @@
+<Project>
+  <!--
+    外部产品单行接入 AIFramework Roslyn 编译守卫（AIF001~AIF004）：
+      <Import Project="../../AIFramework/src/AIFramework.Analyzer/AIFramework.Analyzer.props" />
+      <PropertyGroup>
+        <AIFrameworkPureLogic>true</AIFrameworkPureLogic>
+      </PropertyGroup>
+  -->
+  <ItemGroup>
+    <CompilerVisibleProperty Include="AIFrameworkPureLogic" />
+    <CompilerVisibleProperty Include="AIFrameworkPureLogicAssemblies" />
+    <CompilerVisibleProperty Include="AIFrameworkSliceRootNamespace" />
+    <CompilerVisibleProperty Include="AIFrameworkSliceAssemblies" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)AIFramework.Analyzer.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

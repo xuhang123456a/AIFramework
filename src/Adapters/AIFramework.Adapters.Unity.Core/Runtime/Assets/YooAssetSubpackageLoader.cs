@@ -32,6 +32,34 @@ namespace AIFramework.Adapters.Unity.Assets
     }
 
     /// <summary>
+    /// 按需子包的预检结果：在真正发起字节下载前查询待下载文件数与字节数，
+    /// 便于移动端在蜂窝网络下展示“需下载 XX MB，是否继续”确认弹窗。
+    /// </summary>
+    public readonly struct SubpackageUpdateInfo
+    {
+        public SubpackageUpdateInfo(
+            string packageName,
+            string activeVersion,
+            string targetVersion,
+            int downloadFileCount,
+            long downloadBytes)
+        {
+            PackageName = packageName ?? string.Empty;
+            ActiveVersion = activeVersion ?? string.Empty;
+            TargetVersion = targetVersion ?? string.Empty;
+            DownloadFileCount = downloadFileCount < 0 ? 0 : downloadFileCount;
+            DownloadBytes = downloadBytes < 0 ? 0 : downloadBytes;
+        }
+
+        public string PackageName { get; }
+        public string ActiveVersion { get; }
+        public string TargetVersion { get; }
+        public int DownloadFileCount { get; }
+        public long DownloadBytes { get; }
+        public bool NeedsDownload => DownloadFileCount > 0;
+    }
+
+    /// <summary>
     /// 基于 <see cref="OnDemandPackageGate{TResult}"/> 的 YooAsset 按需分包加载器：
     /// 多个 UI / 玩法入口并发请求同一子包时仅初始化与下载一次，独立取消互不干扰，就绪后提供
     /// <see cref="YooAssetProvider"/> 供玩法按需加载预制体/音频/配置。
@@ -45,22 +73,24 @@ namespace AIFramework.Adapters.Unity.Assets
             return _gate.IsReady(packageName);
         }
 
+        /// <summary>
+        /// 仅检查远端/本地清单与待下载字节数，不触发实际下载。
+        /// 适合移动端在进入子玩法前向玩家提示下载体积并由玩家确认。
+        /// </summary>
+        public Task<SubpackageUpdateInfo> ProbeUpdateAsync(
+            SubpackageLoadOptions options,
+            CancellationToken cancellationToken = default)
+        {
+            string pkgName = ValidateOptions(options);
+            return ProbeUpdateCoreAsync(pkgName, options, cancellationToken);
+        }
+
         public Task<ResourcePackage> EnsurePackageReadyAsync(
             SubpackageLoadOptions options,
             Action<OnDemandProgress>? onProgress = null,
             CancellationToken cancellationToken = default)
         {
-            if (options == null)
-            {
-                throw new ArgumentNullException(nameof(options));
-            }
-
-            if (string.IsNullOrWhiteSpace(options.PackageName))
-            {
-                throw new ArgumentException("Subpackage name cannot be empty.", nameof(options));
-            }
-
-            string pkgName = options.PackageName.Trim();
+            string pkgName = ValidateOptions(options);
             return _gate.AcquireAsync(
                 pkgName,
                 (report, sharedCt) => LoadPackageCoreAsync(pkgName, options, report, sharedCt),
@@ -68,10 +98,60 @@ namespace AIFramework.Adapters.Unity.Assets
                 cancellationToken);
         }
 
+        /// <summary>
+        /// 强制重新检查子包版本并下载增量更新；可选在更新完成后自动清理旧版本未使用的缓存 bundle 与清单，
+        /// 避免子玩法多次更新后移动端本地缓存持续膨胀。
+        /// </summary>
+        public Task<ResourcePackage> RefreshPackageAsync(
+            SubpackageLoadOptions options,
+            Action<OnDemandProgress>? onProgress = null,
+            bool clearUnusedCache = true,
+            CancellationToken cancellationToken = default)
+        {
+            string pkgName = ValidateOptions(options);
+            return RefreshPackageCoreAsync(pkgName, options, onProgress, clearUnusedCache, cancellationToken);
+        }
+
         public Task<IUnityAssetProvider> AcquireAssetProviderAsync(
             SubpackageLoadOptions options,
             Action<OnDemandProgress>? onProgress = null,
             CancellationToken cancellationToken = default)
+        {
+            ValidateOptions(options);
+            return AcquireAssetProviderCoreAsync(options, onProgress, cancellationToken);
+        }
+
+        /// <summary>
+        /// 强制刷新子包（并可选清理旧版本未用缓存）后返回 <see cref="IUnityAssetProvider"/>，
+        /// 供不直接引用 <c>YooAsset</c> 程序集的业务表现层或测试层调用。
+        /// </summary>
+        public Task<IUnityAssetProvider> RefreshAssetProviderAsync(
+            SubpackageLoadOptions options,
+            Action<OnDemandProgress>? onProgress = null,
+            bool clearUnusedCache = true,
+            CancellationToken cancellationToken = default)
+        {
+            string pkgName = ValidateOptions(options);
+            return RefreshAssetProviderCoreAsync(pkgName, options, onProgress, clearUnusedCache, cancellationToken);
+        }
+
+        /// <summary>
+        /// 清理指定已初始化子包的过期未用 bundle 与旧清单缓存。
+        /// 若子包尚未初始化则返回 <c>false</c>。
+        /// </summary>
+        public Task<bool> ClearUnusedCacheAsync(
+            string packageName,
+            CancellationToken cancellationToken = default)
+        {
+            if (string.IsNullOrWhiteSpace(packageName))
+            {
+                throw new ArgumentException("Subpackage name cannot be empty.", nameof(packageName));
+            }
+
+            return ClearUnusedCacheCoreAsync(packageName.Trim(), cancellationToken);
+        }
+
+        private static string ValidateOptions(SubpackageLoadOptions options)
         {
             if (options == null)
             {
@@ -83,7 +163,7 @@ namespace AIFramework.Adapters.Unity.Assets
                 throw new ArgumentException("Subpackage name cannot be empty.", nameof(options));
             }
 
-            return AcquireAssetProviderCoreAsync(options, onProgress, cancellationToken);
+            return options.PackageName.Trim();
         }
 
         private async Task<IUnityAssetProvider> AcquireAssetProviderCoreAsync(
@@ -95,6 +175,141 @@ namespace AIFramework.Adapters.Unity.Assets
             return new YooAssetProvider(package.PackageName);
         }
 
+        private async Task<ResourcePackage> RefreshPackageCoreAsync(
+            string pkgName,
+            SubpackageLoadOptions options,
+            Action<OnDemandProgress>? onProgress,
+            bool clearUnusedCache,
+            CancellationToken cancellationToken)
+        {
+            _gate.Invalidate(pkgName);
+            ResourcePackage package = await EnsurePackageReadyAsync(options, onProgress, cancellationToken).ConfigureAwait(false);
+            if (clearUnusedCache)
+            {
+                await ClearUnusedCacheCoreAsync(pkgName, cancellationToken).ConfigureAwait(false);
+            }
+
+            return package;
+        }
+
+        private async Task<IUnityAssetProvider> RefreshAssetProviderCoreAsync(
+            string pkgName,
+            SubpackageLoadOptions options,
+            Action<OnDemandProgress>? onProgress,
+            bool clearUnusedCache,
+            CancellationToken cancellationToken)
+        {
+            ResourcePackage package = await RefreshPackageCoreAsync(
+                pkgName, options, onProgress, clearUnusedCache, cancellationToken).ConfigureAwait(false);
+            return new YooAssetProvider(package.PackageName);
+        }
+
+        private static async Task<SubpackageUpdateInfo> ProbeUpdateCoreAsync(
+            string packageName,
+            SubpackageLoadOptions options,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (!YooAssets.Initialized)
+            {
+                YooAssets.Initialize();
+            }
+
+            EPlayMode mode = ResolveMode(options);
+            ResourcePackage package = await EnsureInitializedAsync(packageName, mode, options, cancellationToken).ConfigureAwait(false);
+            string activeVersion = package.PackageValid ? (package.GetPackageVersion() ?? string.Empty) : string.Empty;
+
+            RequestPackageVersionOperation versionOp = package.RequestPackageVersionAsync();
+            await versionOp.Task;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (versionOp.Status != EOperationStatus.Succeed)
+            {
+                throw new InvalidOperationException(
+                    "Failed to probe version for subpackage '" + packageName + "': " + versionOp.Error);
+            }
+
+            UpdatePackageManifestOperation manifestOp = package.UpdatePackageManifestAsync(versionOp.PackageVersion);
+            await manifestOp.Task;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (manifestOp.Status != EOperationStatus.Succeed)
+            {
+                throw new InvalidOperationException(
+                    "Failed to probe manifest for subpackage '" + packageName + "': " + manifestOp.Error);
+            }
+
+            ResourceDownloaderOperation downloader = package.CreateResourceDownloader(
+                options.DownloadingMaxNum > 0 ? options.DownloadingMaxNum : 8,
+                options.FailedTryAgain >= 0 ? options.FailedTryAgain : 3);
+
+            return new SubpackageUpdateInfo(
+                packageName,
+                activeVersion,
+                versionOp.PackageVersion ?? string.Empty,
+                downloader.TotalDownloadCount,
+                downloader.TotalDownloadBytes);
+        }
+
+        private static async Task<bool> ClearUnusedCacheCoreAsync(
+            string packageName,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!YooAssets.Initialized)
+            {
+                return false;
+            }
+
+            ResourcePackage? package = YooAssets.TryGetPackage(packageName);
+            if (package == null || package.InitializeStatus != EOperationStatus.Succeed)
+            {
+                return false;
+            }
+
+            ClearCacheFilesOperation clearBundles = package.ClearCacheFilesAsync(EFileClearMode.ClearUnusedBundleFiles);
+            await clearBundles.Task;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (clearBundles.Status != EOperationStatus.Succeed)
+            {
+                throw new InvalidOperationException(
+                    "Failed to clear unused bundle cache for subpackage '" + packageName + "': " + clearBundles.Error);
+            }
+
+            ClearCacheFilesOperation clearManifests = package.ClearCacheFilesAsync(EFileClearMode.ClearUnusedManifestFiles);
+            await clearManifests.Task;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (clearManifests.Status != EOperationStatus.Succeed)
+            {
+                throw new InvalidOperationException(
+                    "Failed to clear unused manifest cache for subpackage '" + packageName + "': " + clearManifests.Error);
+            }
+
+            return true;
+        }
+
+        private static async Task<ResourcePackage> EnsureInitializedAsync(
+            string packageName,
+            EPlayMode mode,
+            SubpackageLoadOptions options,
+            CancellationToken cancellationToken)
+        {
+            ResourcePackage package = YooAssets.TryGetPackage(packageName) ?? YooAssets.CreatePackage(packageName);
+            if (package.InitializeStatus != EOperationStatus.Succeed)
+            {
+                InitializeParameters initParams = CreateInitParameters(mode, packageName, options);
+                InitializationOperation initOp = package.InitializeAsync(initParams);
+                await initOp.Task;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (initOp.Status != EOperationStatus.Succeed)
+                {
+                    throw new InvalidOperationException(
+                        "Failed to initialize subpackage '" + packageName + "' (" + mode + "): " + initOp.Error);
+                }
+            }
+
+            return package;
+        }
+
         public async Task UnloadPackageAsync(string packageName)
         {
             if (string.IsNullOrWhiteSpace(packageName))
@@ -104,6 +319,11 @@ namespace AIFramework.Adapters.Unity.Assets
 
             string key = packageName.Trim();
             _gate.Invalidate(key);
+            if (!YooAssets.Initialized)
+            {
+                return;
+            }
+
             ResourcePackage? pkg = YooAssets.TryGetPackage(key);
             if (pkg != null)
             {
@@ -157,19 +377,7 @@ namespace AIFramework.Adapters.Unity.Assets
             cancellationToken.ThrowIfCancellationRequested();
             report(new OnDemandProgress(packageName, "Initializing " + packageName, 0.1f));
 
-            ResourcePackage package = YooAssets.TryGetPackage(packageName) ?? YooAssets.CreatePackage(packageName);
-            if (package.InitializeStatus != EOperationStatus.Succeed)
-            {
-                InitializeParameters initParams = CreateInitParameters(mode, packageName, options);
-                InitializationOperation initOp = package.InitializeAsync(initParams);
-                await initOp.Task;
-                cancellationToken.ThrowIfCancellationRequested();
-                if (initOp.Status != EOperationStatus.Succeed)
-                {
-                    throw new InvalidOperationException(
-                        "Failed to initialize subpackage '" + packageName + "' (" + mode + "): " + initOp.Error);
-                }
-            }
+            ResourcePackage package = await EnsureInitializedAsync(packageName, mode, options, cancellationToken).ConfigureAwait(false);
 
             report(new OnDemandProgress(packageName, "Requesting version for " + packageName, 0.25f));
             RequestPackageVersionOperation versionOp = package.RequestPackageVersionAsync();

@@ -64,12 +64,60 @@ namespace AIFramework.ArchTests
         }
 
         /// <summary>挂载分析器并只取分析器诊断（不含编译器自身的诊断）。</summary>
-        internal static async Task<ImmutableArray<Diagnostic>> GetAnalyzerDiagnosticsAsync(
+        internal static Task<ImmutableArray<Diagnostic>> GetAnalyzerDiagnosticsAsync(
             Compilation compilation,
             params DiagnosticAnalyzer[] analyzers)
         {
-            CompilationWithAnalyzers withAnalyzers = compilation.WithAnalyzers(ImmutableArray.CreateRange(analyzers));
+            return GetAnalyzerDiagnosticsAsync(compilation, null, analyzers);
+        }
+
+        /// <summary>挂载分析器并传入全局 <see cref="AnalyzerConfigOptions"/>（模拟 MSBuild 属性或 .editorconfig）。</summary>
+        internal static async Task<ImmutableArray<Diagnostic>> GetAnalyzerDiagnosticsAsync(
+            Compilation compilation,
+            IReadOnlyDictionary<string, string>? globalOptions,
+            params DiagnosticAnalyzer[] analyzers)
+        {
+            AnalyzerOptions? options = globalOptions == null
+                ? null
+                : new AnalyzerOptions(
+                    ImmutableArray<AdditionalText>.Empty,
+                    new InMemoryAnalyzerConfigOptionsProvider(globalOptions));
+            CompilationWithAnalyzers withAnalyzers = options == null
+                ? compilation.WithAnalyzers(ImmutableArray.CreateRange(analyzers))
+                : compilation.WithAnalyzers(ImmutableArray.CreateRange(analyzers), options);
             return await withAnalyzers.GetAnalyzerDiagnosticsAsync();
+        }
+
+        private sealed class InMemoryAnalyzerConfigOptionsProvider : AnalyzerConfigOptionsProvider
+        {
+            private static readonly AnalyzerConfigOptions EmptyOptions =
+                new InMemoryAnalyzerConfigOptions(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
+
+            public InMemoryAnalyzerConfigOptionsProvider(IReadOnlyDictionary<string, string> globalOptions)
+            {
+                GlobalOptions = new InMemoryAnalyzerConfigOptions(globalOptions);
+            }
+
+            public override AnalyzerConfigOptions GlobalOptions { get; }
+
+            public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => EmptyOptions;
+
+            public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => EmptyOptions;
+        }
+
+        private sealed class InMemoryAnalyzerConfigOptions : AnalyzerConfigOptions
+        {
+            private readonly Dictionary<string, string> _values;
+
+            public InMemoryAnalyzerConfigOptions(IReadOnlyDictionary<string, string> values)
+            {
+                _values = new Dictionary<string, string>(values, StringComparer.OrdinalIgnoreCase);
+            }
+
+            public override bool TryGetValue(string key, out string value)
+            {
+                return _values.TryGetValue(key, out value!);
+            }
         }
 
         private static ImmutableArray<MetadataReference> CreateReferences()

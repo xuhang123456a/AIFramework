@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace AIFramework.Analyzer
 {
@@ -77,6 +78,141 @@ namespace AIFramework.Analyzer
             return assemblyName is { Length: > 0 } && PureLogicAssemblyNames.Contains(assemblyName);
         }
 
+        /// <summary>
+        /// 判断当前编译单元是否应启用 AIF002 / AIF003 纯逻辑守卫：
+        /// 既包含框架内建的 5 个纯逻辑程序集，也支持外部产品通过 MSBuild 属性或 <c>.editorconfig</c> 声明：
+        /// <list type="bullet">
+        ///   <item><c>build_property.AIFrameworkPureLogic</c> / <c>aiframework.pure_logic</c> = <c>true</c></item>
+        ///   <item><c>build_property.AIFrameworkPureLogicAssemblies</c> / <c>aiframework.pure_logic_assemblies</c>（分号或逗号分隔，支持尾部 <c>*</c> 前缀通配，如 <c>GameHub.Gameplay.*</c>）</item>
+        /// </list>
+        /// </summary>
+        internal static bool ShouldAnalyzePureLogic(string? assemblyName, AnalyzerConfigOptions globalOptions)
+        {
+            if (IsPureLogicAssembly(assemblyName))
+            {
+                return true;
+            }
+
+            if (assemblyName is null || assemblyName.Length == 0)
+            {
+                return false;
+            }
+
+            if (IsTrueOption(globalOptions, "build_property.AIFrameworkPureLogic")
+                || IsTrueOption(globalOptions, "aiframework.pure_logic"))
+            {
+                return true;
+            }
+
+            if (MatchesAssemblyOption(assemblyName, globalOptions, "build_property.AIFrameworkPureLogicAssemblies")
+                || MatchesAssemblyOption(assemblyName, globalOptions, "aiframework.pure_logic_assemblies"))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// 解析当前编译单元是否应启用 AIF001 / AIF004 切片布局守卫及对应的切片根命名空间：
+        /// 内建 <c>AIFramework.Features</c> 默认启用；外部多切片程序集可通过
+        /// <c>build_property.AIFrameworkSliceRootNamespace</c> / <c>aiframework.slice_root_namespace</c>
+        /// （可选搭配 <c>AIFrameworkSliceAssemblies</c> / <c>aiframework.slice_assemblies</c> 过滤）启用。
+        /// </summary>
+        internal static bool TryResolveSliceRootNamespace(
+            string? assemblyName,
+            AnalyzerConfigOptions globalOptions,
+            out string sliceRootNamespace)
+        {
+            if (string.Equals(assemblyName, FeaturesAssemblyName, StringComparison.Ordinal))
+            {
+                sliceRootNamespace = FeaturesRootNamespace;
+                return true;
+            }
+
+            if (assemblyName is null || assemblyName.Length == 0)
+            {
+                sliceRootNamespace = string.Empty;
+                return false;
+            }
+
+            string? configuredRoot = GetNonEmptyOption(globalOptions, "build_property.AIFrameworkSliceRootNamespace")
+                ?? GetNonEmptyOption(globalOptions, "aiframework.slice_root_namespace");
+            if (configuredRoot == null)
+            {
+                sliceRootNamespace = string.Empty;
+                return false;
+            }
+
+            string? configuredAssemblies = GetNonEmptyOption(globalOptions, "build_property.AIFrameworkSliceAssemblies")
+                ?? GetNonEmptyOption(globalOptions, "aiframework.slice_assemblies");
+            if (configuredAssemblies != null && !MatchesAssemblyList(assemblyName, configuredAssemblies))
+            {
+                sliceRootNamespace = string.Empty;
+                return false;
+            }
+
+            sliceRootNamespace = configuredRoot;
+            return true;
+        }
+
+        private static bool IsTrueOption(AnalyzerConfigOptions options, string key)
+        {
+            if (!options.TryGetValue(key, out string? raw) || raw == null)
+            {
+                return false;
+            }
+
+            string trimmed = raw.Trim();
+            return string.Equals(trimmed, "true", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "1", StringComparison.Ordinal);
+        }
+
+        private static string? GetNonEmptyOption(AnalyzerConfigOptions options, string key)
+        {
+            if (!options.TryGetValue(key, out string? raw) || raw == null)
+            {
+                return null;
+            }
+
+            string trimmed = raw.Trim();
+            return trimmed.Length > 0 ? trimmed : null;
+        }
+
+        private static bool MatchesAssemblyOption(string assemblyName, AnalyzerConfigOptions options, string key)
+        {
+            string? list = GetNonEmptyOption(options, key);
+            return list != null && MatchesAssemblyList(assemblyName, list);
+        }
+
+        private static bool MatchesAssemblyList(string assemblyName, string list)
+        {
+            string[] patterns = list.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < patterns.Length; i++)
+            {
+                string pattern = patterns[i].Trim();
+                if (pattern.Length == 0)
+                {
+                    continue;
+                }
+
+                if (pattern[pattern.Length - 1] == '*')
+                {
+                    string prefix = pattern.Substring(0, pattern.Length - 1);
+                    if (assemblyName.StartsWith(prefix, StringComparison.Ordinal))
+                    {
+                        return true;
+                    }
+                }
+                else if (string.Equals(assemblyName, pattern, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         /// <summary>目标命名空间是否是 UnityEngine / UnityEditor（含其子命名空间）。</summary>
         internal static bool IsEngineNamespace(string namespaceName)
         {
@@ -108,22 +244,31 @@ namespace AIFramework.Analyzer
         }
 
         /// <summary>
-        /// 从 "AIFramework.Features.SliceA.Tabs" 中取出切片名 "SliceA"；
-        /// 根命名空间保留独立身份，非 Features 命名空间返回 null。
+        /// 从 "<c>&lt;sliceRootNamespace&gt;.SliceA.Tabs</c>" 中取出切片名 "SliceA"；
+        /// 根命名空间保留独立身份，非切片根命名空间返回 null。
         /// </summary>
         internal static string? GetSliceName(string namespaceName)
         {
-            if (!IsNamespaceWithin(namespaceName, FeaturesRootNamespace))
+            return GetSliceName(namespaceName, FeaturesRootNamespace);
+        }
+
+        /// <summary>
+        /// 从指定切片根命名空间下的命名空间中取出切片名；
+        /// 根命名空间保留独立身份，非目标根命名空间返回 null。
+        /// </summary>
+        internal static string? GetSliceName(string namespaceName, string sliceRootNamespace)
+        {
+            if (!IsNamespaceWithin(namespaceName, sliceRootNamespace))
             {
                 return null;
             }
 
-            if (namespaceName.Length == FeaturesRootNamespace.Length)
+            if (namespaceName.Length == sliceRootNamespace.Length)
             {
                 return "(Features 根命名空间)";
             }
 
-            string remainder = namespaceName.Substring(FeaturesRootNamespace.Length + 1);
+            string remainder = namespaceName.Substring(sliceRootNamespace.Length + 1);
             int separatorIndex = remainder.IndexOf('.');
             if (separatorIndex < 0)
             {

@@ -67,6 +67,25 @@ namespace AIFramework.Tests.EditMode
             Assert.IsFalse(loader.IsPackageReady("MahjongPackage"));
             Assert.Throws<ArgumentNullException>(() => loader.AcquireAssetProviderAsync(null!));
             Assert.Throws<ArgumentException>(() => loader.AcquireAssetProviderAsync(new SubpackageLoadOptions { PackageName = "  " }));
+            Assert.Throws<ArgumentNullException>(() => loader.ProbeUpdateAsync(null!));
+            Assert.Throws<ArgumentException>(() => loader.ProbeUpdateAsync(new SubpackageLoadOptions { PackageName = "" }));
+            Assert.Throws<ArgumentNullException>(() => loader.RefreshAssetProviderAsync(null!));
+            Assert.Throws<ArgumentException>(() => loader.RefreshAssetProviderAsync(new SubpackageLoadOptions { PackageName = " " }));
+            Assert.Throws<ArgumentException>(() => loader.ClearUnusedCacheAsync(" "));
+
+            // 未初始化的包清理缓存应安全返回 false 而非抛异常
+            Assert.IsFalse(loader.ClearUnusedCacheAsync("NonExistentSubpackage_9999").GetAwaiter().GetResult());
+
+            var updateInfo = new SubpackageUpdateInfo("MahjongPackage", "0.1.0", "0.1.1", 3, 12345);
+            Assert.IsTrue(updateInfo.NeedsDownload);
+            Assert.AreEqual("MahjongPackage", updateInfo.PackageName);
+            Assert.AreEqual("0.1.0", updateInfo.ActiveVersion);
+            Assert.AreEqual("0.1.1", updateInfo.TargetVersion);
+            Assert.AreEqual(3, updateInfo.DownloadFileCount);
+            Assert.AreEqual(12345L, updateInfo.DownloadBytes);
+
+            var upToDate = new SubpackageUpdateInfo("MahjongPackage", "0.1.1", "0.1.1", 0, 0);
+            Assert.IsFalse(upToDate.NeedsDownload);
         }
 
         [Test]

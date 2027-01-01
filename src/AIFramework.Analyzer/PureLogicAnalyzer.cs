@@ -51,7 +51,10 @@ namespace AIFramework.Analyzer
         private static void OnCompilationStart(CompilationStartAnalysisContext context)
         {
             string? assemblyName = context.Compilation.AssemblyName;
-            if (assemblyName == null || !SliceNamespaces.IsPureLogicAssembly(assemblyName))
+            if (assemblyName == null
+                || !SliceNamespaces.ShouldAnalyzePureLogic(
+                    assemblyName,
+                    context.Options.AnalyzerConfigOptionsProvider.GlobalOptions))
             {
                 return;
             }
