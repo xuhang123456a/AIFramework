@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -22,6 +23,8 @@ public sealed record ProductDoctorReport(string ProductName, DoctorCheckItem[] I
 }
 
 public sealed record ProductInitResult(string TargetDirectory, string ProductName, string[] CreatedFiles);
+
+public sealed record SyncAnalyzerResult(string SourceDll, string DestinationDll, long SizeBytes);
 
 /// <summary>
 /// 外部产品一键脚手架与接入体检（<c>product-init</c> / <c>product-doctor</c>）：
@@ -411,5 +414,79 @@ public static class ExternalProductScaffolder
         }
 
         return new ProductDoctorReport(cfg.ProductName, items.ToArray());
+    }
+
+    /// <summary>
+    /// 编译 Release 版 <c>AIFramework.Analyzer.dll</c>（可选跳过构建）并同步至目标 Unity 工程的
+    /// <c>Assets/Plugins/Analyzers/AIFramework.Analyzer.dll</c>，供 Unity 6 编辑器 Roslyn 守卫即时生效。
+    /// </summary>
+    public static SyncAnalyzerResult SyncAnalyzer(
+        string frameworkDir,
+        string targetUnityDir,
+        bool buildRelease = true)
+    {
+        if (string.IsNullOrWhiteSpace(frameworkDir))
+        {
+            throw new ArgumentException("AIFramework 根目录不能为空。", nameof(frameworkDir));
+        }
+
+        if (string.IsNullOrWhiteSpace(targetUnityDir))
+        {
+            throw new ArgumentException("目标 Unity 工程目录不能为空。", nameof(targetUnityDir));
+        }
+
+        string fullFramework = Path.GetFullPath(frameworkDir);
+        string analyzerProj = Path.Combine(fullFramework, "src", "AIFramework.Analyzer", "AIFramework.Analyzer.csproj");
+        if (!File.Exists(analyzerProj))
+        {
+            throw new FileNotFoundException("未找到 AIFramework.Analyzer.csproj：" + analyzerProj);
+        }
+
+        string fullUnity = Path.GetFullPath(targetUnityDir);
+        if (!Directory.Exists(Path.Combine(fullUnity, "Assets")))
+        {
+            throw new DirectoryNotFoundException("目标目录不包含 Assets/，不是有效的 Unity 工程目录：" + fullUnity);
+        }
+
+        if (buildRelease)
+        {
+            var psi = new ProcessStartInfo("dotnet", $"build \"{analyzerProj}\" -c Release --nologo -v:q")
+            {
+                WorkingDirectory = fullFramework,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false
+            };
+            using Process proc = Process.Start(psi)
+                ?? throw new InvalidOperationException("无法启动 dotnet build 构建 AIFramework.Analyzer。");
+            string stdout = proc.StandardOutput.ReadToEnd();
+            string stderr = proc.StandardError.ReadToEnd();
+            proc.WaitForExit();
+            if (proc.ExitCode != 0)
+            {
+                throw new InvalidOperationException(
+                    $"构建 AIFramework.Analyzer 失败（退出码 {proc.ExitCode}）：{stdout}\n{stderr}".Trim());
+            }
+        }
+
+        string[] candidates =
+        {
+            Path.Combine(fullFramework, "artifacts", "bin", "AIFramework.Analyzer", "Release", "netstandard2.0", "AIFramework.Analyzer.dll"),
+            Path.Combine(fullFramework, "src", "AIFramework.Analyzer", "bin", "Release", "netstandard2.0", "AIFramework.Analyzer.dll"),
+            Path.Combine(fullFramework, "artifacts", "bin", "AIFramework.Analyzer", "Debug", "netstandard2.0", "AIFramework.Analyzer.dll")
+        };
+
+        string? sourceDll = candidates.FirstOrDefault(File.Exists);
+        if (sourceDll == null)
+        {
+            throw new FileNotFoundException("未找到已编译的 AIFramework.Analyzer.dll，请先去掉 --no-build 或手动构建 Analyzer。");
+        }
+
+        string destDir = Path.Combine(fullUnity, "Assets", "Plugins", "Analyzers");
+        Directory.CreateDirectory(destDir);
+        string destDll = Path.Combine(destDir, "AIFramework.Analyzer.dll");
+        File.Copy(sourceDll, destDll, overwrite: true);
+        long size = new FileInfo(destDll).Length;
+        return new SyncAnalyzerResult(sourceDll, destDll, size);
     }
 }

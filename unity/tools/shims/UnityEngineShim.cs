@@ -677,6 +677,12 @@ namespace UnityEngine
         {
         }
 
+        /// <summary>异步卸载未引用资源（形状桩）。</summary>
+        public static AsyncOperation UnloadUnusedAssets()
+        {
+            return new AsyncOperation();
+        }
+
         /// <summary>取内置资源（泛型）。</summary>
         public static T GetBuiltinResource<T>(string path) where T : Object, new()
         {

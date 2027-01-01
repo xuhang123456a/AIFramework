@@ -85,8 +85,11 @@ namespace AIFramework.Adapters.Unity
             // 只有走到这里（自检通过 + 首场景已加载）才提交健康；提交失败必须向上抛出。
             commitHealthy?.Invoke();
 
+            bool cacheCleared = useYooAsset
+                && await YooAssetSubpackageLoader.TryClearUnusedPackageCacheAsync(packageName, cancellationToken);
+
             Debug.Log("[HotUpdate] 启动完成 " + Describe() + " → " + target
-                + "（YooAsset=" + useYooAsset + ", SceneLoaded=" + loaded + "）");
+                + "（YooAsset=" + useYooAsset + ", SceneLoaded=" + loaded + ", CacheCleared=" + cacheCleared + "）");
 
             string[] probeArgs = ReadProbeArguments();
             if (HasFlag(probeArgs, "-aifw-storage-probe"))

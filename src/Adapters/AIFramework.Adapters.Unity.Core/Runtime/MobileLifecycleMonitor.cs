@@ -7,13 +7,40 @@ using UnityEngine;
 namespace AIFramework.Adapters.Unity
 {
     /// <summary>
-    /// 移动生命周期与持久化目录探针：记录前后台切换、焦点变化、系统低内存回调及持久化目录原子替换自检，
-    /// 供真机尖峰验收与线上排障使用（零业务依赖）。
+    /// 移动生命周期与持久化目录探针：记录并分发前后台切换、焦点变化、系统低内存回调及持久化目录原子替换自检，
+    /// 供业务层监听退后台存档/暂停、低内存释放缓存及真机排障使用（零业务依赖）。
     /// </summary>
     [DisallowMultipleComponent]
     public sealed class MobileLifecycleMonitor : MonoBehaviour
     {
         private const string LogPrefix = "[AIFramework/Lifecycle] ";
+
+        [SerializeField] private bool autoUnloadUnusedAssetsOnLowMemory = true;
+
+        /// <summary>应用切入后台（true）或恢复前台（false）时触发；单订阅者异常隔离不影响其余监听。</summary>
+        public event Action<bool>? ApplicationPaused;
+
+        /// <summary>应用获得焦点（true）或失去焦点（false）时触发。</summary>
+        public event Action<bool>? ApplicationFocused;
+
+        /// <summary>系统发出低内存警告时触发。</summary>
+        public event Action? LowMemoryWarning;
+
+        /// <summary>收到低内存警告时是否在运行态自动触发 <see cref="Resources.UnloadUnusedAssets"/>。</summary>
+        public bool AutoUnloadUnusedAssetsOnLowMemory
+        {
+            get { return autoUnloadUnusedAssetsOnLowMemory; }
+            set { autoUnloadUnusedAssetsOnLowMemory = value; }
+        }
+
+        /// <summary>最近一次前后台暂停状态；尚未收到回调时为 <c>null</c>。</summary>
+        public bool? LastPausedState { get; private set; }
+
+        /// <summary>最近一次焦点状态；尚未收到回调时为 <c>null</c>。</summary>
+        public bool? LastFocusState { get; private set; }
+
+        /// <summary>本次进程生命周期内累计收到的低内存警告次数。</summary>
+        public int LowMemoryCount { get; private set; }
 
         private void OnEnable()
         {
@@ -27,17 +54,87 @@ namespace AIFramework.Adapters.Unity
 
         private void OnApplicationPause(bool paused)
         {
-            Debug.Log(LogPrefix + "PAUSE paused=" + paused);
+            NotifyApplicationPause(paused);
         }
 
         private void OnApplicationFocus(bool hasFocus)
         {
-            Debug.Log(LogPrefix + "FOCUS focused=" + hasFocus);
+            NotifyApplicationFocus(hasFocus);
         }
 
         private void HandleLowMemory()
         {
-            Debug.LogWarning(LogPrefix + "LOW_MEMORY");
+            NotifyLowMemory();
+        }
+
+        /// <summary>分发前后台暂停状态（由 Unity 生命周期调用，也可在自动化测试中直接触发）。</summary>
+        public void NotifyApplicationPause(bool paused)
+        {
+            LastPausedState = paused;
+            Debug.Log(LogPrefix + "PAUSE paused=" + paused);
+            InvokeBoolSafely(ApplicationPaused, paused);
+        }
+
+        /// <summary>分发应用焦点状态（由 Unity 生命周期调用，也可在自动化测试中直接触发）。</summary>
+        public void NotifyApplicationFocus(bool hasFocus)
+        {
+            LastFocusState = hasFocus;
+            Debug.Log(LogPrefix + "FOCUS focused=" + hasFocus);
+            InvokeBoolSafely(ApplicationFocused, hasFocus);
+        }
+
+        /// <summary>分发低内存警告，并按配置尝试卸载未使用资源。</summary>
+        public void NotifyLowMemory()
+        {
+            LowMemoryCount++;
+            Debug.LogWarning(LogPrefix + "LOW_MEMORY count=" + LowMemoryCount);
+            InvokeActionSafely(LowMemoryWarning);
+            if (autoUnloadUnusedAssetsOnLowMemory && Application.isPlaying)
+            {
+                Resources.UnloadUnusedAssets();
+            }
+        }
+
+        private static void InvokeBoolSafely(Action<bool>? handlers, bool value)
+        {
+            if (handlers == null)
+            {
+                return;
+            }
+
+            Delegate[] list = handlers.GetInvocationList();
+            for (int i = 0; i < list.Length; i++)
+            {
+                try
+                {
+                    ((Action<bool>)list[i]).Invoke(value);
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogException(ex);
+                }
+            }
+        }
+
+        private static void InvokeActionSafely(Action? handlers)
+        {
+            if (handlers == null)
+            {
+                return;
+            }
+
+            Delegate[] list = handlers.GetInvocationList();
+            for (int i = 0; i < list.Length; i++)
+            {
+                try
+                {
+                    ((Action)list[i]).Invoke();
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogException(ex);
+                }
+            }
         }
 
         /// <summary>校验持久化目录读写、原子替换与清理权限（覆盖 Android 外部/内部私有目录行为，不残留文件或空目录）。</summary>

@@ -126,6 +126,17 @@ namespace AIFramework.ArchTests
             ProductDoctorReport doctor = ExternalProductScaffolder.Doctor(configPath, JsonOptions);
             Assert.True(doctor.Passed, "Fresh product-init skeleton must pass product-doctor with 0 FAILs.");
             Assert.Equal(0, doctor.FailCount);
+            Assert.Contains(doctor.Items, i => i.Severity == DoctorSeverity.Warn && i.Name.Contains("Analyzer DLL"));
+
+            // SyncAnalyzer (--no-build uses already compiled DLL) turns Analyzer DLL check from Warn to Pass
+            SyncAnalyzerResult synced = ExternalProductScaffolder.SyncAnalyzer(
+                frameworkRoot,
+                Path.Combine(targetDir, "unity"),
+                buildRelease: false);
+            Assert.True(File.Exists(synced.DestinationDll));
+            Assert.True(synced.SizeBytes > 0);
+            ProductDoctorReport afterSync = ExternalProductScaffolder.Doctor(configPath, JsonOptions);
+            Assert.Contains(afterSync.Items, i => i.Severity == DoctorSeverity.Pass && i.Name.Contains("Analyzer DLL"));
 
             // Re-running without --force must refuse to overwrite existing files
             Assert.Throws<IOException>(() =>

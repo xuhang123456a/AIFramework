@@ -88,6 +88,50 @@ try
         return 0;
     }
 
+    if (args.Length >= 1 && args[0] == "sync-analyzer")
+    {
+        string? target = null;
+        string? config = null;
+        string? framework = null;
+        bool buildRelease = true;
+        for (int i = 1; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--target" when i + 1 < args.Length:
+                    target = args[++i];
+                    break;
+                case "--config" when i + 1 < args.Length:
+                    config = args[++i];
+                    break;
+                case "--framework" when i + 1 < args.Length:
+                    framework = args[++i];
+                    break;
+                case "--no-build":
+                    buildRelease = false;
+                    break;
+                default:
+                    throw new ArgumentException("未知参数：" + args[i] + "。用法：sync-analyzer (--target <Unity工程目录> | --config <aiframework.slices.json>) [--framework <AIFramework根>] [--no-build]");
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(target) && !string.IsNullOrWhiteSpace(config))
+        {
+            ExternalProductGuard.LoadConfig(config!, options, out string repoRoot);
+            target = Path.Combine(repoRoot, "unity");
+        }
+
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            throw new ArgumentException("用法：sync-analyzer (--target <Unity工程目录> | --config <aiframework.slices.json>) [--framework <AIFramework根>] [--no-build]");
+        }
+
+        string resolvedFramework = string.IsNullOrWhiteSpace(framework) ? Directory.GetCurrentDirectory() : framework!;
+        SyncAnalyzerResult synced = ExternalProductScaffolder.SyncAnalyzer(resolvedFramework, target!, buildRelease);
+        Console.WriteLine($"Analyzer DLL 同步完成：{synced.DestinationDll}（{synced.SizeBytes} 字节）。Unity 打开或刷新后由 com.aiframework.boot.editor 自动打标生效。");
+        return 0;
+    }
+
     var registrations = Registration.ReadAll(options);
     Registration.Sync(registrations, args is ["generate"]);
     if (args is ["generate"]) return 0;

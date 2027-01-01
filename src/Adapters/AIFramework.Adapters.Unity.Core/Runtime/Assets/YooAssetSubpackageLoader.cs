@@ -151,6 +151,36 @@ namespace AIFramework.Adapters.Unity.Assets
             return ClearUnusedCacheCoreAsync(packageName.Trim(), cancellationToken);
         }
 
+        /// <summary>
+        /// 尽力清理指定已初始化资源包（主包或子包）的过期未用缓存，绝不阻断业务启动流程。
+        /// <b>约束</b>：主包（如 <c>DefaultPackage</c>）必须严格在 <c>commitHealthy</c> 成功后调用，
+        /// 严禁在热更激活前清理缓存。
+        /// </summary>
+        public static async Task<bool> TryClearUnusedPackageCacheAsync(
+            string packageName,
+            CancellationToken cancellationToken = default)
+        {
+            if (string.IsNullOrWhiteSpace(packageName))
+            {
+                return false;
+            }
+
+            try
+            {
+                return await ClearUnusedCacheCoreAsync(packageName.Trim(), cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                UnityEngine.Debug.LogWarning("[AIFramework/Assets] 清理过期缓存失败（不影响正常启动）："
+                    + packageName + " -> " + ex.GetType().Name + ": " + ex.Message);
+                return false;
+            }
+        }
+
         private static string ValidateOptions(SubpackageLoadOptions options)
         {
             if (options == null)
