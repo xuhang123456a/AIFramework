@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     07C Android 真机技术风险尖峰自动化验收脚本。
 
@@ -486,7 +486,7 @@ try {
     $storageLine1 = Get-LastMatchingLine -Text $r1.Log -Pattern 'STORAGE_PROBE '
     $probeDirClean = ((Invoke-Adb @('shell', 'ls', "$deviceFilesRoot/aifw-probe") -AllowNonZero).Code -ne 0)
     $a1Ok = $r1.Matched -and
-        ($hybridLine1 -match '共 6 个程序集') -and
+        ($hybridLine1 -match '共 7 个程序集') -and
         ($probeLine1 -match 'target=AndroidArm64') -and
         ($probeLine1 -match 'mode=Builtin') -and
         ($probeLine1 -match 'version=0\.2\.0') -and

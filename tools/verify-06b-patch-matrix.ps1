@@ -924,7 +924,7 @@ function Test-WindowsMotherArtifacts {
             if ($hm.hotUpdateAssemblies) { $hotCount = @($hm.hotUpdateAssemblies).Count }
             $aotCount = 0
             if ($hm.aotAssemblies) { $aotCount = @($hm.aotAssemblies).Count }
-            Add-Check $rec '母包清单 hotUpdateAssemblies.Count == 6' ($hotCount -eq 6) ("Count=" + $hotCount)
+            Add-Check $rec '母包清单 hotUpdateAssemblies.Count == 7' ($hotCount -eq 7) ("Count=" + $hotCount)
             Add-Check $rec '母包清单 aotAssemblies.Count > 0' ($aotCount -gt 0) ("Count=" + $aotCount)
         } catch {
             Add-Check $rec '母包清单 JSON 可解析' $false $_.Exception.Message
@@ -1394,7 +1394,7 @@ function Test-AndroidApkZip {
                 $hotCount = 0
                 if ($manifest.hotUpdateAssemblies) { $hotCount = @($manifest.hotUpdateAssemblies).Count }
                 Add-ApkResult 'APK 清单 aotAssemblies.Count > 0' ($aotCount -gt 0) ("Count=" + $aotCount)
-                Add-ApkResult 'APK 清单 hotUpdateAssemblies.Count == 6' ($hotCount -eq 6) ("Count=" + $hotCount)
+                Add-ApkResult 'APK 清单 hotUpdateAssemblies.Count == 7' ($hotCount -eq 7) ("Count=" + $hotCount)
 
                 $expectedAssemblies = @(
                     'AIFramework.Contracts',
@@ -1402,6 +1402,7 @@ function Test-AndroidApkZip {
                     'AIFramework.Kernel.Turn',
                     'AIFramework.Kernel.Realtime',
                     'AIFramework.Features',
+                    'AIFramework.Adapters.Unity.Core',
                     'AIFramework.Adapters.Unity'
                 )
                 $missingHot = @()
@@ -1409,7 +1410,7 @@ function Test-AndroidApkZip {
                     $entryName = "assets/HotUpdate/$assembly.dll.bytes"
                     if (-not (& $has $entryName)) { $missingHot += $entryName }
                 }
-                Add-ApkResult 'APK 含全部 6 个热更 DLL.bytes' ($missingHot.Count -eq 0 -and $hotCount -eq 6) ("缺失=[{0}] 清单数={1}" -f ($missingHot -join ', '), $hotCount)
+                Add-ApkResult 'APK 含全部 7 个热更 DLL.bytes' ($missingHot.Count -eq 0 -and $hotCount -eq 7) ("缺失=[{0}] 清单数={1}" -f ($missingHot -join ', '), $hotCount)
 
                 $actualHotEntries = @($entries | Where-Object {
                     $_ -match '^assets/HotUpdate/AIFramework\.[^/]+\.dll\.bytes$' -and $_ -notmatch '^assets/HotUpdate/AOT/'
