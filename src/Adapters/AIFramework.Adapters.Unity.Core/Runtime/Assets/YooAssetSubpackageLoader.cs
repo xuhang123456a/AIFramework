@@ -20,8 +20,11 @@ namespace AIFramework.Adapters.Unity.Assets
         /// <summary>显式运行模式；为 <c>null</c> 时按平台与 <see cref="HostServerUrl"/> 自动推导。</summary>
         public EPlayMode? PlayModeOverride { get; set; }
 
-        /// <summary>远端模式失败时是否允许回退到内置离线副本（若母包随包携带了子包内置副本）。</summary>
-        public bool FallbackToOfflineOnRemoteFailure { get; set; } = true;
+        /// <summary>母包 StreamingAssets 是否内置了该子包副本；纯按需远端下载分包设为 false（避免查找不存在的 BuildinCatalog）。</summary>
+        public bool HasBuiltInCopy { get; set; } = false;
+
+        /// <summary>远端模式失败时是否允许回退到内置离线副本（仅当 <see cref="HasBuiltInCopy"/> 为 true 时生效）。</summary>
+        public bool FallbackToOfflineOnRemoteFailure { get; set; } = false;
 
         public int DownloadingMaxNum { get; set; } = 8;
 
@@ -110,6 +113,7 @@ namespace AIFramework.Adapters.Unity.Assets
                 return await InitializeAndDownloadAsync(packageName, mode, options, report, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception) when (mode == EPlayMode.HostPlayMode
+                && options.HasBuiltInCopy
                 && options.FallbackToOfflineOnRemoteFailure
                 && !cancellationToken.IsCancellationRequested)
             {
@@ -256,8 +260,9 @@ namespace AIFramework.Adapters.Unity.Assets
                     var remote = new SubpackageRemoteServices(options.HostServerUrl, options.FallbackHostServerUrl);
                     return new HostPlayModeParameters
                     {
-                        BuildinFileSystemParameters =
-                            FileSystemParameters.CreateDefaultBuildinFileSystemParameters(),
+                        BuildinFileSystemParameters = options.HasBuiltInCopy
+                            ? FileSystemParameters.CreateDefaultBuildinFileSystemParameters()
+                            : null,
                         CacheFileSystemParameters =
                             FileSystemParameters.CreateDefaultCacheFileSystemParameters(remote)
                     };
