@@ -182,7 +182,7 @@ namespace AIFramework.Adapters.Console
 
         private SignInPresenter WireDailySignIn(out SignInHandler signIn)
         {
-            signIn = new SignInHandler(_bus, _time, _tables);
+            signIn = new SignInHandler(_bus, _time, _tables, _inventory);
             signIn.Register(_bus);
 
             _signInView = new ConsoleSignInView(_writer);

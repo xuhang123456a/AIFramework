@@ -75,6 +75,20 @@ namespace AIFramework.Tests.EditMode
         }
 
         [Test]
+        public void SignIn_RetroactiveRewardRejected_PreservesCardInHostLedger()
+        {
+            using AIFrameworkUnityHost host = CreateHost();
+            int reward = MetaItemIds.SignInRewardBase + 1;
+            int cardBefore = host.Inventory.GetCount(9001);
+            host.Bus.Send(new GrantItemCommand(9001, 1, 1));
+            host.Bus.Send(new GrantItemCommand(reward, int.MaxValue - host.Inventory.GetCount(reward), 1));
+            Assert.AreEqual(int.MaxValue, host.Inventory.GetCount(reward));
+            host.Bus.Send(new RetroactiveSignInCommand(host.SignIn.TodayDayIndex));
+            Assert.AreEqual(cardBefore + 1, host.Inventory.GetCount(9001));
+            Assert.AreEqual(0, host.SignIn.Snapshot.ClaimedCount);
+        }
+
+        [Test]
         public void SignIn_Claim_GrantsRewardIntoLedger()
         {
             using AIFrameworkUnityHost host = CreateHost();

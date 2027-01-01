@@ -339,7 +339,7 @@ namespace AIFramework.Adapters.Unity
 
             try
             {
-                var signIn = new SignInHandler(_bus, _time, _tableLoader);
+                var signIn = new SignInHandler(_bus, _time, _tableLoader, _inventory);
                 signIn.Register(_bus);
                 _presenter = new SignInPresenter(signIn, _signInView);
                 _signIn = signIn;

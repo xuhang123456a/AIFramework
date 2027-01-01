@@ -30,11 +30,12 @@ namespace AIFramework.Features.DailySignIn
         private static readonly DateTime DayEpoch = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
         private readonly ITimeProvider _time;
+        private readonly IInventoryTransaction _transaction;
         private readonly bool[] _claiming = new bool[CycleLength];
         private readonly SignInTables _tables;
         private readonly SignInState _state;
 
-        public SignInHandler(ICqeBus bus, ITimeProvider time, IBinaryTableLoader loader)
+        public SignInHandler(ICqeBus bus, ITimeProvider time, IBinaryTableLoader loader, IInventoryTransaction transaction)
         {
             if (bus == null)
             {
@@ -52,6 +53,7 @@ namespace AIFramework.Features.DailySignIn
             }
 
             Bus = bus;
+            _transaction = transaction ?? throw new ArgumentNullException(nameof(transaction));
             _time = time;
             _tables = new SignInTables(loader);
 
@@ -123,7 +125,6 @@ namespace AIFramework.Features.DailySignIn
 
             // 查询、扣卡、发奖、广播均可同步回调，两条入口必须共享同一格的占用状态。
             _claiming[slot] = true;
-            bool dispatched = false;
             try
             {
                 if (retroactive)
@@ -131,28 +132,31 @@ namespace AIFramework.Features.DailySignIn
                     InventorySnapshot inventory = Bus.Query<InventoryQueryRequest, InventorySnapshot>(
                         new InventoryQueryRequest(RetroactiveCardItemId));
                     if (inventory.Count <= 0 || cycle != _state.CycleStartDayIndex) return;
-                    Bus.Send(new ConsumeItemCommand(RetroactiveCardItemId, 1, RetroactiveReasonTagId));
                 }
 
                 SignInRewardRow row = _tables.Get(slot + 1);
-                Bus.Send(new GrantItemCommand(row.ItemId, row.ItemCount,
-                    retroactive ? RetroactiveReasonTagId : ClaimReasonTagId));
-                dispatched = true;
-                Bus.Publish(new DailySignInClaimedEvent(dayIndex, row.ItemId, row.ItemCount));
-            }
-            finally
-            {
-                // 回调可能已推进下一周期，旧请求不能写入新周期的同号格子。
-                if (cycle == _state.CycleStartDayIndex)
+                // 签到状态仅驻留于当前会话，不写入无法与其同步恢复的持久回执。
+                _transaction.Execute(OperationId.None, () =>
                 {
-                    _claiming[slot] = false;
-                    if (dispatched)
+                    if (retroactive)
+                        Bus.Send(new ConsumeItemCommand(RetroactiveCardItemId, 1, RetroactiveReasonTagId));
+                    Bus.Send(new GrantItemCommand(row.ItemId, row.ItemCount,
+                        retroactive ? RetroactiveReasonTagId : ClaimReasonTagId));
+                }, () =>
+                {
+                    if (cycle == _state.CycleStartDayIndex)
                     {
                         _state.ClaimedDays[slot] = true;
                         _state.ClaimedCount++;
                         if (!retroactive) _state.LastClaimDayIndex = dayIndex;
                     }
-                }
+                    Bus.Publish(new DailySignInClaimedEvent(dayIndex, row.ItemId, row.ItemCount));
+                });
+            }
+            finally
+            {
+                // 回调可能已推进下一周期，旧请求不能写入新周期的同号格子。
+                if (cycle == _state.CycleStartDayIndex) _claiming[slot] = false;
             }
         }
 
