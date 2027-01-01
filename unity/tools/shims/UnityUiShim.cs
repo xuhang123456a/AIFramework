@@ -71,15 +71,6 @@ namespace UnityEngine.UI
         public FontStyle fontStyle;
     }
 
-    /// <summary>字型（形状桩）：与 <c>UnityEngine.FontStyle</c> 取值一致。</summary>
-    public enum FontStyle
-    {
-        Normal = 0,
-        Bold = 1,
-        Italic = 2,
-        BoldAndItalic = 3
-    }
-
     /// <summary>
     /// 图片控件。
     /// <para>

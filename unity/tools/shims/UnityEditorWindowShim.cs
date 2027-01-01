@@ -20,6 +20,66 @@ namespace UnityEngine
         }
     }
 
+    public enum FontStyle
+    {
+        Normal = 0,
+        Bold = 1,
+        Italic = 2,
+        BoldAndItalic = 3
+    }
+
+    public enum TextureFormat
+    {
+        RGBA32 = 4
+    }
+
+    public class Texture : Object
+    {
+    }
+
+    public sealed class Texture2D : Texture
+    {
+        public Texture2D(int width, int height, TextureFormat textureFormat, bool mipChain)
+        {
+        }
+
+        public void SetPixel(int x, int y, Color color)
+        {
+        }
+
+        public void Apply()
+        {
+        }
+    }
+
+    public sealed class GUIStyleState
+    {
+        public Color textColor { get; set; }
+    }
+
+    public sealed class GUIStyle
+    {
+        public GUIStyle()
+        {
+        }
+
+        public GUIStyle(GUIStyle other)
+        {
+        }
+
+        public TextAnchor alignment { get; set; }
+        public int fontSize { get; set; }
+        public FontStyle fontStyle { get; set; }
+        public bool wordWrap { get; set; }
+        public GUIStyleState normal { get; } = new GUIStyleState();
+    }
+
+    public sealed class GUISkin : ScriptableObject
+    {
+        public GUIStyle label { get; } = new GUIStyle();
+        public GUIStyle button { get; } = new GUIStyle();
+    }
+
     /// <summary>
     /// 即时模式 GUI 的全局状态（形状桩）：真机上这三个属性直接决定下一次绘制，
     /// 桩里只是可读写字段，对任何渲染都无影响。
@@ -34,6 +94,21 @@ namespace UnityEngine
 
         /// <summary>是否响应交互。</summary>
         public static bool enabled { get; set; }
+
+        public static GUISkin skin { get; set; } = new GUISkin();
+
+        public static void DrawTexture(Rect position, Texture? image)
+        {
+        }
+
+        public static void Label(Rect position, string text, GUIStyle style)
+        {
+        }
+
+        public static bool Button(Rect position, string text, GUIStyle style)
+        {
+            return false;
+        }
     }
 
     /// <summary>

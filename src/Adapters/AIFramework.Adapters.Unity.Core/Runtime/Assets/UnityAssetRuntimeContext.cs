@@ -14,20 +14,25 @@ namespace AIFramework.Adapters.Unity.Assets
     public sealed class UnityAssetRuntimeContext : IUnityAssetRuntimeContext
     {
         private const string DefaultPackageName = "DefaultPackage";
+        private readonly IReadOnlyList<string>? _editorPreviewSearchRoots;
 
-        private UnityAssetRuntimeContext(UnityAssetBackend backend, string packageName)
+        private UnityAssetRuntimeContext(
+            UnityAssetBackend backend,
+            string packageName,
+            IReadOnlyList<string>? editorPreviewSearchRoots = null)
         {
             Backend = backend;
             PackageName = packageName;
+            _editorPreviewSearchRoots = editorPreviewSearchRoots;
         }
 
         public UnityAssetBackend Backend { get; }
 
         public string PackageName { get; }
 
-        public static UnityAssetRuntimeContext ForEditorPreview()
+        public static UnityAssetRuntimeContext ForEditorPreview(IReadOnlyList<string>? searchRoots = null)
         {
-            return new UnityAssetRuntimeContext(UnityAssetBackend.EditorPreview, DefaultPackageName);
+            return new UnityAssetRuntimeContext(UnityAssetBackend.EditorPreview, DefaultPackageName, searchRoots);
         }
 
         public static UnityAssetRuntimeContext ForYooAsset(string packageName)
@@ -58,7 +63,7 @@ namespace AIFramework.Adapters.Unity.Assets
             if (Backend == UnityAssetBackend.EditorPreview)
             {
 #if UNITY_EDITOR
-                return new EditorPreviewAssetProvider();
+                return new EditorPreviewAssetProvider(_editorPreviewSearchRoots);
 #else
                 throw new InvalidOperationException("EditorPreview 资源后端只能在 Unity 编辑器中使用。");
 #endif

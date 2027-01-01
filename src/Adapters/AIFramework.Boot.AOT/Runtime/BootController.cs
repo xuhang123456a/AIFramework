@@ -31,8 +31,34 @@ namespace AIFramework.Boot.AOT
         [SerializeField] private string entryAssemblyName = HotUpdatePackage.EntryAssemblyName;
         [SerializeField] private string entryTypeName = HotUpdatePackage.EntryTypeName;
         [SerializeField] private string entryMethodName = HotUpdatePackage.EntryMethodName;
+        [SerializeField] private bool showDefaultOverlay = false;
+        [SerializeField] private bool allowInteractiveRetry = false;
 
         private CancellationTokenSource? _bootCts;
+        private IBootProgressView? _progressView;
+
+        /// <summary>启动阶段与下载进度全局事件（供自定义 AOT 启动界面订阅）。</summary>
+        public static event Action<BootProgressSnapshot>? ProgressChanged;
+
+        /// <summary>是否启用零依赖内置 AOT 启动进度遮罩（消除冷启黑屏）。</summary>
+        public bool ShowDefaultOverlay
+        {
+            get { return showDefaultOverlay; }
+            set { showDefaultOverlay = value; }
+        }
+
+        /// <summary>在不可逆热更激活前失败时是否允许交互重试（CI/自动化模式建议保持 false）。</summary>
+        public bool AllowInteractiveRetry
+        {
+            get { return allowInteractiveRetry; }
+            set { allowInteractiveRetry = value; }
+        }
+
+        /// <summary>显式绑定自定义 AOT 进度视图。</summary>
+        public void SetProgressView(IBootProgressView? view)
+        {
+            _progressView = view;
+        }
 
         /// <summary>启动完成后进入的第一个热更场景名。</summary>
         public string NextScene
@@ -99,6 +125,10 @@ namespace AIFramework.Boot.AOT
                 DontDestroyOnLoad(gameObject);
             }
 
+            EnsureProgressView();
+            ReportProgress(BootStage.ColdStartGuard, "Preparing startup...", 0.05f);
+
+            bool keepAliveForRetry = false;
             try
             {
                 await RunBootSequenceAsync(bootToken);
@@ -109,11 +139,13 @@ namespace AIFramework.Boot.AOT
             }
             catch (Exception exception)
             {
-                await FailStopAsync("启动流程失败：" + exception);
+                bool irreversible = exception is HotUpdateActivationException;
+                keepAliveForRetry = allowInteractiveRetry && !irreversible && keepAlive;
+                await FailStopAsync("启动流程失败：" + exception, allowRetry: keepAliveForRetry);
             }
             finally
             {
-                if (keepAlive && this != null && gameObject != null)
+                if (keepAlive && !keepAliveForRetry && this != null && gameObject != null)
                 {
                     Destroy(gameObject);
                 }
@@ -253,9 +285,11 @@ namespace AIFramework.Boot.AOT
             Func<string, bool> isVersionAllowed = version =>
                 !BootHealthGuard.IsVersionQuarantined(ledger, motherId, target, version);
 
+            ReportProgress(BootStage.UpdatingResources, "Checking resources...", 0.2f);
             YooAssetUpdateResult updateResult = await RunYooAssetUpdateAsync(
-                config, resolvedPackageName, isVersionAllowed, decision.Reason, cancellationToken);
+                config, resolvedPackageName, isVersionAllowed, decision.Reason, ReportProgress, cancellationToken);
 
+            ReportProgress(BootStage.VerifyingHotUpdate, "Verifying hot-update modules...", 0.7f);
             var context = new HotUpdateActivationContext
             {
                 ForceBuiltinOnly = decision.ForceBuiltinOnly,
@@ -272,6 +306,7 @@ namespace AIFramework.Boot.AOT
                     ? HotUpdatePackage.EntryMethodName
                     : entryMethodName.Trim(),
                 OnProbe = line => Debug.Log(LogPrefix + line),
+                OnStage = (stage, message, progress) => ReportProgress(stage, message, progress),
                 OnPreloadFailed = failedIdentity =>
                 {
                     ledger = BootHealthGuard.RecordPreloadFailure(ledger, failedIdentity);
@@ -319,6 +354,7 @@ namespace AIFramework.Boot.AOT
                         + " reason=" + decision.Reason
                         + " quarantined=" + ledger.Quarantined.Count
                         + " corrupted=" + loadResult.Corrupted);
+                    ReportProgress(BootStage.Ready, "Ready", 1f);
                 }
             };
 
@@ -335,7 +371,7 @@ namespace AIFramework.Boot.AOT
             catch (HotUpdateActivationException activationError)
             {
                 Debug.LogError(LogPrefix + "ACTIVATION_FAILED " + activationError.Message);
-                await FailStopAsync(activationError.Message);
+                await FailStopAsync(activationError.Message, allowRetry: false);
             }
         }
 
@@ -348,11 +384,29 @@ namespace AIFramework.Boot.AOT
             string resolvedPackageName,
             Func<string, bool> isVersionAllowed,
             string coldStartReason,
+            Action<BootStage, string, float, int, int, long, long>? reportProgress,
             CancellationToken cancellationToken)
         {
-            Action<string> stage = s => Debug.Log(LogPrefix + "[YooAsset] " + s);
-            Action<int, int, long, long> progress = (cur, total, curBytes, totalBytes) => Debug.Log(
-                LogPrefix + "[YooAsset] 下载进度 " + cur + "/" + total + " (" + curBytes + "/" + totalBytes + " B)");
+            Action<string> stage = s =>
+            {
+                Debug.Log(LogPrefix + "[YooAsset] " + s);
+                reportProgress?.Invoke(BootStage.UpdatingResources, s, 0.3f, 0, 0, 0, 0);
+            };
+            Action<int, int, long, long> progress = (cur, total, curBytes, totalBytes) =>
+            {
+                Debug.Log(LogPrefix + "[YooAsset] 下载进度 " + cur + "/" + total + " (" + curBytes + "/" + totalBytes + " B)");
+                float ratio = totalBytes > 0
+                    ? (float)((double)curBytes / totalBytes)
+                    : (total > 0 ? (float)cur / total : 0f);
+                reportProgress?.Invoke(
+                    BootStage.DownloadingResources,
+                    "Downloading resources...",
+                    0.3f + 0.35f * Mathf.Clamp01(ratio),
+                    cur,
+                    total,
+                    curBytes,
+                    totalBytes);
+            };
 
             EPlayMode mode = YooAssetPatchPipeline.ResolvePlayMode(config);
             try
@@ -409,14 +463,112 @@ namespace AIFramework.Boot.AOT
             }
         }
 
-        private async Task FailStopAsync(string reason)
+        private async Task FailStopAsync(string reason, bool allowRetry = false)
         {
             Debug.LogError(LogPrefix + "BOOT_ABORT " + reason);
+            var snapshot = new BootProgressSnapshot(
+                BootStage.Failed,
+                "Startup failed",
+                0f,
+                errorMessage: reason,
+                canRetry: allowRetry);
+            ProgressChanged?.Invoke(snapshot);
+            if (_progressView != null)
+            {
+                Action? retryAction = allowRetry ? RetryBoot : (Action?)null;
+                _progressView.OnFailure(reason, retryAction);
+            }
+
             await Task.CompletedTask;
+            if (allowRetry)
+            {
+                return;
+            }
 #if !UNITY_EDITOR
             // 真机 / 构建 Player：以非零退出码结束进程，下次冷启动由健康账本裁决回退内置。
             Application.Quit(1);
 #endif
+        }
+
+        private async void RetryBoot()
+        {
+            if (_bootCts == null || _bootCts.IsCancellationRequested)
+            {
+                return;
+            }
+
+            CancellationToken token = _bootCts.Token;
+            ReportProgress(BootStage.ColdStartGuard, "Retrying startup...", 0.05f);
+            bool keepAliveForRetry = false;
+            try
+            {
+                await RunBootSequenceAsync(token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+            }
+            catch (Exception ex)
+            {
+                bool irreversible = ex is HotUpdateActivationException;
+                keepAliveForRetry = allowInteractiveRetry && !irreversible;
+                await FailStopAsync("启动重试失败：" + ex, allowRetry: keepAliveForRetry);
+            }
+            finally
+            {
+                if (!keepAliveForRetry && this != null && gameObject != null)
+                {
+                    Destroy(gameObject);
+                }
+            }
+        }
+
+        private void EnsureProgressView()
+        {
+            if (_progressView != null)
+            {
+                return;
+            }
+
+            MonoBehaviour[] candidates = GetComponentsInChildren<MonoBehaviour>(true);
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                if (candidates[i] is IBootProgressView found)
+                {
+                    _progressView = found;
+                    return;
+                }
+            }
+
+            if (showDefaultOverlay && Application.isPlaying)
+            {
+                _progressView = gameObject.AddComponent<BootStatusOverlay>();
+            }
+        }
+
+        private void ReportProgress(BootStage stage, string statusText, float progress01)
+        {
+            ReportProgress(stage, statusText, progress01, 0, 0, 0, 0);
+        }
+
+        private void ReportProgress(
+            BootStage stage,
+            string statusText,
+            float progress01,
+            int downloadedCount,
+            int totalDownloadCount,
+            long downloadedBytes,
+            long totalDownloadBytes)
+        {
+            var snapshot = new BootProgressSnapshot(
+                stage,
+                statusText,
+                progress01,
+                downloadedCount,
+                totalDownloadCount,
+                downloadedBytes,
+                totalDownloadBytes);
+            _progressView?.OnProgress(in snapshot);
+            ProgressChanged?.Invoke(snapshot);
         }
 
         private YooAssetBootConfig BuildBootConfig()

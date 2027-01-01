@@ -136,6 +136,24 @@ namespace AIFramework.ArchTests
         }
 
         [Fact]
+        public void BootEditorAsmdef_MustReferenceOnlyBootAotAndYooAsset()
+        {
+            string repoRoot = FindRepoRoot();
+            string path = Path.Combine(repoRoot, "src", "Adapters", "AIFramework.Boot.Editor", "AIFramework.Boot.Editor.asmdef");
+            string[] references = ReadAsmdefReferences(path);
+            Array.Sort(references, StringComparer.Ordinal);
+
+            string[] expected =
+            {
+                "AIFramework.Boot.AOT",
+                "YooAsset",
+                "YooAsset.Editor"
+            };
+
+            Assert.Equal(expected, references);
+        }
+
+        [Fact]
         public void AdaptersUnityCoreAsmdef_MustReferenceOnlyContractsCoreAndYooAsset()
         {
             string repoRoot = FindRepoRoot();

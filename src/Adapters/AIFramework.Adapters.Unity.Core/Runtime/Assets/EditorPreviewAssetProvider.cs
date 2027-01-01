@@ -13,10 +13,20 @@ namespace AIFramework.Adapters.Unity.Assets
     /// <summary>仅供编辑器绕过 BootScene 直接调试单个场景或运行测试。正常启动使用 YooAsset 模拟包。</summary>
     internal sealed class EditorPreviewAssetProvider : IUnityAssetProvider
     {
+        private static readonly string[] DefaultSearchRoots = { "Assets/Business", "Assets/AIFrameworkDemo" };
+
+        private readonly IReadOnlyList<string> _searchRoots;
         private readonly Dictionary<UnityEngine.Object, int> _persistentReferences =
             new Dictionary<UnityEngine.Object, int>();
         private readonly HashSet<UnityEngine.Object> _instances = new HashSet<UnityEngine.Object>();
         private int _activeHandleCount;
+
+        public EditorPreviewAssetProvider(IReadOnlyList<string>? searchRoots = null)
+        {
+            _searchRoots = (searchRoots != null && searchRoots.Count > 0)
+                ? searchRoots
+                : DefaultSearchRoots;
+        }
 
         public int ActiveHandleCount
         {
@@ -109,27 +119,42 @@ namespace AIFramework.Adapters.Unity.Assets
                 throw new ArgumentException("非法资源键", nameof(key));
             }
 
-            if (key.StartsWith("MineSweeper/", StringComparison.Ordinal))
+            if (key.StartsWith("Assets/", StringComparison.Ordinal))
             {
-                return AssetDatabase.LoadAssetAtPath<T>("Assets/AIFrameworkDemo/" + key);
+                T direct = AssetDatabase.LoadAssetAtPath<T>(key);
+                if (direct != null)
+                {
+                    return direct;
+                }
             }
 
-            string path = "Assets/Business/" + key;
-            string folder = Path.GetDirectoryName(path)!;
-            if (Directory.Exists(folder))
+            for (int i = 0; i < _searchRoots.Count; i++)
             {
-                foreach (string file in Directory.GetFiles(folder, Path.GetFileName(path) + ".*"))
+                string root = _searchRoots[i].Replace('\\', '/').TrimEnd('/');
+                string candidate = root + "/" + key;
+                T direct = AssetDatabase.LoadAssetAtPath<T>(candidate);
+                if (direct != null)
                 {
-                    if (file.EndsWith(".meta", StringComparison.Ordinal)
-                        || Path.GetFileNameWithoutExtension(file) != Path.GetFileName(path))
-                    {
-                        continue;
-                    }
+                    return direct;
+                }
 
-                    T value = AssetDatabase.LoadAssetAtPath<T>(file.Replace('\\', '/'));
-                    if (value != null)
+                string? folder = Path.GetDirectoryName(candidate);
+                if (!string.IsNullOrEmpty(folder) && Directory.Exists(folder))
+                {
+                    string baseName = Path.GetFileName(candidate);
+                    foreach (string file in Directory.GetFiles(folder, baseName + ".*"))
                     {
-                        return value;
+                        if (file.EndsWith(".meta", StringComparison.Ordinal)
+                            || Path.GetFileNameWithoutExtension(file) != baseName)
+                        {
+                            continue;
+                        }
+
+                        T value = AssetDatabase.LoadAssetAtPath<T>(file.Replace('\\', '/'));
+                        if (value != null)
+                        {
+                            return value;
+                        }
                     }
                 }
             }

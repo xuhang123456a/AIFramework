@@ -63,6 +63,9 @@ namespace AIFramework.Boot.AOT
         /// <summary>结构化探针日志回显（默认写到 <see cref="Debug.Log"/>）。</summary>
         public Action<string>? OnProbe { get; set; }
 
+        /// <summary>启动阶段与进度回调（阶段、状态文案、0..1 进度）。</summary>
+        public Action<BootStage, string, float>? OnStage { get; set; }
+
         /// <summary>远端候选预校验失败（尚未注入任何 AOT 元数据、尚未加载任何程序集）时调用，用于隔离该版本。</summary>
         public Action<BootPatchIdentity>? OnPreloadFailed { get; set; }
 
@@ -252,6 +255,7 @@ namespace AIFramework.Boot.AOT
             bool activationStarted = false;
             try
             {
+                context.OnStage?.Invoke(BootStage.LoadingAssemblies, "Loading AOT metadata...", 0.76f);
                 for (int i = 0; i < motherAnchor.AotPayloads.Count; i++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -264,6 +268,7 @@ namespace AIFramework.Boot.AOT
                     }
                 }
 
+                context.OnStage?.Invoke(BootStage.LoadingAssemblies, "Loading hot-update modules...", 0.84f);
                 for (int i = 0; i < activeBundle.Assemblies.Count; i++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -286,6 +291,7 @@ namespace AIFramework.Boot.AOT
                     throw new InvalidOperationException("Simulated activation crash for anti-brick verification");
                 }
 
+                context.OnStage?.Invoke(BootStage.EnteringScene, "Loading " + resolvedNextScene + "...", 0.92f);
                 await InvokeHotUpdateEntryAsync(
                     context,
                     resolvedPackageName,

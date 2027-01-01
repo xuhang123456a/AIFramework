@@ -21,12 +21,17 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $bootAotRuntime = Join-Path $repoRoot 'src/Adapters/AIFramework.Boot.AOT/Runtime'
+$bootEditorRoot = Join-Path $repoRoot 'src/Adapters/AIFramework.Boot.Editor/Editor'
 $adapterCoreRuntime = Join-Path $repoRoot 'src/Adapters/AIFramework.Adapters.Unity.Core/Runtime'
 $adapterRuntime = Join-Path $repoRoot 'src/Adapters/AIFramework.Adapters.Unity/Runtime'
 $shimDir = Join-Path $PSScriptRoot 'shims'
 
 if (-not (Test-Path $bootAotRuntime)) {
     throw "找不到 Boot.AOT 源码目录：$bootAotRuntime"
+}
+
+if (-not (Test-Path $bootEditorRoot)) {
+    throw "找不到 Boot.Editor 源码目录：$bootEditorRoot"
 }
 
 if (-not (Test-Path $adapterCoreRuntime)) {
@@ -48,6 +53,7 @@ try {
     $srcRoot = (Join-Path $repoRoot 'src') -replace '\\', '/'
     $shimGlob = ($shimDir -replace '\\', '/') + '/*.cs'
     $bootGlob = ($bootAotRuntime -replace '\\', '/') + '/**/*.cs'
+    $bootEditorGlob = ($bootEditorRoot -replace '\\', '/') + '/**/*.cs'
     $coreRuntimeGlob = ($adapterCoreRuntime -replace '\\', '/') + '/**/*.cs'
     $runtimeGlob = ($adapterRuntime -replace '\\', '/') + '/**/*.cs'
     $editorRootGlob = ((Join-Path $repoRoot 'unity/Assets') -replace '\\', '/') + '/**/Editor/**/*.cs'
@@ -56,6 +62,7 @@ try {
     $shimsProj = Join-Path $tempRoot 'UnityShims.csproj'
     $bootProj = Join-Path $tempRoot 'AIFramework.Boot.AOT.csproj'
     $bootIl2CppProj = Join-Path $tempRoot 'AIFramework.Boot.AOT.Il2Cpp.csproj'
+    $bootEditorProj = Join-Path $tempRoot 'AIFramework.Boot.Editor.csproj'
     $adapterCoreProj = Join-Path $tempRoot 'AIFramework.Adapters.Unity.Core.csproj'
     $adapterProj = Join-Path $tempRoot 'AIFramework.Adapters.Unity.csproj'
     $editorProj = Join-Path $tempRoot 'AIFramework.Demo.Editor.csproj'
@@ -104,6 +111,19 @@ $commonProps
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$shimsProj" />
+  </ItemGroup>
+</Project>
+"@
+
+    Set-Content -LiteralPath $bootEditorProj -Encoding utf8NoBOM -Value @"
+<Project Sdk="Microsoft.NET.Sdk">
+$commonProps
+  <ItemGroup>
+    <Compile Include="$bootEditorGlob" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="$shimsProj" />
+    <ProjectReference Include="$bootProj" />
   </ItemGroup>
 </Project>
 "@
@@ -164,6 +184,12 @@ $commonProps
     dotnet build $editorProj -v q --nologo
     if ($LASTEXITCODE -ne 0) {
         throw "适配层形状级编译失败，退出码 $LASTEXITCODE"
+    }
+
+    Write-Host '校验 AIFramework.Boot.Editor 形状编译…'
+    dotnet build $bootEditorProj -v q --nologo
+    if ($LASTEXITCODE -ne 0) {
+        throw "Boot.Editor 形状级编译失败，退出码 $LASTEXITCODE"
     }
 
     Write-Host '校验 AIFramework.Boot.AOT (ENABLE_IL2CPP 分支) 形状编译…'

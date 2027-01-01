@@ -1,0 +1,300 @@
+#nullable enable
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using YooAsset;
+
+namespace AIFramework.Adapters.Unity.Assets
+{
+    /// <summary>独立按需子包的挂载选项（用于“大厅基础包 + 按玩法独立分包按需下载”模式）。</summary>
+    public sealed class SubpackageLoadOptions
+    {
+        public string PackageName { get; set; } = string.Empty;
+
+        /// <summary>主远端站点根 URL；为空时走本地内置（OfflinePlayMode）或编辑器模拟（EditorSimulateMode）。</summary>
+        public string HostServerUrl { get; set; } = string.Empty;
+
+        /// <summary>备用远端站点根 URL（可选）。</summary>
+        public string FallbackHostServerUrl { get; set; } = string.Empty;
+
+        /// <summary>显式运行模式；为 <c>null</c> 时按平台与 <see cref="HostServerUrl"/> 自动推导。</summary>
+        public EPlayMode? PlayModeOverride { get; set; }
+
+        /// <summary>远端模式失败时是否允许回退到内置离线副本（若母包随包携带了子包内置副本）。</summary>
+        public bool FallbackToOfflineOnRemoteFailure { get; set; } = true;
+
+        public int DownloadingMaxNum { get; set; } = 8;
+
+        public int FailedTryAgain { get; set; } = 3;
+    }
+
+    /// <summary>
+    /// 基于 <see cref="OnDemandPackageGate{TResult}"/> 的 YooAsset 按需分包加载器：
+    /// 多个 UI / 玩法入口并发请求同一子包时仅初始化与下载一次，独立取消互不干扰，就绪后提供
+    /// <see cref="YooAssetProvider"/> 供玩法按需加载预制体/音频/配置。
+    /// </summary>
+    public sealed class YooAssetSubpackageLoader
+    {
+        private readonly OnDemandPackageGate<ResourcePackage> _gate = new OnDemandPackageGate<ResourcePackage>();
+
+        public bool IsPackageReady(string packageName)
+        {
+            return _gate.IsReady(packageName);
+        }
+
+        public Task<ResourcePackage> EnsurePackageReadyAsync(
+            SubpackageLoadOptions options,
+            Action<OnDemandProgress>? onProgress = null,
+            CancellationToken cancellationToken = default)
+        {
+            if (options == null)
+            {
+                throw new ArgumentNullException(nameof(options));
+            }
+
+            if (string.IsNullOrWhiteSpace(options.PackageName))
+            {
+                throw new ArgumentException("Subpackage name cannot be empty.", nameof(options));
+            }
+
+            string pkgName = options.PackageName.Trim();
+            return _gate.AcquireAsync(
+                pkgName,
+                (report, sharedCt) => LoadPackageCoreAsync(pkgName, options, report, sharedCt),
+                onProgress,
+                cancellationToken);
+        }
+
+        public async Task<IUnityAssetProvider> AcquireAssetProviderAsync(
+            SubpackageLoadOptions options,
+            Action<OnDemandProgress>? onProgress = null,
+            CancellationToken cancellationToken = default)
+        {
+            ResourcePackage package = await EnsurePackageReadyAsync(options, onProgress, cancellationToken).ConfigureAwait(false);
+            return new YooAssetProvider(package.PackageName);
+        }
+
+        public async Task UnloadPackageAsync(string packageName)
+        {
+            if (string.IsNullOrWhiteSpace(packageName))
+            {
+                return;
+            }
+
+            string key = packageName.Trim();
+            _gate.Invalidate(key);
+            ResourcePackage? pkg = YooAssets.TryGetPackage(key);
+            if (pkg != null)
+            {
+                DestroyOperation destroy = pkg.DestroyAsync();
+                await destroy.Task;
+            }
+        }
+
+        private static async Task<ResourcePackage> LoadPackageCoreAsync(
+            string packageName,
+            SubpackageLoadOptions options,
+            Action<OnDemandProgress> report,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (!YooAssets.Initialized)
+            {
+                YooAssets.Initialize();
+            }
+
+            EPlayMode mode = ResolveMode(options);
+            try
+            {
+                return await InitializeAndDownloadAsync(packageName, mode, options, report, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception) when (mode == EPlayMode.HostPlayMode
+                && options.FallbackToOfflineOnRemoteFailure
+                && !cancellationToken.IsCancellationRequested)
+            {
+                ResourcePackage? existing = YooAssets.TryGetPackage(packageName);
+                if (existing != null)
+                {
+                    await existing.DestroyAsync().Task;
+                }
+
+                report(new OnDemandProgress(packageName, "Falling back to built-in subpackage", 0.25f));
+                return await InitializeAndDownloadAsync(
+                    packageName, EPlayMode.OfflinePlayMode, options, report, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task<ResourcePackage> InitializeAndDownloadAsync(
+            string packageName,
+            EPlayMode mode,
+            SubpackageLoadOptions options,
+            Action<OnDemandProgress> report,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            report(new OnDemandProgress(packageName, "Initializing " + packageName, 0.1f));
+
+            ResourcePackage package = YooAssets.TryGetPackage(packageName) ?? YooAssets.CreatePackage(packageName);
+            if (package.InitializeStatus != EOperationStatus.Succeed)
+            {
+                InitializeParameters initParams = CreateInitParameters(mode, packageName, options);
+                InitializationOperation initOp = package.InitializeAsync(initParams);
+                await initOp.Task;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (initOp.Status != EOperationStatus.Succeed)
+                {
+                    throw new InvalidOperationException(
+                        "Failed to initialize subpackage '" + packageName + "' (" + mode + "): " + initOp.Error);
+                }
+            }
+
+            report(new OnDemandProgress(packageName, "Requesting version for " + packageName, 0.25f));
+            RequestPackageVersionOperation versionOp = package.RequestPackageVersionAsync();
+            await versionOp.Task;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (versionOp.Status != EOperationStatus.Succeed)
+            {
+                throw new InvalidOperationException(
+                    "Failed to request version for subpackage '" + packageName + "': " + versionOp.Error);
+            }
+
+            report(new OnDemandProgress(packageName, "Updating manifest for " + packageName, 0.4f));
+            UpdatePackageManifestOperation manifestOp = package.UpdatePackageManifestAsync(versionOp.PackageVersion);
+            await manifestOp.Task;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (manifestOp.Status != EOperationStatus.Succeed)
+            {
+                throw new InvalidOperationException(
+                    "Failed to update manifest for subpackage '" + packageName + "': " + manifestOp.Error);
+            }
+
+            ResourceDownloaderOperation downloader = package.CreateResourceDownloader(
+                options.DownloadingMaxNum > 0 ? options.DownloadingMaxNum : 8,
+                options.FailedTryAgain >= 0 ? options.FailedTryAgain : 3);
+            if (downloader.TotalDownloadCount > 0)
+            {
+                downloader.DownloadUpdateCallback = data =>
+                {
+                    float ratio = data.TotalDownloadBytes > 0
+                        ? (float)((double)data.CurrentDownloadBytes / data.TotalDownloadBytes)
+                        : (data.TotalDownloadCount > 0 ? (float)data.CurrentDownloadCount / data.TotalDownloadCount : 0f);
+                    report(new OnDemandProgress(
+                        packageName,
+                        "Downloading " + packageName,
+                        0.4f + 0.55f * ratio,
+                        data.CurrentDownloadCount,
+                        data.TotalDownloadCount,
+                        data.CurrentDownloadBytes,
+                        data.TotalDownloadBytes));
+                };
+
+                using CancellationTokenRegistration cancelReg = cancellationToken.Register(() => downloader.CancelDownload());
+                downloader.BeginDownload();
+                await downloader.Task;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (downloader.Status != EOperationStatus.Succeed)
+                {
+                    throw new InvalidOperationException(
+                        "Failed to download subpackage '" + packageName + "': " + downloader.Error);
+                }
+            }
+
+            report(new OnDemandProgress(packageName, "Ready", 1f));
+            return package;
+        }
+
+        private static EPlayMode ResolveMode(SubpackageLoadOptions options)
+        {
+            if (options.PlayModeOverride.HasValue)
+            {
+                return options.PlayModeOverride.Value;
+            }
+
+#if UNITY_EDITOR
+            return EPlayMode.EditorSimulateMode;
+#elif UNITY_WEBGL
+            return EPlayMode.WebPlayMode;
+#else
+            return string.IsNullOrWhiteSpace(options.HostServerUrl)
+                ? EPlayMode.OfflinePlayMode
+                : EPlayMode.HostPlayMode;
+#endif
+        }
+
+        private static InitializeParameters CreateInitParameters(
+            EPlayMode mode,
+            string packageName,
+            SubpackageLoadOptions options)
+        {
+            switch (mode)
+            {
+                case EPlayMode.EditorSimulateMode:
+                {
+                    PackageInvokeBuildResult result = EditorSimulateModeHelper.SimulateBuild(packageName);
+                    return new EditorSimulateModeParameters
+                    {
+                        EditorFileSystemParameters =
+                            FileSystemParameters.CreateDefaultEditorFileSystemParameters(result.PackageRootDirectory)
+                    };
+                }
+
+                case EPlayMode.OfflinePlayMode:
+                    return new OfflinePlayModeParameters
+                    {
+                        BuildinFileSystemParameters =
+                            FileSystemParameters.CreateDefaultBuildinFileSystemParameters()
+                    };
+
+                case EPlayMode.HostPlayMode:
+                {
+                    if (string.IsNullOrWhiteSpace(options.HostServerUrl))
+                    {
+                        throw new InvalidOperationException("HostPlayMode requires HostServerUrl for subpackage '" + packageName + "'.");
+                    }
+
+                    var remote = new SubpackageRemoteServices(options.HostServerUrl, options.FallbackHostServerUrl);
+                    return new HostPlayModeParameters
+                    {
+                        BuildinFileSystemParameters =
+                            FileSystemParameters.CreateDefaultBuildinFileSystemParameters(),
+                        CacheFileSystemParameters =
+                            FileSystemParameters.CreateDefaultCacheFileSystemParameters(remote)
+                    };
+                }
+
+                case EPlayMode.WebPlayMode:
+                {
+                    FileSystemParameters? remoteFs = string.IsNullOrWhiteSpace(options.HostServerUrl)
+                        ? null
+                        : FileSystemParameters.CreateDefaultWebRemoteFileSystemParameters(
+                            new SubpackageRemoteServices(options.HostServerUrl, options.FallbackHostServerUrl));
+                    return new WebPlayModeParameters
+                    {
+                        WebServerFileSystemParameters =
+                            FileSystemParameters.CreateDefaultWebServerFileSystemParameters(),
+                        WebRemoteFileSystemParameters = remoteFs
+                    };
+                }
+
+                default:
+                    throw new NotSupportedException("Unsupported YooAsset EPlayMode: " + mode);
+            }
+        }
+
+        private sealed class SubpackageRemoteServices : IRemoteServices
+        {
+            private readonly string _main;
+            private readonly string _fallback;
+
+            public SubpackageRemoteServices(string main, string fallback)
+            {
+                _main = main.TrimEnd('/');
+                _fallback = string.IsNullOrWhiteSpace(fallback) ? _main : fallback.TrimEnd('/');
+            }
+
+            public string GetRemoteMainURL(string fileName) => _main + "/" + fileName.TrimStart('/');
+            public string GetRemoteFallbackURL(string fileName) => _fallback + "/" + fileName.TrimStart('/');
+        }
+    }
+}

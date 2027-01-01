@@ -441,6 +441,8 @@ namespace UnityEngine
             return value > max ? max : value;
         }
 
+        public static int RoundToInt(float f) => (int)Math.Round(f);
+
         /// <summary>夹到 [0, 1]。</summary>
         public static float Clamp01(float value)
         {
@@ -821,6 +823,8 @@ namespace UnityEngine
 
         /// <summary>引擎版本号（形状桩：真实 Unity 在 Application 上，HybridCLR 安装器要读它）。</summary>
         public static string unityVersion = "6000.0.0f1";
+
+        public static string productName = "AIFramework";
 
         /// <summary>
         /// 目标帧率（<b>追加桩</b>，T7-5 画质档位用）：真实 Unity 里是 <c>int</c> 的 get/set 属性，
