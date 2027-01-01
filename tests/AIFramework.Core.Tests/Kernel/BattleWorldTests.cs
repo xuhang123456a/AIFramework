@@ -400,7 +400,7 @@ namespace AIFramework.Core.Tests.Kernel
         [InlineData(float.NaN)]
         public void Constructor_RejectsNonPositiveOrNonFiniteFixedDelta(float fixedDeltaSeconds)
         {
-            GameplayInitData init = new GameplayInitData(1, 1, 1);
+            GameplayInitData init = new GameplayInitData(1, 1);
 
             Assert.Throws<ArgumentOutOfRangeException>(
                 () => new BattleWorld(in init, null!, Array.Empty<ISkillInteractionPhase>(), fixedDeltaSeconds));
@@ -410,7 +410,7 @@ namespace AIFramework.Core.Tests.Kernel
         public void Constructor_HonorsCustomFixedDeltaAndSessionIdentity()
         {
             const float customDelta = 1f / 30f;
-            GameplayInitData init = new GameplayInitData(1, 1, 1);
+            GameplayInitData init = new GameplayInitData(1, 1);
             GameSessionId sessionId = new GameSessionId(42UL);
 
             var world = new BattleWorld(
@@ -516,8 +516,8 @@ namespace AIFramework.Core.Tests.Kernel
         /// <summary>构造世界；<c>null</c> 表示走内核内置的线性空间查询兜底实现（构造期一次分配）。</summary>
         private static BattleWorld CreateWorld(int declaredUnitCount, ISkillInteractionPhase[] phases)
         {
-            GameplayInitData init = new GameplayInitData(1, 20241118, declaredUnitCount);
-            return new BattleWorld(in init, null!, phases);
+            GameplayInitData init = new GameplayInitData(1, 20241118);
+            return new BattleWorld(in init, null!, phases, unitCapacity: declaredUnitCount);
         }
 
         /// <summary>构造一个永不结束的静态战场：2 个高血量单位 + 1 个远离单位匀速飞行的飞行物。</summary>

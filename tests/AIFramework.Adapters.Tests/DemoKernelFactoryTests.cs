@@ -1,8 +1,8 @@
 using System;
 using AIFramework.Adapters.Console;
 using AIFramework.Contracts.Gameplay;
-using AIFramework.Contracts.Gameplay.Turn;
 using AIFramework.Contracts.Numerics;
+using AIFramework.Kernel.Turn.MineSweeper;
 using Xunit;
 
 namespace AIFramework.Adapters.Tests
@@ -18,7 +18,7 @@ namespace AIFramework.Adapters.Tests
             var factory = new DemoKernelFactory(new NoOpSpatialQuery(), DemoKernelFactory.DefaultPhases());
             using var host = new AIFramework.Core.Gameplay.GameplaySessionHost(factory);
             var key = new GameplayCartridgeId(id);
-            var init = new GameplayInitData(1, 77, 2);
+            var init = new GameplayInitData(1, 77);
             var invalid = new GameplaySessionRequest(key, in init, new object());
             var error = Assert.Throws<ArgumentException>(() => host.BeginOwned(invalid));
             Assert.Contains(id, error.Message);
@@ -43,7 +43,7 @@ namespace AIFramework.Adapters.Tests
             Assert.Contains(phases, p => p is AIFramework.Features.HeroC_Shield.ShieldReflectSkillStep);
             Assert.NotSame(phases[0], DemoKernelFactory.DefaultPhases()[0]);
 
-            var init = new GameplayInitData(1, 2026, 2);
+            var init = new GameplayInitData(1, 2026);
             foreach (string id in ids)
             {
                 var cartridgeId = new GameplayCartridgeId(id);
@@ -58,7 +58,7 @@ namespace AIFramework.Adapters.Tests
         public void BuiltInCartridges_CustomPayloadsAndCustomCartridgeRegistration_WorkWithoutEnumChanges()
         {
             var factory = new DemoKernelFactory(new NoOpSpatialQuery(), DemoKernelFactory.DefaultPhases());
-            var init = new GameplayInitData(1, 77, 1);
+            var init = new GameplayInitData(1, 77);
 
             IGameplaySession mineSweeper = factory.Create(new GameplaySessionRequest(
                 new GameplayCartridgeId("MineSweeper"),

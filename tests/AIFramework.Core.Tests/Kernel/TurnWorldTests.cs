@@ -20,7 +20,7 @@ namespace AIFramework.Core.Tests.Kernel
         [InlineData(4, 12)]
         public void MaxSteps_IsThreeTimesUnitCountWithFloorOfOne(int unitCount, int expectedMaxSteps)
         {
-            TurnWorld world = new TurnWorld(new GameplayInitData(1, 1, unitCount));
+            TurnWorld world = new TurnWorld(new GameplayInitData(1, 1), enemyCount: unitCount);
 
             Assert.Equal(expectedMaxSteps, world.MaxSteps);
         }
@@ -28,7 +28,7 @@ namespace AIFramework.Core.Tests.Kernel
         [Fact]
         public void Step_UntilEveryEnemyDies_ReportsVictoryWithLoot()
         {
-            TurnWorld world = new TurnWorld(new GameplayInitData(1, 4242, 3));
+            TurnWorld world = new TurnWorld(new GameplayInitData(1, 4242), enemyCount: 3);
             Assert.Equal(3, world.AliveCount);
 
             int guard = 0;
@@ -63,7 +63,7 @@ namespace AIFramework.Core.Tests.Kernel
             // 因此"步数耗尽但未全灭（IsVictory=false）"这条分支走不到。这里把它钉成事实。
             for (int unitCount = 1; unitCount <= 4; unitCount++)
             {
-                TurnWorld world = new TurnWorld(new GameplayInitData(1, 7, unitCount));
+                TurnWorld world = new TurnWorld(new GameplayInitData(1, 7), enemyCount: unitCount);
 
                 int guard = 0;
                 while (!world.IsFinished && guard <= world.MaxSteps + 1)
@@ -88,7 +88,7 @@ namespace AIFramework.Core.Tests.Kernel
         [Fact]
         public void StepContract_DeclaresVariableModeAndZeroFixedDelta()
         {
-            TurnWorld world = new TurnWorld(new GameplayInitData(1, 1, 1));
+            TurnWorld world = new TurnWorld(new GameplayInitData(1, 1), enemyCount: 1);
             IGameplayStepContract contract = Assert.IsAssignableFrom<IGameplayStepContract>(world);
 
             Assert.Equal(GameplayStepMode.Variable, contract.StepMode);
@@ -98,7 +98,7 @@ namespace AIFramework.Core.Tests.Kernel
         [Fact]
         public void Step_WithQueuedActions_HonorsRequestedTargetIndex()
         {
-            TurnWorld world = new TurnWorld(new GameplayInitData(1, 99, 3));
+            TurnWorld world = new TurnWorld(new GameplayInitData(1, 99), enemyCount: 3);
 
             world.Enqueue(new TurnAction(1));
             world.Enqueue(new TurnAction(1));
@@ -119,7 +119,7 @@ namespace AIFramework.Core.Tests.Kernel
         [Fact]
         public void CollectResult_BeforeFinish_Throws()
         {
-            TurnWorld world = new TurnWorld(new GameplayInitData(1, 1, 4));
+            TurnWorld world = new TurnWorld(new GameplayInitData(1, 1), enemyCount: 4);
 
             Assert.False(world.IsFinished);
             Assert.Throws<System.InvalidOperationException>(() => world.CollectResult());
@@ -128,7 +128,7 @@ namespace AIFramework.Core.Tests.Kernel
         [Fact]
         public void CollectResult_SecondCall_Throws()
         {
-            TurnWorld world = new TurnWorld(new GameplayInitData(1, 1, 1));
+            TurnWorld world = new TurnWorld(new GameplayInitData(1, 1), enemyCount: 1);
 
             while (!world.IsFinished)
             {
@@ -144,7 +144,7 @@ namespace AIFramework.Core.Tests.Kernel
         public void Enqueue_WhenQueueIsFull_IncrementsDroppedCount()
         {
             // MaxSteps=3 的会话：只入队不 Step，队列不会自然消解。
-            TurnWorld world = new TurnWorld(new GameplayInitData(1, 1, 1));
+            TurnWorld world = new TurnWorld(new GameplayInitData(1, 1), enemyCount: 1);
 
             for (int i = 0; i < 64; i++)
             {
@@ -167,7 +167,7 @@ namespace AIFramework.Core.Tests.Kernel
         [Fact]
         public void ZeroUnits_FinishesImmediatelyWithNoSurvivors()
         {
-            TurnWorld world = new TurnWorld(new GameplayInitData(1, 1, 0));
+            TurnWorld world = new TurnWorld(new GameplayInitData(1, 1), enemyCount: 0);
 
             Assert.Equal(1, world.MaxSteps);
             Assert.True(world.IsFinished);

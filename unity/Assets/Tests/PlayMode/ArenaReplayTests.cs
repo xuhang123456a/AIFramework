@@ -178,7 +178,7 @@ namespace AIFramework.Tests.PlayMode
             }
 
             var sessions = AIFrameworkApp.EnsureHost().Sessions;
-            var init = new GameplayInitData(1, 7, 2);
+            var init = new GameplayInitData(1, 7);
             using var next = sessions.BeginOwned(GameplayCartridgeId.Turn, in init);
             yield return UnloadTestScene();
             Assert.IsTrue(next.IsCurrent);

@@ -2,7 +2,7 @@
 using System;
 using AIFramework.Contracts.Gameplay;
 using AIFramework.Contracts.Services;
-using AIFramework.Core.Services;
+using AIFramework.Kernel.Realtime;
 
 namespace AIFramework.Adapters.Unity.Battle
 {

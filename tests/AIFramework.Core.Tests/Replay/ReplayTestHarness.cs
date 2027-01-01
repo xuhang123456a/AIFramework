@@ -26,7 +26,7 @@ namespace AIFramework.Core.Tests.Replay
         {
             Spatial = new MockSpatialQuery();
 
-            GameplayInitData init = new GameplayInitData(ReplayHarness.LevelId, seed, 2);
+            GameplayInitData init = new GameplayInitData(ReplayHarness.LevelId, seed);
             GameSessionId sessionId = new GameSessionId(ReplayHarness.SessionIdValue);
             World = new BattleWorld(
                 in init,

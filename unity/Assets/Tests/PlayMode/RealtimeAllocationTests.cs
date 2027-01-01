@@ -31,7 +31,7 @@ namespace AIFramework.Tests.PlayMode
         [UnityTest]
         public IEnumerator BattleWorld_Step_AfterWarmup_AllocatesAlmostNothing()
         {
-            var init = new GameplayInitData(levelId: 1, randomSeed: 20261120, unitCount: 3);
+            var init = new GameplayInitData(levelId: 1, randomSeed: 20261120);
             var world = new BattleWorld(in init, new EmptySpatialQuery(), Array.Empty<ISkillInteractionPhase>());
 
             GameplayTagMask shieldTags = GameplayTagMask.Empty.Add(GameplayTags.UnitShieldActive);
@@ -65,7 +65,7 @@ namespace AIFramework.Tests.PlayMode
         [UnityTest]
         public IEnumerator BattleWorld_SpawnAndStep_KeepsStableSlots()
         {
-            var init = new GameplayInitData(levelId: 1, randomSeed: 7, unitCount: 2);
+            var init = new GameplayInitData(levelId: 1, randomSeed: 7);
             var world = new BattleWorld(in init, new EmptySpatialQuery(), Array.Empty<ISkillInteractionPhase>());
 
             UnitHandle shooter = world.SpawnUnit(new Vec2(0f, 0f), 0.5f, 0, 100, GameplayTagMask.Empty);

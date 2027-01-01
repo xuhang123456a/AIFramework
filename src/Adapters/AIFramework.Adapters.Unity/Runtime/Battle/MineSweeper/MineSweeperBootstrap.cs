@@ -3,7 +3,6 @@ using System;
 using System.Collections;
 using System.Text;
 using AIFramework.Contracts.Gameplay;
-using AIFramework.Contracts.Gameplay.Turn;
 using AIFramework.Core.Gameplay;
 using AIFramework.Kernel.Turn.MineSweeper;
 using TMPro;
@@ -244,8 +243,8 @@ namespace AIFramework.Adapters.Unity.Battle
             var setup = new MineSweeperSetupPayload(
                 rows, cols, targetMines, safeZoneSize, actualSeed, energyThreshold, TimeLimitSeconds);
             var request = new GameplaySessionRequest(
-                GameplayCartridgeId.MineSweeper,
-                new GameplayInitData(1, actualSeed, 1),
+                MineSweeperWorld.DefaultCartridgeId,
+                new GameplayInitData(1, actualSeed),
                 setup);
 
             try
@@ -505,7 +504,7 @@ namespace AIFramework.Adapters.Unity.Battle
             GameSessionId sessionId = _lease?.SessionId ?? GameSessionId.None;
             if (!isReplay)
                 settlement.NotifyOnce(win =>
-                    _host!.PublishGameFinished(sessionId, GameplayCartridgeId.MineSweeper, 1, win));
+                    _host!.PublishGameFinished(sessionId, MineSweeperWorld.DefaultCartridgeId, 1, win));
             StartCoroutine(settlement.Victory ? CoWinSequence(settlement) : CoTimeoutSequence(settlement));
         }
 

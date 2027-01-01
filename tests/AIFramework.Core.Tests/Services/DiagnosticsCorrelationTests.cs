@@ -215,22 +215,26 @@ namespace AIFramework.Core.Tests.Services
             InvalidOperationException ex = Assert.Throws<InvalidOperationException>(() => bus.Send(new FailingCommand("boom")));
             Assert.Contains("failed auth=", ex.Message);
 
-            // SessionHost 在锁外调用诊断日志：回调中重入 Release 不破坏刚建立的 Lease
+            // SessionHost 在锁外调用诊断日志：回调中重入读取状态或再次 BeginOwned 不会死锁也不破坏刚建立的 Lease
             var registry = new GameplayCartridgeRegistry();
             registry.Register(new GameplayCartridgeId("Reentry"),
                 (in GameplaySessionRequest req) => new ProbeSession(req.SessionId, req.CartridgeId));
             GameplaySessionHost? hostRef = null;
+            bool reentrySawActive = false;
             var reentryDiag = new ActionDiagnosticLogger((cat, code) =>
             {
                 if (cat == "Session" && code == "session.begin")
                 {
-                    hostRef!.Release();
+                    reentrySawActive = hostRef!.HasActiveSession;
+                    Assert.Throws<InvalidOperationException>(() => hostRef.BeginOwned(
+                        new GameplayCartridgeId("Reentry"), new GameplayInitData(1, 1)));
                 }
             });
             hostRef = new GameplaySessionHost(registry, hostScopeId: 9, diagnostics: reentryDiag);
             using (GameplaySessionHost.Lease lease = hostRef.BeginOwned(
-                new GameplayCartridgeId("Reentry"), new GameplayInitData(1, 1, 0)))
+                new GameplayCartridgeId("Reentry"), new GameplayInitData(1, 1)))
             {
+                Assert.True(reentrySawActive);
                 Assert.True(lease.IsCurrent);
                 Assert.True(lease.SessionId.IsValid);
                 lease.Session.Step(0.1f);
@@ -309,7 +313,7 @@ namespace AIFramework.Core.Tests.Services
                 diagnostics.Log(DiagnosticLogLevel.Info, "UI", "button.click", "start diag flow");
                 using (GameplaySessionHost.Lease lease = sessions.BeginOwned(
                     new GameplayCartridgeId("DiagProbe"),
-                    new GameplayInitData(1, 1, 0)))
+                    new GameplayInitData(1, 1)))
                 {
                     sessionId = lease.SessionId;
                     Assert.Throws<InvalidOperationException>(() => bus.Send(new FailingCommand("Bearer super-secret-999")));

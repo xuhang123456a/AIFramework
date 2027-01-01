@@ -77,19 +77,15 @@ namespace AIFramework.Contracts.Gameplay
     /// </summary>
     public readonly struct GameplayInitData
     {
-        public GameplayInitData(int levelId, int randomSeed, int unitCount)
+        public GameplayInitData(int levelId, int randomSeed)
         {
             LevelId = levelId;
             RandomSeed = randomSeed;
-            UnitCount = unitCount;
         }
 
         public int LevelId { get; }
 
         public int RandomSeed { get; }
-
-        /// <summary>出战单位数量，Phase 1 用于内核自建棋子/战场单位。</summary>
-        public int UnitCount { get; }
     }
 
     /// <summary>战利品条目：纯数据，供主板派发发奖指令。</summary>

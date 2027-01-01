@@ -52,9 +52,9 @@ namespace AIFramework.Tests.EditMode
             Assert.IsFalse(host.GachaAvailable, "Demo 抽卡切片不应被装配。");
 
             // 内置卡带未注册：直接开局必须显式失败，而不是静默创建 Demo 会话。
-            var init = new GameplayInitData(1, 42, 1);
+            var init = new GameplayInitData(1, 42);
             Assert.Throws<InvalidOperationException>(
-                () => host.Sessions.Begin(GameplayCartridgeId.Realtime, in init),
+                () => host.Sessions.BeginOwned(GameplayCartridgeId.Realtime, in init),
                 "未注册内置卡带时不应能直接开 Demo 局。");
 
             // 注册一个极简自定义无战斗卡带，走完 BeginOwned → Step → EndAndCollect → Dispose。
@@ -104,7 +104,7 @@ namespace AIFramework.Tests.EditMode
             });
             host.Initialize();
             var key = new GameplayCartridgeId(id);
-            var init = new GameplayInitData(1, 77, 2);
+            var init = new GameplayInitData(1, 77);
             var request = new GameplaySessionRequest(key, in init, new object());
             Assert.Throws<ArgumentException>(() => host.Sessions.BeginOwned(request));
             Assert.IsFalse(host.Sessions.HasActiveSession);
@@ -124,7 +124,7 @@ namespace AIFramework.Tests.EditMode
             Assert.Greater(host.Modules.InstalledCount, 0, "Demo 组合根应安装内置模块。");
             Assert.IsTrue(host.Cartridges.IsRegistered(GameplayCartridgeId.Turn));
             Assert.IsTrue(host.Cartridges.IsRegistered(GameplayCartridgeId.Realtime));
-            Assert.IsTrue(host.Cartridges.IsRegistered(GameplayCartridgeId.MineSweeper));
+            Assert.IsTrue(host.Cartridges.IsRegistered(new GameplayCartridgeId("MineSweeper")));
             Assert.IsNotNull(host.ErrorReporter);
         }
 

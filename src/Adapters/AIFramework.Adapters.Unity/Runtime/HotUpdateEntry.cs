@@ -68,8 +68,8 @@ namespace AIFramework.Adapters.Unity
             }
 
             IUnityAssetRuntimeContext context = useYooAsset
-                ? UnityAssetRuntimeContext.ForYooAsset(packageName)
-                : UnityAssetRuntimeContext.ForEditorPreview();
+                ? Demo.DemoAssetRuntime.ForYooAsset(packageName)
+                : Demo.DemoAssetRuntime.ForEditorPreview();
 
             EnsureQualityTierAdapter();
             AIFrameworkUnityHost host = AIFrameworkApp.EnsureHost(new AIFrameworkHostOptions

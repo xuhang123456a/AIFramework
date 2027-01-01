@@ -11,7 +11,6 @@ namespace AIFramework.Contracts.Gameplay
     {
         public static readonly GameplayCartridgeId Turn = new GameplayCartridgeId("Turn");
         public static readonly GameplayCartridgeId Realtime = new GameplayCartridgeId("Realtime");
-        public static readonly GameplayCartridgeId MineSweeper = new GameplayCartridgeId("MineSweeper");
 
         private readonly string? _value;
 

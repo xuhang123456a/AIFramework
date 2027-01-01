@@ -162,12 +162,7 @@ namespace AIFramework.Core.Gameplay
 
         /// <summary>
         /// 当前活跃会话；无会话时为 <c>null</c>。
-        /// <para>
-        /// <b>为什么必须有这个属性</b>：宿主/关卡脚本常常需要"拿到刚开的这局"（例如转成
-        /// <see cref="IRealtimeSandbox"/> 布场）。若只暴露 <see cref="HasActiveSession"/>，调用方只能自己
-        /// 镜像一份引用，两侧一旦不同步就会重复 <see cref="Begin"/> 抛异常。
-        /// </para>
-        /// <para>借用引用不授予释放权。场景仅使用开局时取得的 Lease 结算或释放。</para>
+        /// <para>借用引用不授予释放权。调用方必须通过 <see cref="BeginOwned(GameplayCartridgeId, in GameplayInitData, object?, GameSessionId)"/> 返回的 <see cref="Lease"/> 结算或释放。</para>
         /// </summary>
         public IGameplaySession? Current
         {
@@ -204,36 +199,6 @@ namespace AIFramework.Core.Gameplay
             }
         }
 
-        /// <summary>按开放式卡带标识开启一局，支持可选卡带负载透传。</summary>
-        public IGameplaySession Begin(
-            GameplayCartridgeId cartridgeId,
-            in GameplayInitData init,
-            object? payload = null,
-            GameSessionId sessionId = default)
-        {
-            var request = new GameplaySessionRequest(cartridgeId, in init, payload, sessionId);
-            return Begin(in request);
-        }
-
-        /// <summary>按开放式开局请求开启一局；未指定有效会话身份时由宿主按作用域序列分配。</summary>
-        public IGameplaySession Begin(in GameplaySessionRequest request)
-        {
-            IGameplaySession session;
-            GameSessionId sessionId;
-            string cartridgeValue = request.CartridgeId.Value;
-            int levelId = request.Init.LevelId;
-            lock (_gate)
-            {
-                session = BeginUnlocked(in request);
-                sessionId = _currentSessionId;
-            }
-
-            LogSessionSafe(DiagnosticLogLevel.Info, "session.begin",
-                cartridgeValue + " level=" + levelId,
-                sessionId);
-            return session;
-        }
-
         private IGameplaySession BeginUnlocked(in GameplaySessionRequest request)
         {
             if (_disposed) throw new ObjectDisposedException(nameof(GameplaySessionHost));
@@ -242,7 +207,7 @@ namespace AIFramework.Core.Gameplay
             if (_session != null)
             {
                 throw new InvalidOperationException(
-                    "A gameplay session is already active; call EndAndCollect or Release before Begin.");
+                    "A gameplay session is already active; dispose or collect the active lease before BeginOwned.");
             }
 
             if (!request.CartridgeId.IsValid)
@@ -278,38 +243,6 @@ namespace AIFramework.Core.Gameplay
             return session;
         }
 
-        /// <summary>
-        /// 结算当前会话：调用 <see cref="IGameplaySession.CollectResult"/> 后立即释放引用。
-        /// <para>
-        /// <c>CollectResult</c> 自身抛出的异常（未结束就结算、二次结算等）原样冒泡，不包装、不吞；
-        /// 抛出时引用保持不动，由调用方决定 <see cref="Release"/> 还是继续等待结束。
-        /// </para>
-        /// </summary>
-        /// <returns>本局结算报告。</returns>
-        /// <exception cref="InvalidOperationException">当前没有活跃会话。</exception>
-        public GameplayResult EndAndCollect()
-        {
-            GameplayResult result;
-            GameSessionId endedId;
-            lock (_gate)
-            {
-                if (_owner != null) throw new InvalidOperationException("Use the owning lease to collect this session.");
-                IGameplaySession session = _session
-                    ?? throw new InvalidOperationException("No active gameplay session to end.");
-
-                endedId = _currentSessionId;
-                GameplayCartridgeId cartridgeId = _currentCartridgeId!.Value;
-                result = session.CollectResult();
-                ClearUnlocked();
-                ValidateResult(result, endedId, cartridgeId);
-            }
-
-            LogSessionSafe(DiagnosticLogLevel.Info, "session.end",
-                result.CartridgeId.Value + " victory=" + result.IsVictory + " steps=" + result.StepCount,
-                endedId);
-            return result;
-        }
-
         // CollectResult 正常返回后所有权已交还，即使报告无效也不能再次收取。
         private static void ValidateResult(GameplayResult result, GameSessionId sessionId, GameplayCartridgeId cartridgeId)
         {
@@ -318,15 +251,6 @@ namespace AIFramework.Core.Gameplay
                 throw new InvalidOperationException(
                     $"Invalid gameplay result: expected {cartridgeId.Value}/{sessionId.Value}, " +
                     $"received {result?.CartridgeId.Value}/{result?.SessionId.Value}.");
-            }
-        }
-
-        /// <summary>只释放通过普通 Begin 创建的会话，不干预场景持有的 Lease。</summary>
-        public void Release()
-        {
-            lock (_gate)
-            {
-                if (_owner == null) ClearUnlocked();
             }
         }
 

@@ -91,7 +91,7 @@ namespace AIFramework.Adapters.Unity
             _diagnostics = options.Diagnostics ?? new StructuredDiagnosticLogger(_time, _correlation, _logger);
             _random = new UnityRandomSource(options.RandomSeed);
             _storage = new UnityStoragePort(options.StorageSubDirectory);
-            _assetRuntimeContext = options.AssetRuntimeContext ?? UnityAssetRuntimeContext.ForEditorPreview();
+            _assetRuntimeContext = options.AssetRuntimeContext ?? Demo.DemoAssetRuntime.ForEditorPreview();
             _assetsScope = new AssetScope();
             _sceneLoader = _assetRuntimeContext.CreateSceneLoader();
             _assets = _assetRuntimeContext.CreateAssetLoader();

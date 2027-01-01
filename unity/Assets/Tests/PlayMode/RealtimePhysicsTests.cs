@@ -31,8 +31,9 @@ namespace AIFramework.Tests.PlayMode
 
             try
             {
-                var init = new GameplayInitData(levelId: 1, randomSeed: 20261120, unitCount: 2);
-                IGameplaySession session = host.Sessions.Begin(GameplayCartridgeId.Realtime, in init);
+                var init = new GameplayInitData(levelId: 1, randomSeed: 20261120);
+                using var lease = host.Sessions.BeginOwned(GameplayCartridgeId.Realtime, in init);
+                IGameplaySession session = lease.Session;
 
                 IRealtimeSandbox sandbox = host.Sessions.Current as IRealtimeSandbox;
                 Assert.IsNotNull(sandbox, "Realtime 会话未实现 IRealtimeSandbox。");
@@ -74,7 +75,7 @@ namespace AIFramework.Tests.PlayMode
                     1,
                     "护盾反射没有发生：说明碰撞体没有被 ISpatialQuery 查到（Bind 链路断了）。");
 
-                GameplayResult result = host.Sessions.EndAndCollect();
+                GameplayResult result = lease.EndAndCollect();
                 Assert.IsTrue(result.IsVictory, "护盾方应获胜。");
             }
             finally
@@ -94,8 +95,9 @@ namespace AIFramework.Tests.PlayMode
 
             try
             {
-                var init = new GameplayInitData(levelId: 1, randomSeed: 777, unitCount: 1);
-                IGameplaySession session = host.Sessions.Begin(GameplayCartridgeId.Realtime, in init);
+                var init = new GameplayInitData(levelId: 1, randomSeed: 777);
+                using var lease = host.Sessions.BeginOwned(GameplayCartridgeId.Realtime, in init);
+                IGameplaySession session = lease.Session;
 
                 IRealtimeSandbox sandbox = host.Sessions.Current as IRealtimeSandbox;
                 IUnitWorldReadView units = session as IUnitWorldReadView;
@@ -123,8 +125,6 @@ namespace AIFramework.Tests.PlayMode
 
                 Assert.Greater(bullet.transform.position.z, startZ, "飞行物 Transform 没有随内核位置同步。");
                 Assert.GreaterOrEqual(binder.LiveCount, 1, "绑定对象被意外清空。");
-
-                host.Sessions.Release();
             }
             finally
             {

@@ -67,7 +67,7 @@ namespace AIFramework.Adapters.Console.E2e
                     "战斗-回合会话",
                     () =>
                     {
-                        var init = new GameplayInitData(1, 20261120, 3);
+                        var init = new GameplayInitData(1, 20261120);
                         using var lease = host.BeginOwned(GameplayCartridgeId.Turn, in init);
                         int steps = 0;
                         while (!lease.Session.IsFinished && steps < BattleStepLimit)

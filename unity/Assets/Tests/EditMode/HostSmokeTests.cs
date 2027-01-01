@@ -51,7 +51,7 @@ namespace AIFramework.Tests.EditMode
                      {
                          GameplayCartridgeId.Turn,
                          GameplayCartridgeId.Realtime,
-                         GameplayCartridgeId.MineSweeper
+                         new GameplayCartridgeId("MineSweeper")
                      })
                 Assert.IsTrue(host.Cartridges.IsRegistered(id), id.Value);
             Assert.IsTrue(host.Modules.IsInstalled("Feature.Gacha"));
@@ -416,8 +416,9 @@ namespace AIFramework.Tests.EditMode
         {
             using AIFrameworkUnityHost host = CreateHost();
 
-            var init = new GameplayInitData(1, 20261120, 2);
-            IGameplaySession session = host.Sessions.Begin(GameplayCartridgeId.Realtime, in init);
+            var init = new GameplayInitData(1, 20261120);
+            using var lease = host.Sessions.BeginOwned(GameplayCartridgeId.Realtime, in init);
+            IGameplaySession session = lease.Session;
 
             IRealtimeSandbox sandbox = host.Sessions.Current as IRealtimeSandbox;
             Assert.IsNotNull(sandbox, "Realtime 会话未实现 IRealtimeSandbox。");
@@ -437,7 +438,7 @@ namespace AIFramework.Tests.EditMode
             Assert.IsTrue(session.IsFinished, "Realtime 会话在 1200 帧内没有结束。");
             Assert.Greater(frames, 0, "一次 Step 都没执行。");
 
-            GameplayResult result = host.Sessions.EndAndCollect();
+            GameplayResult result = lease.EndAndCollect();
             Assert.IsTrue(result.IsVictory, "该布场下应判定胜利。");
 
             // 护盾反射依赖真实 Collider（UnitySpatialQuery 走 Physics.OverlapSphereNonAlloc），
@@ -450,11 +451,12 @@ namespace AIFramework.Tests.EditMode
         {
             using AIFrameworkUnityHost host = CreateHost();
 
-            var init = new GameplayInitData(1, 20261120, 0);
-            IGameplaySession session = host.Sessions.Begin(GameplayCartridgeId.MineSweeper, in init);
+            var init = new GameplayInitData(1, 20261120);
+            using var lease = host.Sessions.BeginOwned(new GameplayCartridgeId("MineSweeper"), in init);
+            IGameplaySession session = lease.Session;
 
-            var view = session as Contracts.Gameplay.Turn.IMineSweeperReadView;
-            var input = session as Contracts.Gameplay.Turn.IMineSweeperInput;
+            var view = session as Kernel.Turn.MineSweeper.IMineSweeperReadView;
+            var input = session as Kernel.Turn.MineSweeper.IMineSweeperInput;
             Assert.IsNotNull(view, "MineSweeper 未实现 IMineSweeperReadView。");
             Assert.IsNotNull(input, "MineSweeper 未实现 IMineSweeperInput。");
 
@@ -462,8 +464,6 @@ namespace AIFramework.Tests.EditMode
             Assert.Greater(view.Cols, 0, "棋盘列数应大于 0。");
             Assert.IsTrue(input.TryInitializeBoard(), "起手初始化盘面应成功。");
             Assert.Greater(view.RevealedSafeCount, 0, "起手后应有已翻开的安全格。");
-
-            host.Sessions.Release();
         }
     }
 

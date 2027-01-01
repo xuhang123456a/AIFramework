@@ -2,7 +2,6 @@
 using System;
 using System.Collections.Generic;
 using AIFramework.Contracts.Gameplay;
-using AIFramework.Contracts.Gameplay.Turn;
 
 namespace AIFramework.Kernel.Turn.MineSweeper
 {
@@ -67,6 +66,9 @@ namespace AIFramework.Kernel.Turn.MineSweeper
           IMineSweeperReadView,
           IMineSweeperInput
     {
+        /// <summary>扫雷默认卡带标识。</summary>
+        public static readonly GameplayCartridgeId DefaultCartridgeId = new GameplayCartridgeId("MineSweeper");
+
         /// <summary>手动翻开一格的得分。</summary>
         private const int ScoreRevealManual = 10;
 
@@ -139,7 +141,7 @@ namespace AIFramework.Kernel.Turn.MineSweeper
         /// <param name="init">会话初始化数据；<c>RandomSeed</c> 在负载未给种子时作为兜底。</param>
         /// <param name="setup">开局负载；<c>null</c> 时用默认 14×14 / 45 雷 / 安全区 6。</param>
         /// <param name="sessionId">会话身份；默认由上层决定，结果为 <see cref="GameSessionId.None"/>。</param>
-        /// <param name="cartridgeId">卡带标识；未提供时使用 <see cref="GameplayCartridgeId.MineSweeper"/>。</param>
+        /// <param name="cartridgeId">卡带标识；未提供时使用 <see cref="DefaultCartridgeId"/>。</param>
         /// <exception cref="ArgumentOutOfRangeException">棋盘参数非法（尺寸非正、雷数越界、安全区过大）。</exception>
         public MineSweeperWorld(
             in GameplayInitData init,
@@ -149,7 +151,7 @@ namespace AIFramework.Kernel.Turn.MineSweeper
         {
             _levelId = init.LevelId;
             _sessionId = sessionId;
-            _cartridgeId = cartridgeId.IsValid ? cartridgeId : GameplayCartridgeId.MineSweeper;
+            _cartridgeId = cartridgeId.IsValid ? cartridgeId : DefaultCartridgeId;
 
             int rows = setup?.Rows ?? MineSweeperSetupPayload.DefaultRows;
             int cols = setup?.Cols ?? MineSweeperSetupPayload.DefaultCols;

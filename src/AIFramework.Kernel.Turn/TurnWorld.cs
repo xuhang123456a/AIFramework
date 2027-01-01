@@ -21,10 +21,13 @@ namespace AIFramework.Kernel.Turn
         /// <summary>回合动作环形队列的定长容量：满则丢弃新动作并计一次溢出。</summary>
         private const int ActionQueueCapacity = 64;
 
+        /// <summary>默认敌人数量。</summary>
+        public const int DefaultEnemyCount = 3;
+
         /// <summary>每个敌人的初始血量。</summary>
         private const int EnemyInitialHp = 2;
 
-        /// <summary>敌人血量，长度等于 <see cref="GameplayInitData.UnitCount"/>，构造期一次分配。</summary>
+        /// <summary>敌人血量，构造期一次分配。</summary>
         private readonly int[] _enemyHp;
 
         /// <summary>动作环形队列本体，构造期一次分配。</summary>
@@ -48,19 +51,20 @@ namespace AIFramework.Kernel.Turn
 
         public TurnWorld(
             in GameplayInitData init,
+            int enemyCount = DefaultEnemyCount,
             GameSessionId sessionId = default,
             GameplayCartridgeId cartridgeId = default)
         {
-            int enemyCount = init.UnitCount > 0 ? init.UnitCount : 0;
+            int resolvedEnemies = enemyCount > 0 ? enemyCount : 0;
 
-            _enemyHp = new int[enemyCount];
+            _enemyHp = new int[resolvedEnemies];
             for (int i = 0; i < _enemyHp.Length; i++)
             {
                 _enemyHp[i] = EnemyInitialHp;
             }
 
-            // MaxSteps = UnitCount * 3，至少 1（UnitCount <= 0 时同样兜底为 1，保证会话必然可结束）。
-            long requestedSteps = (long)enemyCount * 3L;
+            // MaxSteps = enemyCount * 3，至少 1（enemyCount <= 0 时同样兜底为 1，保证会话必然可结束）。
+            long requestedSteps = (long)resolvedEnemies * 3L;
             _maxSteps = requestedSteps > 1L ? (int)requestedSteps : 1;
             _sessionId = sessionId;
             _cartridgeId = cartridgeId.IsValid ? cartridgeId : GameplayCartridgeId.Turn;
@@ -73,7 +77,7 @@ namespace AIFramework.Kernel.Turn
             _resultCollected = false;
         }
 
-        /// <summary>步数上限：<c>init.UnitCount * 3</c>，至少 1。</summary>
+        /// <summary>步数上限：<c>enemyCount * 3</c>，至少 1。</summary>
         public int MaxSteps
         {
             get { return _maxSteps; }

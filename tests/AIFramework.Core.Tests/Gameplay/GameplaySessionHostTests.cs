@@ -52,43 +52,41 @@ namespace AIFramework.Core.Tests.Gameplay
                 return new ResultSession(() => new GameplayResult(id, route, true, 1, new RouteDetail()));
             });
             using var host = new GameplaySessionHost(registry);
-            var init = new GameplayInitData(1, 7, 2);
+            var init = new GameplayInitData(1, 7);
             using var first = host.BeginOwned(score, init);
             first.Session.Step(1);
             var result = first.EndAndCollect();
             Assert.True(result.TryGetDetail<ScoreDetail>(out _));
             Assert.False(result.TryGetDetail<RouteDetail>(out _));
-            var second = host.Begin(route, init);
+            using var second = host.BeginOwned(route, init);
             Assert.Throws<ObjectDisposedException>(() => first.EndAndCollect());
-            second.Step(1);
-            var next = host.EndAndCollect();
+            second.Session.Step(1);
+            var next = second.EndAndCollect();
             Assert.NotEqual(result.SessionId, next.SessionId);
             Assert.True(next.TryGetDetail<RouteDetail>(out _));
             Assert.False(host.HasActiveSession);
         }
 
         [Theory]
-        [InlineData(false, false)]
-        [InlineData(false, true)]
-        [InlineData(true, false)]
-        [InlineData(true, true)]
-        public void ForeignResult_IsRejectedAfterCollectionAndDoesNotBlockReopen(bool owned, bool wrongSession)
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ForeignResult_IsRejectedAfterCollectionAndDoesNotBlockReopen(bool wrongSession)
         {
             var registry = new GameplayCartridgeRegistry();
             var key = GameplayCartridgeId.Turn;
+            var other = new GameplayCartridgeId("ForeignOther");
             registry.Register(key, (in GameplaySessionRequest request) =>
             {
                 var id = request.SessionId;
                 return new ResultSession(() => new GameplayResult(
                     wrongSession ? GameSessionId.None : id,
-                    wrongSession ? key : GameplayCartridgeId.MineSweeper, true, 1));
+                    wrongSession ? key : other, true, 1));
             });
             using var host = new GameplaySessionHost(registry);
-            var init = new GameplayInitData(1, 7, 2);
-            using var lease = owned ? host.BeginOwned(key, init) : null;
-            var session = lease?.Session ?? host.Begin(key, init);
-            session.Step(1);
-            Assert.Throws<InvalidOperationException>(() => lease != null ? lease.EndAndCollect() : host.EndAndCollect());
+            var init = new GameplayInitData(1, 7);
+            using var lease = host.BeginOwned(key, init);
+            lease.Session.Step(1);
+            Assert.Throws<InvalidOperationException>(() => lease.EndAndCollect());
             Assert.False(host.HasActiveSession);
             using var reopened = host.BeginOwned(key, init);
             Assert.True(reopened.IsCurrent);
@@ -99,11 +97,11 @@ namespace AIFramework.Core.Tests.Gameplay
         {
             var registry = new GameplayCartridgeRegistry();
             using var host = new GameplaySessionHost(registry);
-            var init = new GameplayInitData(1, 7, 2);
+            var init = new GameplayInitData(1, 7);
             var other = new GameplayCartridgeId("other");
             registry.Register(other, (in GameplaySessionRequest _) => new FakeSession());
             registry.Register(GameplayCartridgeId.Turn, (in GameplaySessionRequest _) =>
-                host.Begin(other, init));
+                host.BeginOwned(other, init).Session);
 
             Assert.Throws<InvalidOperationException>(() => host.BeginOwned(GameplayCartridgeId.Turn, init));
             Assert.False(host.HasActiveSession);
@@ -122,8 +120,8 @@ namespace AIFramework.Core.Tests.Gameplay
                 host.Dispose();
                 return new FakeSession();
             });
-            var init = new GameplayInitData(1, 7, 2);
-            Assert.Throws<ObjectDisposedException>(() => host.Begin(GameplayCartridgeId.Turn, init));
+            var init = new GameplayInitData(1, 7);
+            Assert.Throws<ObjectDisposedException>(() => host.BeginOwned(GameplayCartridgeId.Turn, init));
             Assert.False(host.HasActiveSession);
         }
 
@@ -132,7 +130,7 @@ namespace AIFramework.Core.Tests.Gameplay
         {
             var registry = new GameplayCartridgeRegistry();
             registry.Register(GameplayCartridgeId.Turn, (in GameplaySessionRequest _) => null!);
-            var request = new GameplaySessionRequest(GameplayCartridgeId.Turn, new GameplayInitData(1, 7, 2));
+            var request = new GameplaySessionRequest(GameplayCartridgeId.Turn, new GameplayInitData(1, 7));
             Assert.Throws<InvalidOperationException>(() => registry.TryCreate(request, out _));
             using var host = new GameplaySessionHost(registry);
             Assert.Throws<InvalidOperationException>(() => host.BeginOwned(request));
@@ -144,7 +142,7 @@ namespace AIFramework.Core.Tests.Gameplay
         {
             var factory = new FakeRegistryFactory();
             var host = new GameplaySessionHost(factory);
-            var init = new GameplayInitData(1, 7, 2);
+            var init = new GameplayInitData(1, 7);
             var old = host.BeginOwned(GameplayCartridgeId.Turn, in init);
             var first = old.Session;
             Action cancelled = old.Dispose;
@@ -155,8 +153,6 @@ namespace AIFramework.Core.Tests.Gameplay
             cancelled();
             loaded();
             old.Dispose();
-            host.Release();
-            Assert.Throws<InvalidOperationException>(() => host.EndAndCollect());
             Assert.Throws<ObjectDisposedException>(() => old.EndAndCollect());
             Assert.Throws<ObjectDisposedException>(() => old.Session);
             Assert.True(current.IsCurrent);
@@ -170,7 +166,7 @@ namespace AIFramework.Core.Tests.Gameplay
         {
             var factory = new FakeRegistryFactory();
             var host = new GameplaySessionHost(factory);
-            var request = new GameplaySessionRequest(GameplayCartridgeId.Turn, new GameplayInitData(1, 7, 2));
+            var request = new GameplaySessionRequest(GameplayCartridgeId.Turn, new GameplayInitData(1, 7));
             using var owner = host.BeginOwned(in request);
             Assert.Throws<InvalidOperationException>(() => host.BeginOwned(in request));
             factory.Session.CollectException = new InvalidOperationException();
@@ -183,42 +179,41 @@ namespace AIFramework.Core.Tests.Gameplay
             Assert.Null(host.Current);
             Assert.Equal(GameSessionId.None, host.CurrentSessionId);
             Assert.Throws<ObjectDisposedException>(() => owner.EndAndCollect());
-            var legacy = host.Begin(in request);
+            using var next = host.BeginOwned(in request);
             owner.Dispose();
-            Assert.Same(legacy, host.Current);
+            Assert.Same(next.Session, host.Current);
         }
 
         [Fact]
         public void HostShutdown_InvalidatesLeaseAndPreventsLateBegin()
         {
             var host = new GameplaySessionHost(new TurnCartridgeRegistry());
-            var init = new GameplayInitData(1, 7, 2);
+            var init = new GameplayInitData(1, 7);
             using var owner = host.BeginOwned(GameplayCartridgeId.Turn, in init);
             host.Dispose();
             host.Dispose();
             Assert.False(owner.IsCurrent);
             Assert.False(host.HasActiveSession);
-            Assert.Throws<ObjectDisposedException>(() => host.Begin(GameplayCartridgeId.Turn, in init));
+            Assert.Throws<ObjectDisposedException>(() => host.BeginOwned(GameplayCartridgeId.Turn, in init));
         }
 
         [Fact]
-        public void Begin_CreatesSessionAndForwardsInitDataToFactory()
+        public void BeginOwned_CreatesSessionAndForwardsInitDataToFactory()
         {
             FakeRegistryFactory factory = new FakeRegistryFactory();
             GameplaySessionHost host = new GameplaySessionHost(factory);
-            GameplayInitData init = new GameplayInitData(7, 123456, 4);
+            GameplayInitData init = new GameplayInitData(7, 123456);
 
             Assert.False(host.HasActiveSession);
 
-            IGameplaySession session = host.Begin(GameplayCartridgeId.Turn, in init);
+            using GameplaySessionHost.Lease lease = host.BeginOwned(GameplayCartridgeId.Turn, in init);
 
-            Assert.Same(factory.Session, session);
+            Assert.Same(factory.Session, lease.Session);
             Assert.True(host.HasActiveSession);
             Assert.Equal(1, factory.CreateCount);
             Assert.Equal(GameplayCartridgeId.Turn, factory.LastCartridgeId);
             Assert.Equal(7, factory.LastLevelId);
             Assert.Equal(123456, factory.LastRandomSeed);
-            Assert.Equal(4, factory.LastUnitCount);
             // 宿主按作用域序列分配会话身份，并把有效身份透传给卡带创建器。
             Assert.True(factory.LastSessionId.IsValid);
             Assert.Equal(1UL, factory.LastSessionId.Value & 0xFFFFFFFFUL);
@@ -226,14 +221,14 @@ namespace AIFramework.Core.Tests.Gameplay
         }
 
         [Fact]
-        public void Begin_WhileSessionIsActive_ThrowsWithoutTouchingFactory()
+        public void BeginOwned_WhileSessionIsActive_ThrowsWithoutTouchingFactory()
         {
             FakeRegistryFactory factory = new FakeRegistryFactory();
             GameplaySessionHost host = new GameplaySessionHost(factory);
-            GameplayInitData init = new GameplayInitData(1, 1, 1);
+            GameplayInitData init = new GameplayInitData(1, 1);
 
-            host.Begin(GameplayCartridgeId.Turn, in init);
-            Assert.Throws<InvalidOperationException>(() => host.Begin(GameplayCartridgeId.Turn, in init));
+            using var lease = host.BeginOwned(GameplayCartridgeId.Turn, in init);
+            Assert.Throws<InvalidOperationException>(() => host.BeginOwned(GameplayCartridgeId.Turn, in init));
 
             Assert.Equal(1, factory.CreateCount);
             Assert.True(host.HasActiveSession);
@@ -244,44 +239,37 @@ namespace AIFramework.Core.Tests.Gameplay
         {
             FakeRegistryFactory factory = new FakeRegistryFactory();
             GameplaySessionHost host = new GameplaySessionHost(factory);
-            GameplayInitData init = new GameplayInitData(2, 2, 2);
+            GameplayInitData init = new GameplayInitData(2, 2);
 
-            host.Begin(GameplayCartridgeId.Turn, in init);
-            GameplayResult result = host.EndAndCollect();
+            using (var lease = host.BeginOwned(GameplayCartridgeId.Turn, in init))
+            {
+                GameplayResult result = lease.EndAndCollect();
 
-            Assert.Same(factory.Session.Result, result);
-            Assert.False(host.HasActiveSession);
-            Assert.Equal(1, factory.Session.CollectCount);
+                Assert.Same(factory.Session.Result, result);
+                Assert.False(host.HasActiveSession);
+                Assert.Equal(1, factory.Session.CollectCount);
+            }
 
             // 结算后可以再开新局。
-            host.Begin(GameplayCartridgeId.Turn, in init);
+            using var next = host.BeginOwned(GameplayCartridgeId.Turn, in init);
             Assert.True(host.HasActiveSession);
             Assert.Equal(2, factory.CreateCount);
         }
 
         [Fact]
-        public void EndAndCollect_WithoutActiveSession_Throws()
+        public void LeaseDispose_DropsSessionAndAllowsBeginAgain()
         {
             FakeRegistryFactory factory = new FakeRegistryFactory();
             GameplaySessionHost host = new GameplaySessionHost(factory);
+            GameplayInitData init = new GameplayInitData(1, 1);
 
-            Assert.Throws<InvalidOperationException>(() => host.EndAndCollect());
-            Assert.Equal(0, factory.CreateCount);
-        }
-
-        [Fact]
-        public void Release_DropsSessionAndAllowsBeginAgain()
-        {
-            FakeRegistryFactory factory = new FakeRegistryFactory();
-            GameplaySessionHost host = new GameplaySessionHost(factory);
-            GameplayInitData init = new GameplayInitData(1, 1, 1);
-
-            host.Begin(GameplayCartridgeId.Turn, in init);
-            host.Release();
+            var lease = host.BeginOwned(GameplayCartridgeId.Turn, in init);
+            lease.Dispose();
 
             Assert.False(host.HasActiveSession);
+            Assert.Throws<ObjectDisposedException>(() => lease.EndAndCollect());
 
-            host.Begin(GameplayCartridgeId.Turn, in init);
+            using var next = host.BeginOwned(GameplayCartridgeId.Turn, in init);
             Assert.True(host.HasActiveSession);
             Assert.Equal(2, factory.CreateCount);
         }
@@ -291,21 +279,23 @@ namespace AIFramework.Core.Tests.Gameplay
         {
             FakeRegistryFactory factory = new FakeRegistryFactory();
             GameplaySessionHost host = new GameplaySessionHost(factory);
-            GameplayInitData init = new GameplayInitData(2, 2, 2);
+            GameplayInitData init = new GameplayInitData(2, 2);
 
             Assert.Null(host.Current);
 
-            IGameplaySession session = host.Begin(GameplayCartridgeId.Turn, in init);
-            Assert.Same(session, host.Current);
+            using (var first = host.BeginOwned(GameplayCartridgeId.Turn, in init))
+            {
+                Assert.Same(first.Session, host.Current);
+                first.EndAndCollect();
+                Assert.Null(host.Current);
+            }
 
-            host.EndAndCollect();
-            Assert.Null(host.Current);
-
-            host.Begin(GameplayCartridgeId.Turn, in init);
-            Assert.NotNull(host.Current);
-
-            host.Release();
-            Assert.Null(host.Current);
+            using (var second = host.BeginOwned(GameplayCartridgeId.Turn, in init))
+            {
+                Assert.NotNull(host.Current);
+                second.Dispose();
+                Assert.Null(host.Current);
+            }
         }
 
         [Fact]
@@ -313,22 +303,22 @@ namespace AIFramework.Core.Tests.Gameplay
         {
             FakeRegistryFactory factory = new FakeRegistryFactory();
             GameplaySessionHost host = new GameplaySessionHost(factory);
-            GameplayInitData init = new GameplayInitData(3, 3, 3);
+            GameplayInitData init = new GameplayInitData(3, 3);
             InvalidOperationException boom = new InvalidOperationException("collect failed on purpose");
             factory.Session.CollectException = boom;
 
-            host.Begin(GameplayCartridgeId.Turn, in init);
+            using var lease = host.BeginOwned(GameplayCartridgeId.Turn, in init);
 
             InvalidOperationException thrown =
-                Assert.Throws<InvalidOperationException>(() => host.EndAndCollect());
+                Assert.Throws<InvalidOperationException>(() => lease.EndAndCollect());
 
             // 原样冒泡：不包装、不换类型。
             Assert.Same(boom, thrown);
 
-            // 会话没有被提前丢弃，调用方还能决定 Release 还是继续等待结束。
+            // 会话没有被提前丢弃，调用方还能决定 Dispose 还是继续等待结束。
             Assert.True(host.HasActiveSession);
 
-            host.Release();
+            lease.Dispose();
             Assert.False(host.HasActiveSession);
         }
 
@@ -337,25 +327,25 @@ namespace AIFramework.Core.Tests.Gameplay
         {
             TurnCartridgeRegistry factory = new TurnCartridgeRegistry();
             GameplaySessionHost host = new GameplaySessionHost(factory);
-            GameplayInitData init = new GameplayInitData(1, 20241118, 2);
+            GameplayInitData init = new GameplayInitData(1, 20241118);
 
-            host.Begin(GameplayCartridgeId.Turn, in init);
+            using var lease = host.BeginOwned(GameplayCartridgeId.Turn, in init);
 
             InvalidOperationException thrown =
-                Assert.Throws<InvalidOperationException>(() => host.EndAndCollect());
+                Assert.Throws<InvalidOperationException>(() => lease.EndAndCollect());
 
             // 具体实现抛的是 TurnWorld 自己的文案：宿主没有包装异常。
             Assert.Contains("尚未结束", thrown.Message);
             Assert.True(host.HasActiveSession);
 
             // 继续推进到结束再结算，仍然能正常出门。
-            IGameplaySession session = factory.LastSession!;
+            IGameplaySession session = lease.Session;
             while (!session.IsFinished)
             {
                 session.Step(1f);
             }
 
-            GameplayResult result = host.EndAndCollect();
+            GameplayResult result = lease.EndAndCollect();
             Assert.True(result.IsVictory);
             Assert.Equal(GameplayCartridgeId.Turn, result.CartridgeId);
             Assert.False(host.HasActiveSession);
@@ -364,7 +354,7 @@ namespace AIFramework.Core.Tests.Gameplay
         }
 
         [Fact]
-        public void Begin_WithCartridgeIdAndPayload_RoutesToRegistry()
+        public void BeginOwned_WithCartridgeIdAndPayload_RoutesToRegistry()
         {
             GameplayCartridgeRegistry registry = new GameplayCartridgeRegistry();
             GameplayCartridgeId customId = new GameplayCartridgeId("CustomPuzzle");
@@ -381,11 +371,11 @@ namespace AIFramework.Core.Tests.Gameplay
             });
 
             GameplaySessionHost host = new GameplaySessionHost(registry);
-            GameplayInitData init = new GameplayInitData(11, 22, 3);
+            GameplayInitData init = new GameplayInitData(11, 22);
 
-            IGameplaySession session = host.Begin(customId, in init, payload);
+            using var lease = host.BeginOwned(customId, in init, payload);
 
-            Assert.Same(customSession, session);
+            Assert.Same(customSession, lease.Session);
             Assert.Equal(1, createCount);
             Assert.Equal(customId, host.CurrentCartridgeId);
             Assert.Same(payload, capturedRequest.Payload);
@@ -395,24 +385,24 @@ namespace AIFramework.Core.Tests.Gameplay
         }
 
         [Fact]
-        public void Begin_WithUnregisteredCartridge_ThrowsAndLeavesHostIdle()
+        public void BeginOwned_WithUnregisteredCartridge_ThrowsAndLeavesHostIdle()
         {
             GameplayCartridgeRegistry registry = new GameplayCartridgeRegistry();
             GameplaySessionHost host = new GameplaySessionHost(registry);
-            GameplayInitData init = new GameplayInitData(5, 9, 2);
+            GameplayInitData init = new GameplayInitData(5, 9);
 
-            Assert.Throws<InvalidOperationException>(() => host.Begin(GameplayCartridgeId.Turn, in init));
+            Assert.Throws<InvalidOperationException>(() => host.BeginOwned(GameplayCartridgeId.Turn, in init));
             Assert.False(host.HasActiveSession);
             Assert.Null(host.Current);
             Assert.Equal(GameSessionId.None, host.CurrentSessionId);
         }
 
         [Fact]
-        public void Begin_AllocatesDeterministicIncreasingSessionIds()
+        public void BeginOwned_AllocatesDeterministicIncreasingSessionIds()
         {
             var factory = new FakeRegistryFactory();
             var host = new GameplaySessionHost(factory, hostScopeId: 7u);
-            GameplayInitData init = new GameplayInitData(1, 1, 1);
+            GameplayInitData init = new GameplayInitData(1, 1);
 
             // 无活跃会话时宿主尚未分配任何身份。
             Assert.Equal(GameSessionId.None, host.CurrentSessionId);
@@ -421,18 +411,18 @@ namespace AIFramework.Core.Tests.Gameplay
             ulong[] expected = { (7UL << 32) | 1UL, (7UL << 32) | 2UL, (7UL << 32) | 3UL };
             for (int i = 0; i < expected.Length; i++)
             {
-                IGameplaySession session = host.Begin(GameplayCartridgeId.Turn, in init);
-                Assert.NotNull(session);
+                using var lease = host.BeginOwned(GameplayCartridgeId.Turn, in init);
+                Assert.NotNull(lease.Session);
                 Assert.Equal(new GameSessionId(expected[i]), host.CurrentSessionId);
                 Assert.Equal(new GameSessionId(expected[i]), factory.LastSessionId);
                 Assert.Equal(expected[i], host.CurrentSessionId.Value);
                 Assert.True(host.CurrentSessionId.IsValid);
-                host.EndAndCollect();
+                lease.EndAndCollect();
             }
 
             // 释放 / 结算后回到 None，但序列继续递增、不回收旧 ID。
             Assert.Equal(GameSessionId.None, host.CurrentSessionId);
-            host.Begin(GameplayCartridgeId.Turn, in init);
+            using var fourth = host.BeginOwned(GameplayCartridgeId.Turn, in init);
             Assert.Equal(new GameSessionId((7UL << 32) | 4UL), host.CurrentSessionId);
         }
 
@@ -441,10 +431,10 @@ namespace AIFramework.Core.Tests.Gameplay
         {
             var hostA = new GameplaySessionHost(new FakeRegistryFactory());
             var hostB = new GameplaySessionHost(new FakeRegistryFactory());
-            GameplayInitData init = new GameplayInitData(1, 1, 1);
+            GameplayInitData init = new GameplayInitData(1, 1);
 
-            hostA.Begin(GameplayCartridgeId.Turn, in init);
-            hostB.Begin(GameplayCartridgeId.Turn, in init);
+            using var leaseA = hostA.BeginOwned(GameplayCartridgeId.Turn, in init);
+            using var leaseB = hostB.BeginOwned(GameplayCartridgeId.Turn, in init);
 
             Assert.True(hostA.CurrentSessionId.IsValid);
             Assert.True(hostB.CurrentSessionId.IsValid);
@@ -456,17 +446,17 @@ namespace AIFramework.Core.Tests.Gameplay
         {
             var factory = new FakeRegistryFactory();
             var host = new GameplaySessionHost(factory, hostScopeId: 9u);
-            GameplayInitData init = new GameplayInitData(1, 1, 1);
+            GameplayInitData init = new GameplayInitData(1, 1);
             GameSessionId explicitId = new GameSessionId(777UL);
 
-            host.Begin(GameplayCartridgeId.Turn, in init, null, explicitId);
-
-            Assert.Equal(explicitId, host.CurrentSessionId);
-            Assert.Equal(explicitId, factory.LastSessionId);
-            host.Release();
+            using (var explicitLease = host.BeginOwned(GameplayCartridgeId.Turn, in init, null, explicitId))
+            {
+                Assert.Equal(explicitId, host.CurrentSessionId);
+                Assert.Equal(explicitId, factory.LastSessionId);
+            }
 
             // 宿主分配序列不受显式身份影响：下一局仍为该宿主的首个序号。
-            host.Begin(GameplayCartridgeId.Turn, in init);
+            using var next = host.BeginOwned(GameplayCartridgeId.Turn, in init);
             Assert.Equal(new GameSessionId((9UL << 32) | 1UL), host.CurrentSessionId);
         }
 
@@ -475,7 +465,7 @@ namespace AIFramework.Core.Tests.Gameplay
         {
             var factory = new FakeRegistryFactory();
             var host = new GameplaySessionHost(factory, hostScopeId: 11u);
-            GameplayInitData init = new GameplayInitData(1, 7, 2);
+            GameplayInitData init = new GameplayInitData(1, 7);
 
             using (var owner = host.BeginOwned(GameplayCartridgeId.Turn, in init))
             {
@@ -520,8 +510,8 @@ namespace AIFramework.Core.Tests.Gameplay
             var factoryB = new FakeRegistryFactory();
             var hostA = new GameplaySessionHost(factoryA);
             var hostB = new GameplaySessionHost(factoryB);
-            GameplayInitData initA = new GameplayInitData(1, 11, 1);
-            GameplayInitData initB = new GameplayInitData(2, 22, 1);
+            GameplayInitData initA = new GameplayInitData(1, 11);
+            GameplayInitData initB = new GameplayInitData(2, 22);
 
             using var leaseA = hostA.BeginOwned(GameplayCartridgeId.Turn, in initA);
             using var leaseB = hostB.BeginOwned(GameplayCartridgeId.Turn, in initB);
@@ -536,10 +526,6 @@ namespace AIFramework.Core.Tests.Gameplay
             Assert.Same(factoryB.Session, hostB.Current);
             Assert.NotSame(hostA.Current, hostB.Current);
 
-            // 释放 B 不得影响 A 的活跃会话；B 由 Lease 持有，普通 Release 不会干预。
-            hostB.Release();
-            Assert.True(hostB.HasActiveSession);
-            Assert.True(leaseB.IsCurrent);
             GameSessionId leaseBId = leaseB.SessionId;
             GameSessionId leaseAId = leaseA.SessionId;
             GameplayResult resultB = leaseB.EndAndCollect();
@@ -550,12 +536,12 @@ namespace AIFramework.Core.Tests.Gameplay
             Assert.False(leaseB.IsCurrent);
 
             // 此时 A 再开新局必须被拒绝（A 仍被占用）。
-            Assert.Throws<InvalidOperationException>(() => hostA.Begin(GameplayCartridgeId.Turn, in initA));
+            Assert.Throws<InvalidOperationException>(() => hostA.BeginOwned(GameplayCartridgeId.Turn, in initA));
             Assert.Equal(1, factoryA.CreateCount);
 
             // B 继续推进自己的序列，A 的序列不受影响。
-            hostB.Begin(GameplayCartridgeId.Turn, in initB);
-            GameSessionId secondBId = hostB.CurrentSessionId;
+            using var leaseB2 = hostB.BeginOwned(GameplayCartridgeId.Turn, in initB);
+            GameSessionId secondBId = leaseB2.SessionId;
             Assert.Equal(leaseBId.Value + 1UL, secondBId.Value);
             Assert.Equal(leaseAId, hostA.CurrentSessionId);
 
@@ -572,24 +558,25 @@ namespace AIFramework.Core.Tests.Gameplay
         {
             GameplayCartridgeRegistry registryA = new GameplayCartridgeRegistry();
             GameplayCartridgeRegistry registryB = new GameplayCartridgeRegistry();
-            registryA.Register(GameplayCartridgeId.MineSweeper, (in GameplaySessionRequest r) =>
+            var mineSweeperId = AIFramework.Kernel.Turn.MineSweeper.MineSweeperWorld.DefaultCartridgeId;
+            registryA.Register(mineSweeperId, (in GameplaySessionRequest r) =>
                 new AIFramework.Kernel.Turn.MineSweeper.MineSweeperWorld(r.Init, null, r.SessionId));
             registryB.Register(GameplayCartridgeId.Turn, (in GameplaySessionRequest r) =>
-                new TurnWorld(r.Init, r.SessionId));
+                new TurnWorld(r.Init, sessionId: r.SessionId));
 
             var hostA = new GameplaySessionHost(registryA);
             var hostB = new GameplaySessionHost(registryB);
-            GameplayInitData initA = new GameplayInitData(1, 1, 1);
-            GameplayInitData initB = new GameplayInitData(2, 2, 2);
+            GameplayInitData initA = new GameplayInitData(1, 1);
+            GameplayInitData initB = new GameplayInitData(2, 2);
 
-            using var leaseA = hostA.BeginOwned(GameplayCartridgeId.MineSweeper, in initA);
+            using var leaseA = hostA.BeginOwned(mineSweeperId, in initA);
             using var leaseB = hostB.BeginOwned(GameplayCartridgeId.Turn, in initB);
 
             Assert.True(leaseA.SessionId.IsValid);
             Assert.True(leaseB.SessionId.IsValid);
             Assert.Equal(leaseA.SessionId, hostA.CurrentSessionId);
             Assert.NotEqual(leaseA.SessionId, leaseB.SessionId);
-            Assert.Equal(GameplayCartridgeId.MineSweeper, hostA.CurrentCartridgeId);
+            Assert.Equal(mineSweeperId, hostA.CurrentCartridgeId);
             Assert.Equal(GameplayCartridgeId.Turn, hostB.CurrentCartridgeId);
             Assert.NotEqual(hostA.CurrentCartridgeId, hostB.CurrentCartridgeId);
             Assert.IsType<AIFramework.Kernel.Turn.MineSweeper.MineSweeperWorld>(hostA.Current);
@@ -616,7 +603,7 @@ namespace AIFramework.Core.Tests.Gameplay
             Assert.False(registry.IsRegistered(id));
             Assert.False(registry.Unregister(id));
             Assert.Throws<InvalidOperationException>(() =>
-                registry.Create(new GameplaySessionRequest(id, new GameplayInitData(1, 1, 1))));
+                registry.Create(new GameplaySessionRequest(id, new GameplayInitData(1, 1))));
         }
 
         // ── 假实现 ──────────────────────────────────────────────────────
@@ -647,8 +634,6 @@ namespace AIFramework.Core.Tests.Gameplay
 
             public int LastRandomSeed { get; private set; }
 
-            public int LastUnitCount { get; private set; }
-
             public IReadOnlyCollection<GameplayCartridgeId> RegisteredIds => _inner.RegisteredIds;
 
             public void Register(GameplayCartridgeId id, GameplaySessionCreator creator) => _inner.Register(id, creator);
@@ -669,7 +654,6 @@ namespace AIFramework.Core.Tests.Gameplay
                 LastSessionId = request.SessionId;
                 LastLevelId = request.Init.LevelId;
                 LastRandomSeed = request.Init.RandomSeed;
-                LastUnitCount = request.Init.UnitCount;
                 return Record(request.SessionId);
             }
 
@@ -746,7 +730,7 @@ namespace AIFramework.Core.Tests.Gameplay
             {
                 _inner.Register(GameplayCartridgeId.Turn, (in GameplaySessionRequest request) =>
                 {
-                    TurnWorld world = new TurnWorld(request.Init, request.SessionId, request.CartridgeId);
+                    TurnWorld world = new TurnWorld(request.Init, sessionId: request.SessionId, cartridgeId: request.CartridgeId);
                     LastSession = world;
                     return world;
                 });

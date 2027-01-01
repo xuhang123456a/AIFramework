@@ -194,7 +194,7 @@ namespace AIFramework.Adapters.Unity.Lobby
                 return;
             }
 
-            var init = new GameplayInitData(1, 20261120, 2);
+            var init = new GameplayInitData(1, 20261120);
             using var lease = host.Sessions.BeginOwned(GameplayCartridgeId.Realtime, in init);
             IGameplaySession session = lease.Session;
 

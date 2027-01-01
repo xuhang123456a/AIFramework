@@ -145,7 +145,7 @@ namespace AIFramework.ArchTests
                 new Registration("Turn", "World", "AIFramework.Kernel.Turn.TurnWorld", 10),
                 new Registration("Realtime", "Realtime", "AIFramework.Kernel.Realtime.BattleWorld", 20),
                 new Registration("MineSweeper", "World", "AIFramework.Kernel.Turn.MineSweeper.MineSweeperWorld", 30, null, "Both",
-                    "AIFramework.Contracts.Gameplay.Turn.MineSweeperSetupPayload"),
+                    "AIFramework.Kernel.Turn.MineSweeper.MineSweeperSetupPayload"),
                 new Registration("Provider", "Provider", "Legacy.Provider", 40)
             };
             Assert.Equal(4, Registration.Sort(rows, "Unity").Length);

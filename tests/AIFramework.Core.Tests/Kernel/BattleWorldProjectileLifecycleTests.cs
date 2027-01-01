@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using AIFramework.Contracts.Gameplay;
-using AIFramework.Contracts.Gameplay.Turn;
 using AIFramework.Contracts.Numerics;
 using AIFramework.Core.Tests.Replay;
 using AIFramework.Kernel.Realtime;
@@ -23,7 +22,7 @@ namespace AIFramework.Core.Tests.Kernel
         [Fact]
         public void Projectile_FlyingOutOfBounds_IsRecycled()
         {
-            var init = new GameplayInitData(levelId: 1, randomSeed: 20261120, unitCount: 2);
+            var init = new GameplayInitData(levelId: 1, randomSeed: 20261120);
             var spatial = new MockSpatialQuery();
             var world = new BattleWorld(in init, spatial, Array.Empty<ISkillInteractionPhase>());
             spatial.Bind(world);
@@ -47,7 +46,7 @@ namespace AIFramework.Core.Tests.Kernel
         [Fact]
         public void Projectile_InsideBounds_StaysAlive()
         {
-            var init = new GameplayInitData(levelId: 1, randomSeed: 20261120, unitCount: 2);
+            var init = new GameplayInitData(levelId: 1, randomSeed: 20261120);
             var spatial = new MockSpatialQuery();
             var world = new BattleWorld(in init, spatial, Array.Empty<ISkillInteractionPhase>());
             spatial.Bind(world);
@@ -69,7 +68,7 @@ namespace AIFramework.Core.Tests.Kernel
         [Fact]
         public void Projectile_RecycledSlot_CanBeReused()
         {
-            var init = new GameplayInitData(levelId: 1, randomSeed: 20261120, unitCount: 1);
+            var init = new GameplayInitData(levelId: 1, randomSeed: 20261120);
             var spatial = new MockSpatialQuery();
             var world = new BattleWorld(in init, spatial, Array.Empty<ISkillInteractionPhase>());
             spatial.Bind(world);

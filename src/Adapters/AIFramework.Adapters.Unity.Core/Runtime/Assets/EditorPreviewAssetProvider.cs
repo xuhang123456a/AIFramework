@@ -13,19 +13,23 @@ namespace AIFramework.Adapters.Unity.Assets
     /// <summary>仅供编辑器绕过 BootScene 直接调试单个场景或运行测试。正常启动使用 YooAsset 模拟包。</summary>
     internal sealed class EditorPreviewAssetProvider : IUnityAssetProvider
     {
-        private static readonly string[] DefaultSearchRoots = { "Assets/Business", "Assets/AIFrameworkDemo" };
+        private static readonly string[] DefaultSearchRoots = { "Assets/Business" };
 
         private readonly IReadOnlyList<string> _searchRoots;
+        private readonly IReadOnlyDictionary<string, string>? _prefixAliases;
         private readonly Dictionary<UnityEngine.Object, int> _persistentReferences =
             new Dictionary<UnityEngine.Object, int>();
         private readonly HashSet<UnityEngine.Object> _instances = new HashSet<UnityEngine.Object>();
         private int _activeHandleCount;
 
-        public EditorPreviewAssetProvider(IReadOnlyList<string>? searchRoots = null)
+        public EditorPreviewAssetProvider(
+            IReadOnlyList<string>? searchRoots = null,
+            IReadOnlyDictionary<string, string>? prefixAliases = null)
         {
             _searchRoots = (searchRoots != null && searchRoots.Count > 0)
                 ? searchRoots
                 : DefaultSearchRoots;
+            _prefixAliases = prefixAliases;
         }
 
         public int ActiveHandleCount
@@ -159,9 +163,33 @@ namespace AIFramework.Adapters.Unity.Assets
                 }
             }
 
-            return key.StartsWith("UI/", StringComparison.Ordinal)
-                ? AssetDatabase.LoadAssetAtPath<T>("Assets/AIFrameworkDemo/Prefabs/" + key.Substring(3) + ".prefab")
-                : null;
+            if (_prefixAliases != null)
+            {
+                foreach (KeyValuePair<string, string> alias in _prefixAliases)
+                {
+                    if (!key.StartsWith(alias.Key, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    string mappedRoot = alias.Value.Replace('\\', '/').TrimEnd('/');
+                    string relative = key.Substring(alias.Key.Length).TrimStart('/');
+                    string candidate = mappedRoot + "/" + relative;
+                    T direct = AssetDatabase.LoadAssetAtPath<T>(candidate);
+                    if (direct != null)
+                    {
+                        return direct;
+                    }
+
+                    T prefab = AssetDatabase.LoadAssetAtPath<T>(candidate + ".prefab");
+                    if (prefab != null)
+                    {
+                        return prefab;
+                    }
+                }
+            }
+
+            return null;
         }
     }
 }

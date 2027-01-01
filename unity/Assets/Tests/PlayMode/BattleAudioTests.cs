@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using AIFramework.Adapters.Unity.Battle;
 using AIFramework.Adapters.Unity.Assets;
 using AIFramework.Contracts.Services;
-using AIFramework.Core.Services;
+using AIFramework.Kernel.Realtime;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.SceneManagement;

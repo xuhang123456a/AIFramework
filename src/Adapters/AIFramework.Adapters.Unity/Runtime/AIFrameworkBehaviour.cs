@@ -278,7 +278,7 @@ namespace AIFramework.Adapters.Unity
             // 新一局的句柄从 0 号槽位重新发放，旧映射必须清空，否则上一局的碰撞体会把查询结果串到新单位身上。
             host.Spatial.Clear();
 
-            var init = new GameplayInitData(levelId, randomSeed, unitCount);
+            var init = new GameplayInitData(levelId, randomSeed);
             _stepAccumulator = 0f;
             _lease = host.Sessions.BeginOwned(GameplayCartridgeId.Realtime, in init);
             _settlementOperationId = new OperationId("realtime:" + Guid.NewGuid().ToString("N"));

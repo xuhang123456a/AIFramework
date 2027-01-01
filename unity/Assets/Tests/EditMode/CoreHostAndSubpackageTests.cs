@@ -27,7 +27,7 @@ namespace AIFramework.Tests.EditMode
 
             Assert.IsTrue(cartridges.IsRegistered(new GameplayCartridgeId("ProbeGame")));
 
-            var init = new GameplayInitData(1, 42, 0);
+            var init = new GameplayInitData(1, 42);
             using (var lease = sessions.BeginOwned(new GameplayCartridgeId("ProbeGame"), in init))
             {
                 lease.Session.Step(0.1f);

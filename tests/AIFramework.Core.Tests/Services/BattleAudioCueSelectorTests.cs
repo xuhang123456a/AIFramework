@@ -1,6 +1,6 @@
 #nullable enable
 using System;
-using AIFramework.Core.Services;
+using AIFramework.Kernel.Realtime;
 using Xunit;
 
 namespace AIFramework.Core.Tests.Services

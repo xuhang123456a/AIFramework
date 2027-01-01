@@ -33,7 +33,7 @@ namespace AIFramework.Kernel.Realtime
         /// <summary>单位槽位下限容量（构造期一次分配）。</summary>
         private const int MinUnitCapacity = 64;
 
-        /// <summary>单位槽位上限容量，防止异常的 <see cref="GameplayInitData.UnitCount"/> 撑爆内存。</summary>
+        /// <summary>单位槽位上限容量，防止异常容量撑爆内存。</summary>
         private const int MaxUnitCapacity = 1024;
 
         /// <summary>单次空间查询的栈上命中缓冲容量（容量不足按容量截断，不扩容）。</summary>
@@ -150,7 +150,8 @@ namespace AIFramework.Kernel.Realtime
             IReadOnlyList<ISkillInteractionPhase> phases,
             float fixedDeltaSeconds = DefaultFixedDeltaSeconds,
             GameSessionId sessionId = default,
-            GameplayCartridgeId cartridgeId = default)
+            GameplayCartridgeId cartridgeId = default,
+            int unitCapacity = MinUnitCapacity)
         {
             if (fixedDeltaSeconds <= 0f || float.IsNaN(fixedDeltaSeconds) || float.IsInfinity(fixedDeltaSeconds))
             {
@@ -160,13 +161,13 @@ namespace AIFramework.Kernel.Realtime
                     "固定步长必须为有限正数。");
             }
 
-            int unitCapacity = ResolveUnitCapacity(init.UnitCount);
-            int projectileCapacity = unitCapacity * 2;
+            int resolvedCapacity = ResolveUnitCapacity(unitCapacity);
+            int projectileCapacity = resolvedCapacity * 2;
 
-            _units = new UnitSlot[unitCapacity];
+            _units = new UnitSlot[resolvedCapacity];
             _projectiles = new ProjectileSlot[projectileCapacity];
             _skillCount = phases?.Count ?? 0;
-            _phases = CreatePhases(phases, unitCapacity);
+            _phases = CreatePhases(phases, resolvedCapacity);
             _spatial = spatial != null ? spatial : (ISpatialQuery)new LinearSpatialQuery(this);
             _fixedDeltaSeconds = fixedDeltaSeconds;
             _sessionId = sessionId;
@@ -470,7 +471,7 @@ namespace AIFramework.Kernel.Realtime
             return tags;
         }
 
-        /// <summary>由 <see cref="GameplayInitData.UnitCount"/> 推导单位槽位容量（有上下限保护）。</summary>
+        /// <summary>由声明容量推导单位槽位容量（有上下限保护）。</summary>
         private static int ResolveUnitCapacity(int declaredUnitCount)
         {
             int capacity = MinUnitCapacity;

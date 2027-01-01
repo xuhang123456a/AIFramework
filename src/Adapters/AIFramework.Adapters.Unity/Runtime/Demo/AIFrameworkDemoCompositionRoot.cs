@@ -13,7 +13,7 @@ namespace AIFramework.Adapters.Unity.Demo
             var time = new UnityTimeProvider();
             var logger = new UnityLogger();
 
-            resolved.AssetRuntimeContext ??= UnityAssetRuntimeContext.ForEditorPreview();
+            resolved.AssetRuntimeContext ??= DemoAssetRuntime.ForEditorPreview();
             resolved.Correlation ??= new CorrelationContext();
             resolved.Diagnostics ??= new StructuredDiagnosticLogger(time, resolved.Correlation, logger);
             resolved.ErrorReporter = resolved.ErrorReporter ?? new ErrorReportAggregator(

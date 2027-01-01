@@ -406,7 +406,7 @@ namespace AIFramework.Features.Tests.Arena
 
         private static BattleWorld CreateWorld(ISkillInteractionPhase[] phases, float fixedDeltaSeconds)
         {
-            var init = new GameplayInitData(1, 42, 8);
+            var init = new GameplayInitData(1, 42);
             return new BattleWorld(in init, null!, phases, fixedDeltaSeconds);
         }
     }

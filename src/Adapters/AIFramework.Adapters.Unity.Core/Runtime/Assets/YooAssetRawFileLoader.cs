@@ -19,7 +19,7 @@ namespace AIFramework.Adapters.Unity.Assets
         private readonly string _packageName;
         private readonly string _tablePrefix;
 
-        public YooAssetRawFileLoader(string packageName = "DefaultPackage", string tablePrefix = "AIFrameworkDemo")
+        public YooAssetRawFileLoader(string packageName = "DefaultPackage", string tablePrefix = "")
         {
             if (string.IsNullOrWhiteSpace(packageName))
             {

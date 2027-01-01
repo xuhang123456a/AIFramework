@@ -1,8 +1,6 @@
 #nullable enable
 using AIFramework.Contracts.Cqe;
 using AIFramework.Contracts.Gameplay;
-using AIFramework.Contracts.Gameplay.Turn;
-using AIFramework.Contracts.Gm;
 using AIFramework.Contracts.Meta;
 using AIFramework.Contracts.Numerics;
 using AIFramework.Adapters.Console.E2e;
@@ -148,7 +146,6 @@ namespace AIFramework.Adapters.Console
             CartridgeShowcase.Run(_writer, _host);
             ConsoleServices.RunSelfCheck(_writer);
             PublishBattleFacts();
-            WireGm();
             RunE2e();
             CleanupStorage();
 
@@ -202,14 +199,15 @@ namespace AIFramework.Adapters.Console
 
         private void RunTurnSandbox()
         {
-            var init = new GameplayInitData(1, 20261118, 3);
-            IGameplaySession session = _host.Begin(GameplayCartridgeId.Turn, in init);
+            var init = new GameplayInitData(1, 20261118);
+            using GameplaySessionHost.Lease lease = _host.BeginOwned(GameplayCartridgeId.Turn, in init);
+            IGameplaySession session = lease.Session;
             for (int i = 0; i < 12 && !session.IsFinished; i++)
             {
                 session.Step(1f / 60f);
             }
 
-            GameplayResult result = _host.EndAndCollect();
+            GameplayResult result = lease.EndAndCollect();
             if (!result.TryGetDetail(out CombatOutcome turnOutcome))
             {
                 throw new InvalidOperationException("Turn 结算缺少 CombatOutcome 详情。");
@@ -222,8 +220,9 @@ namespace AIFramework.Adapters.Console
 
         private int RunRealtimeSandbox()
         {
-            var init = new GameplayInitData(2, 777, 2);
-            IGameplaySession session = _host.Begin(GameplayCartridgeId.Realtime, in init);
+            var init = new GameplayInitData(2, 777);
+            using GameplaySessionHost.Lease lease = _host.BeginOwned(GameplayCartridgeId.Realtime, in init);
+            IGameplaySession session = lease.Session;
 
             // 通过沙盒布场，空间查询由本局内核持有。
             IRealtimeSandbox sandbox = _host.Current as IRealtimeSandbox
@@ -245,7 +244,7 @@ namespace AIFramework.Adapters.Console
                 frames++;
             }
 
-            GameplayResult result = _host.EndAndCollect();
+            GameplayResult result = lease.EndAndCollect();
             if (!result.TryGetDetail(out CombatOutcome realtimeOutcome))
             {
                 throw new InvalidOperationException("Realtime 结算缺少 CombatOutcome 详情。");
@@ -817,47 +816,6 @@ namespace AIFramework.Adapters.Console
         }
 
         /// <summary>
-        /// GM 控制台演示：把已有能力（发货 / 统计 / 引导跳过）包成 GM 命令，用合法权限跑 3 条，
-        /// 再用 Player 权限跑 1 条 Admin 命令（必须被拒且留痕），最后打印审计条数与首条记录。
-        /// <para>审计是 GM 的追责底线：越权尝试也要有一条 <c>Success=false</c> 的记录。</para>
-        /// </summary>
-        private void WireGm()
-        {
-            var hooks = new GmConsoleHooks
-            {
-                ItemCountById = itemId => _inventory.GetCount(itemId),
-                GuideStepId = () => QueryGuide().StepId,
-                GuideCompletedCount = () => QueryGuide().CompletedCount,
-                GuideTotalCount = () => QueryGuide().TotalCount,
-                AdvanceTime = seconds => _time.Advance(seconds),
-                ExtraStats = () => "items=" + DescribeInventory(),
-            };
-
-            var adapter = new GmConsoleAdapter(_bus, _time, hooks);
-            IGmConsole gm = adapter.Console;
-
-            GmCommandResult give = gm.Execute("gm.give", new[] { "1001", "100" }, GmPermission.Admin, "console-operator");
-            _writer.WriteLine("[GM] gm.give 1001 100 成功=" + give.Success + " 输出=" + give.Output);
-
-            GmCommandResult stats = gm.Execute("gm.stats", Array.Empty<string>(), GmPermission.Player, "console-operator");
-            _writer.WriteLine("[GM] gm.stats 成功=" + stats.Success + " 输出=" + stats.Output);
-
-            GmCommandResult reset = gm.Execute("gm.reset.guide", Array.Empty<string>(), GmPermission.Support, "console-operator");
-            _writer.WriteLine("[GM] gm.reset.guide 成功=" + reset.Success + " 输出=" + reset.Output);
-
-            // 越权验证：同一个命令，Player 权限必须被拒（reason 固定为 permission denied）。
-            GmCommandResult denied = gm.Execute("gm.give", new[] { "1001", "1" }, GmPermission.Player, "console-player");
-            _writer.WriteLine("[GM] gm.give(Player) 成功=" + denied.Success + " 原因=" + denied.Reason);
-
-            GmAuditEntry[] audit = gm.AuditLog;
-            GmAuditEntry first = audit.Length > 0 ? audit[0] : default;
-            _writer.WriteLine("[GM] 审计=" + audit.Length + " 条 首条=" + first.Command
-                + " args=[" + first.Arguments + "] op=" + first.OperatorId
-                + " 权限=" + first.Permission + " 成功=" + first.Success
-                + " 时间=" + first.ExecutedAtUnixSeconds);
-        }
-
-        /// <summary>
         /// 端到端冒烟（T9-1）：把"登录 → 购买 → 战斗 → 结算 → 存档 → 对账"串成一条可断言场景并实跑。
         /// <para>
         /// 装配侧只做三件事：建一条商店闭环（它自带两份台账）、给存档开一个场景独占前缀
@@ -884,12 +842,6 @@ namespace AIFramework.Adapters.Console
                     + " " + step.ElapsedMilliseconds + "ms"
                     + (step.Message.Length > 0 ? "（" + step.Message + "）" : string.Empty));
             }
-        }
-
-        /// <summary>引导快照查询（GM 统计与引导演示共用同一口径）。</summary>
-        private GuideSnapshot QueryGuide()
-        {
-            return _bus.Query<GuideQueryRequest, GuideSnapshot>(new GuideQueryRequest());
         }
 
         /// <summary>

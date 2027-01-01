@@ -1,7 +1,7 @@
 #nullable enable
 using System;
 
-namespace AIFramework.Core.Services
+namespace AIFramework.Kernel.Realtime
 {
     /// <summary>
     /// 一帧战斗状态快照（由适配层从只读视图填，纯数据）。

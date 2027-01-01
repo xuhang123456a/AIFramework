@@ -1,8 +1,8 @@
 #nullable enable
 using AIFramework.Contracts.Gameplay;
-using AIFramework.Contracts.Gameplay.Turn;
 using AIFramework.Contracts.Ports;
 using AIFramework.Core.Gameplay;
+using AIFramework.Kernel.Turn.MineSweeper;
 
 namespace AIFramework.Adapters.Console
 {
@@ -23,14 +23,10 @@ namespace AIFramework.Adapters.Console
 
         private static void RunMineSweeper(IIOWriter writer, GameplaySessionHost host)
         {
-            if (host.HasActiveSession)
-            {
-                host.Release();
-            }
-
-            IGameplaySession session = host.Begin(
-                GameplayCartridgeId.MineSweeper,
-                new GameplayInitData(levelId: 1, randomSeed: 20261120, unitCount: 0));
+            using GameplaySessionHost.Lease lease = host.BeginOwned(
+                MineSweeperWorld.DefaultCartridgeId,
+                new GameplayInitData(levelId: 1, randomSeed: 20261120));
+            IGameplaySession session = lease.Session;
             var view = (IMineSweeperReadView)session;
             var input = (IMineSweeperInput)session;
 
@@ -41,7 +37,6 @@ namespace AIFramework.Adapters.Console
                 + " 雷数=" + view.MineCount
                 + " 已翻=" + view.RevealedSafeCount + "/" + view.TotalSafeCount
                 + " 通关=" + view.IsCleared);
-            host.Release();
         }
     }
 }

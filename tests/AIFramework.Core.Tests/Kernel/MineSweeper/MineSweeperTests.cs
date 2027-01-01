@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using AIFramework.Contracts.Gameplay;
-using AIFramework.Contracts.Gameplay.Turn;
 using AIFramework.Kernel.Turn.MineSweeper;
 using Xunit;
 
@@ -51,7 +50,7 @@ namespace AIFramework.Core.Tests.Kernel
         }
         private static GameplayInitData MakeInit(int seed = 20261213, int levelId = 1)
         {
-            return new GameplayInitData(levelId: levelId, randomSeed: seed, unitCount: 1);
+            return new GameplayInitData(levelId: levelId, randomSeed: seed);
         }
 
         private static MineSweeperWorld MakeWorld(
@@ -765,7 +764,7 @@ namespace AIFramework.Core.Tests.Kernel
 
             GameplayResult result = world.CollectResult();
             Assert.True(result.IsVictory);
-            Assert.Equal(GameplayCartridgeId.MineSweeper, result.CartridgeId);
+            Assert.Equal(MineSweeperWorld.DefaultCartridgeId, result.CartridgeId);
 
             // 扫雷不产出战斗详情：Detail 必须为 null，不能伪造 CombatOutcome 字段。
             Assert.Null(result.Detail);

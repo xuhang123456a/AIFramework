@@ -1,5 +1,5 @@
 #nullable enable
-namespace AIFramework.Contracts.Gameplay.Turn
+namespace AIFramework.Kernel.Turn.MineSweeper
 {
     /// <summary>
     /// 扫雷单格呈现状态（供渲染层直接翻图，不含任何规则含义）。

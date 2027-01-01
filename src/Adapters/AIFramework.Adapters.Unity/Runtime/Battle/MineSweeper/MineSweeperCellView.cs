@@ -1,6 +1,6 @@
 #nullable enable
 using System;
-using AIFramework.Contracts.Gameplay.Turn;
+using AIFramework.Kernel.Turn.MineSweeper;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;

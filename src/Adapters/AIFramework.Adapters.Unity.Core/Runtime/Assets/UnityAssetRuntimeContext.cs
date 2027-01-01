@@ -15,34 +15,49 @@ namespace AIFramework.Adapters.Unity.Assets
     {
         private const string DefaultPackageName = "DefaultPackage";
         private readonly IReadOnlyList<string>? _editorPreviewSearchRoots;
+        private readonly IReadOnlyDictionary<string, string>? _editorPreviewPrefixAliases;
+        private readonly string _tablePrefix;
 
         private UnityAssetRuntimeContext(
             UnityAssetBackend backend,
             string packageName,
-            IReadOnlyList<string>? editorPreviewSearchRoots = null)
+            IReadOnlyList<string>? editorPreviewSearchRoots = null,
+            IReadOnlyDictionary<string, string>? editorPreviewPrefixAliases = null,
+            string tablePrefix = "")
         {
             Backend = backend;
             PackageName = packageName;
             _editorPreviewSearchRoots = editorPreviewSearchRoots;
+            _editorPreviewPrefixAliases = editorPreviewPrefixAliases;
+            _tablePrefix = tablePrefix;
         }
 
         public UnityAssetBackend Backend { get; }
 
         public string PackageName { get; }
 
-        public static UnityAssetRuntimeContext ForEditorPreview(IReadOnlyList<string>? searchRoots = null)
+        public static UnityAssetRuntimeContext ForEditorPreview(
+            IReadOnlyList<string>? searchRoots = null,
+            IReadOnlyDictionary<string, string>? prefixAliases = null)
         {
-            return new UnityAssetRuntimeContext(UnityAssetBackend.EditorPreview, DefaultPackageName, searchRoots);
+            return new UnityAssetRuntimeContext(
+                UnityAssetBackend.EditorPreview,
+                DefaultPackageName,
+                searchRoots,
+                prefixAliases);
         }
 
-        public static UnityAssetRuntimeContext ForYooAsset(string packageName)
+        public static UnityAssetRuntimeContext ForYooAsset(string packageName, string tablePrefix = "")
         {
             if (string.IsNullOrWhiteSpace(packageName))
             {
                 throw new ArgumentException("YooAsset 包名不能为空。", nameof(packageName));
             }
 
-            return new UnityAssetRuntimeContext(UnityAssetBackend.YooAsset, packageName.Trim());
+            return new UnityAssetRuntimeContext(
+                UnityAssetBackend.YooAsset,
+                packageName.Trim(),
+                tablePrefix: tablePrefix);
         }
 
         private static ResourcePackage? TryGetReadyPackage(string packageName)
@@ -63,7 +78,7 @@ namespace AIFramework.Adapters.Unity.Assets
             if (Backend == UnityAssetBackend.EditorPreview)
             {
 #if UNITY_EDITOR
-                return new EditorPreviewAssetProvider(_editorPreviewSearchRoots);
+                return new EditorPreviewAssetProvider(_editorPreviewSearchRoots, _editorPreviewPrefixAliases);
 #else
                 throw new InvalidOperationException("EditorPreview 资源后端只能在 Unity 编辑器中使用。");
 #endif
@@ -91,14 +106,23 @@ namespace AIFramework.Adapters.Unity.Assets
                 throw new InvalidOperationException("业务资源包未就绪 " + PackageName);
             }
 
-            return new YooAssetRawFileLoader(PackageName);
+            return new YooAssetRawFileLoader(PackageName, _tablePrefix);
         }
 
         public IAsyncAssetLoader CreateAsyncAssetLoader()
         {
-            IAssetLoader loader = CreateAssetLoader();
-            return loader as IAsyncAssetLoader
-                ?? throw new InvalidOperationException("资源加载器未实现 IAsyncAssetLoader。");
+            if (Backend == UnityAssetBackend.EditorPreview)
+            {
+                return new UnityAssetLoader();
+            }
+
+            ResourcePackage? package = TryGetReadyPackage(PackageName);
+            if (package == null)
+            {
+                throw new InvalidOperationException("业务资源包未就绪 " + PackageName);
+            }
+
+            return new YooAssetRawFileLoader(PackageName, _tablePrefix);
         }
 
         public IUnitySceneLoader CreateSceneLoader()

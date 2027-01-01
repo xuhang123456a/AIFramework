@@ -21,7 +21,7 @@ namespace AIFramework.Core.Tests.Kernel
         [Fact]
         public void TurnWorld_Step_AfterWarmup_DoesNotAllocate()
         {
-            var world = new TurnWorld(new GameplayInitData(1, 20261120, 2));
+            var world = new TurnWorld(new GameplayInitData(1, 20261120), enemyCount: 2);
 
             for (int i = 0; i < WarmupSteps; i++)
             {
@@ -41,7 +41,7 @@ namespace AIFramework.Core.Tests.Kernel
         [Fact]
         public void MineSweeper_Step_AfterWarmup_DoesNotAllocate()
         {
-            var world = new MineSweeperWorld(new GameplayInitData(1, 20261120, 0));
+            var world = new MineSweeperWorld(new GameplayInitData(1, 20261120));
             world.TryReveal(0, 0);
 
             for (int i = 0; i < WarmupSteps; i++)
@@ -62,7 +62,7 @@ namespace AIFramework.Core.Tests.Kernel
         [Fact]
         public void MineSweeper_TryToggleFlag_AfterWarmup_DoesNotAllocate()
         {
-            var world = new MineSweeperWorld(new GameplayInitData(1, 20261120, 0));
+            var world = new MineSweeperWorld(new GameplayInitData(1, 20261120));
             world.TryInitializeBoard();
 
             for (int i = 0; i < WarmupSteps; i++)

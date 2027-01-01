@@ -177,7 +177,6 @@ public sealed record Registration(string Id, string Kind, string Type, int Order
         {
             "Turn" => "GameplayCartridgeId.Turn",
             "Realtime" => "GameplayCartridgeId.Realtime",
-            "MineSweeper" => "GameplayCartridgeId.MineSweeper",
             _ => $"new GameplayCartridgeId(\"{id}\")"
         };
 

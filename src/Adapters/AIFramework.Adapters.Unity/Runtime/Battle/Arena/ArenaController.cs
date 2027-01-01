@@ -11,7 +11,7 @@ using AIFramework.Adapters.Unity.Demo;
 using AIFramework.Core.Ai;
 using AIFramework.Core.Gameplay;
 using AIFramework.Core.Replay;
-using AIFramework.Core.Services;
+using AIFramework.Kernel.Realtime;
 using AIFramework.Features.Arena;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -417,7 +417,7 @@ namespace AIFramework.Adapters.Unity.Battle
             bool ready = false;
             try
             {
-                var init = new GameplayInitData(levelId, run.Random.NextInt(1, int.MaxValue), spec.EnemyCount + 1);
+                var init = new GameplayInitData(levelId, run.Random.NextInt(1, int.MaxValue));
                 run.Lease = run.Sessions.BeginOwned(GameplayCartridgeId.Realtime, in init);
                 IGameplaySession session = run.Lease.Session;
                 if (session is not IRealtimeSandbox sandbox || session is not IUnitWorldReadView units
